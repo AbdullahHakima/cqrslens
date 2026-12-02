@@ -457,6 +457,10 @@ access to sibling folders. Start with the `model_feature`, `plan_refactor`, or
 | `verify_slice_design` | Compares a versioned slice design across CQRS (`Command`, `Query`, `Request`) or universal (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`) kinds (including optional `properties`, `publishes`, `dispatches`, `persistence`, `dependencies`, and `forbiddenDependencies`) with a fresh scan. CLI equivalent: `--slice-design <file-or-dir> [--strict]`. |
 | `verify_tdd_cycle` | Evaluates the fail-closed TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) across CQRS and universal non-MediatR designs, combining fresh design checks, slice-scoped architecture checks, static test discovery, and optional `.trx` runtime results (`testResultsPath`). CLI equivalent: `--tdd-check <file> [--test-results <trx>] [--strict]`. |
 
+### Bespoke diagrams for RFCs and slide decks
+
+CqrsLens includes a built-in, zero-dependency editorial SVG and HTML renderer out of the box. When you want handcrafted diagrams for RFCs or presentation decks while keeping CqrsLens as the verified architectural source of truth, export deterministic Mermaid sources with `--export-mermaid` (or query MCP tools such as `trace_slice` / `get_system_overview`) and pass those verified graph facts into an editorial HTML/SVG agent skill such as [`diagram-design`](https://github.com/cathrynlavery/diagram-design).
+
 ## What you get
 
 Everything below is **actual output** generated from [`samples/SampleShop`](samples/SampleShop),
