@@ -348,9 +348,10 @@ public sealed class DiagramReadabilityAndLayoutTests
         Assert.Contains("id=\"cqrs-explorer-search\"", fullInteractive);
         Assert.Contains("data-edge-index=\"", fullInteractive);
         Assert.Contains("class=\"svg-edge-hit\"", fullInteractive);
-        Assert.Contains("id=\"arrow-in\"", fullInteractive);
-        Assert.Contains("id=\"arrow-out\"", fullInteractive);
-        Assert.Contains("id=\"arrow-active\"", fullInteractive);
+        Assert.Contains("data-marker-prefix=\"", fullInteractive);
+        Assert.Contains("-arrow-in\"", fullInteractive);
+        Assert.Contains("-arrow-out\"", fullInteractive);
+        Assert.Contains("-arrow-active\"", fullInteractive);
 
         var erSvg = MermaidSvgRenderer.Render(DiagramBuilder.ErDiagram(new DbContextInfo
         {
@@ -366,6 +367,65 @@ public sealed class DiagramReadabilityAndLayoutTests
         Assert.Contains("data-edge-index=\"0\"", seqSvg);
         Assert.Contains("class=\"svg-edge-hit\"", seqSvg);
         Assert.Contains("data-participant=\"A\"", seqSvg);
+    }
+
+    [Fact]
+    public void EditorialDesignTokens_ApplyHairlineSurfacesNoDropShadowAndMonoTechnicalLabels()
+    {
+        var result = BuildMultiTierSystemResult();
+        var interactiveHtml = HtmlReportGenerator.Generate(result, DiagramRenderMode.Interactive, CqrsMapSplitMode.Count, ReportViewMode.Full);
+        Assert.Contains("--font-sans:", interactiveHtml);
+        Assert.Contains("--font-mono:", interactiveHtml);
+        Assert.DoesNotContain("drop-shadow", interactiveHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;\">", interactiveHtml);
+
+        var flowSvg = MermaidSvgRenderer.Render("""
+            flowchart LR
+              subgraph grp["Layer"]
+                cmd["CreateOrder"]
+                qry(["GetOrder"])
+              end
+              cmd -->|"handles"| qry
+            """);
+        var flowDoc = ParseEmbeddedSvg(flowSvg, out _, out _);
+        var sgRect = flowDoc.Descendants(SvgNs + "rect").First(r => r.Attribute("class")?.Value == "svg-sg-box");
+        Assert.True(Num(sgRect, "rx") <= 8.0);
+        Assert.Equal("1", sgRect.Attribute("stroke-width")?.Value);
+        foreach (var nodeRect in flowDoc.Descendants(SvgNs + "rect").Where(r => r.Attribute("class")?.Value == "svg-node-box"))
+        {
+            var h = Num(nodeRect, "height");
+            var rx = Num(nodeRect, "rx");
+            Assert.True(rx <= 8.0 || Math.Abs(rx - h / 2.0) < 0.01);
+        }
+        var edgeText = flowDoc.Descendants(SvgNs + "text").First(t => t.Attribute("class")?.Value == "svg-edge-text");
+        Assert.Contains("ui-monospace", edgeText.Attribute("font-family")?.Value);
+
+        var erSvg = MermaidSvgRenderer.Render("""
+            erDiagram
+              Order {
+                int Id PK
+              }
+              Order ||--o{ Order : parent
+            """);
+        var erDoc = ParseEmbeddedSvg(erSvg, out _, out _);
+        var erBox = erDoc.Descendants(SvgNs + "rect").First(r => r.Attribute("class")?.Value == "svg-er-box");
+        Assert.True(Num(erBox, "rx") <= 8.0);
+        Assert.Equal("1", erBox.Attribute("stroke-width")?.Value);
+        Assert.Contains("ui-monospace", erDoc.Descendants(SvgNs + "text").First(t => t.Attribute("class")?.Value == "svg-er-attr").Attribute("font-family")?.Value);
+        Assert.Contains("ui-monospace", erDoc.Descendants(SvgNs + "text").First(t => t.Attribute("class")?.Value == "svg-er-pill-text").Attribute("font-family")?.Value);
+
+        var seqSvg = MermaidSvgRenderer.Render("""
+            sequenceDiagram
+              participant A as Alpha
+              participant B as Beta
+              A->>B: Query
+              Note over A: Local note
+            """);
+        var seqDoc = ParseEmbeddedSvg(seqSvg, out _, out _);
+        var seqBox = seqDoc.Descendants(SvgNs + "rect").First(r => r.Attribute("class")?.Value == "svg-seq-box");
+        Assert.True(Num(seqBox, "rx") <= 8.0);
+        Assert.Equal("1", seqBox.Attribute("stroke-width")?.Value);
+        Assert.Contains("ui-monospace", seqDoc.Descendants(SvgNs + "text").First(t => t.Attribute("class")?.Value == "svg-seq-msg-text").Attribute("font-family")?.Value);
     }
 
     private static AnalysisResult BuildMultiTierSystemResult()
