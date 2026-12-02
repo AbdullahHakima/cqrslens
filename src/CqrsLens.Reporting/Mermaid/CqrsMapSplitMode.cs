@@ -14,9 +14,4 @@ namespace CqrsLens;
 /// The mode is selected with <c>--cqrs-map-split</c> or the <c>cqrsMapSplit</c>
 /// config key; the CLI flag wins over config.
 /// </summary>
-public enum CqrsMapSplitMode
-{
-    Count,
-    Feature,
-    Unsplit,
-}
+public enum CqrsMapSplitMode { Count, Feature, Unsplit, }

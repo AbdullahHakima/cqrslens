@@ -9,62 +9,37 @@ namespace CqrsLens;
 /// source locations, stable fingerprints and (when a baseline was used) the
 /// SARIF baselineState so code-scanning UIs can separate known from new work.
 /// </summary>
-public static class SarifReportGenerator
-{
+public static class SarifReportGenerator {
     public const string Schema = "https://json.schemastore.org/sarif-2.1.0.json";
     public const string InformationUri = "https://github.com/AbdullahHakima/cqrslens";
-
-    private static readonly Dictionary<string, (string Name, string Description, string Level)> Rules =
-        new(StringComparer.Ordinal)
-        {
-            [ArchitectureChecker.MissingHandlerCode] =
-                ("MissingHandler", "Request has no handler", "error"),
-            [ArchitectureChecker.LayerViolationCode] =
-                ("LayerViolation", "Domain dependency points to an outer layer", "error"),
-            [ArchitectureChecker.CommandWithoutValidatorCode] =
-                ("CommandWithoutValidator", "Command has no validator", "warning"),
-            [ArchitectureChecker.AmbiguousProjectNameCode] =
-                ("AmbiguousProjectName", "Duplicate project name makes references ambiguous", "warning"),
-            [ArchitectureChecker.MultipleHandlersCode] =
-                ("MultipleHandlers", "Request has more than one handler", "error"),
-            [ArchitectureChecker.ApplicationLayerViolationCode] =
-                ("ApplicationLayerViolation", "Application dependency points to an outer layer", "error"),
-            [ArchitectureChecker.CircularProjectDependencyCode] =
-                ("CircularProjectDependency", "Project reference cycle detected", "error"),
+    private static readonly Dictionary<string, (string Name, string Description, string Level)> Rules = new(StringComparer.Ordinal) {
+            [ArchitectureChecker.MissingHandlerCode] = ("MissingHandler", "Request has no handler", "error"),
+            [ArchitectureChecker.LayerViolationCode] = ("LayerViolation", "Domain dependency points to an outer layer", "error"),
+            [ArchitectureChecker.CommandWithoutValidatorCode] = ("CommandWithoutValidator", "Command has no validator", "warning"),
+            [ArchitectureChecker.AmbiguousProjectNameCode] = ("AmbiguousProjectName", "Duplicate project name makes references ambiguous", "warning"),
+            [ArchitectureChecker.MultipleHandlersCode] = ("MultipleHandlers", "Request has more than one handler", "error"),
+            [ArchitectureChecker.ApplicationLayerViolationCode] = ("ApplicationLayerViolation", "Application dependency points to an outer layer", "error"),
+            [ArchitectureChecker.CircularProjectDependencyCode] = ("CircularProjectDependency", "Project reference cycle detected", "error"),
             [ArchitectureChecker.CircularServiceDependencyCode] =
-                ("CircularServiceDependency", "Dependency cycle detected between scanned services", "warning"),
-            [ArchitectureChecker.OrphanValidatorCode] =
-                ("OrphanValidator", "Validator target does not match any discovered CQRS request", "warning"),
-            [ArchitectureChecker.OrphanNotificationCode] =
-                ("OrphanNotification", "Notification has no handler", "warning"),
-            [ArchitectureChecker.UnreachableRequestCode] =
-                ("UnreachableRequest", "Request has a handler but no production call site", "warning"),
-            [ArchitectureChecker.UnpublishedNotificationCode] =
+                ("CircularServiceDependency", "Dependency cycle detected between scanned services", "warning"), [ArchitectureChecker.OrphanValidatorCode] =
+                ("OrphanValidator", "Validator target does not match any discovered CQRS request", "warning"), [ArchitectureChecker.OrphanNotificationCode] =
+                ("OrphanNotification", "Notification has no handler", "warning"), [ArchitectureChecker.UnreachableRequestCode] =
+                ("UnreachableRequest", "Request has a handler but no production call site", "warning"), [ArchitectureChecker.UnpublishedNotificationCode] =
                 ("UnpublishedNotification", "Notification has handlers but no production publisher", "warning"),
         };
-
-    public static string Generate(AnalysisResult result, string? ciRoot = null)
-    {
-        var checks = result.Checks
-            .OrderBy(c => c.IsKnown ? 1 : 0)
-            .ThenByDescending(c => c.Severity)
-            .ThenBy(c => c.Code, StringComparer.Ordinal)
-            .ThenBy(c => c.Message, StringComparer.Ordinal)
-            .ToList();
+    public static string Generate(AnalysisResult result, string? ciRoot = null) {
+        ArgumentNullException.ThrowIfNull(result);
+        var checks = result.Checks.OrderBy(c => c.IsKnown ? 1 : 0).ThenByDescending(c => c.Severity).ThenBy(c => c.Code, StringComparer.Ordinal)
+            .ThenBy(c => c.Message, StringComparer.Ordinal).ToList();
         var ruleCodes = checks.Select(c => c.Code).Distinct(StringComparer.Ordinal).ToList();
-        var ruleIndexes = ruleCodes
-            .Select((code, index) => (code, index))
-            .ToDictionary(x => x.code, x => x.index, StringComparer.Ordinal);
-
+        var ruleIndexes = ruleCodes.Select((code, index) => (code, index)).ToDictionary(x => x.code, x => x.index, StringComparer.Ordinal);
         using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-        {
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true })) {
             writer.WriteStartObject();
             writer.WriteString("$schema", Schema);
             writer.WriteString("version", "2.1.0");
             writer.WriteStartArray("runs");
             writer.WriteStartObject();
-
             writer.WriteStartObject("tool");
             writer.WriteStartObject("driver");
             writer.WriteString("name", "CqrsLens");
@@ -72,9 +47,8 @@ public static class SarifReportGenerator
             writer.WriteString("version", ToolInfo.Version);
             writer.WriteString("informationUri", InformationUri);
             writer.WriteStartArray("rules");
-            foreach (var code in ruleCodes)
-            {
-                var rule = Rules[code];
+            foreach (var code in ruleCodes) {
+                var rule = Rules.TryGetValue(code, out var found) ? found : (Name: code, Description: code, Level: "warning");
                 writer.WriteStartObject();
                 writer.WriteString("id", code);
                 writer.WriteString("name", rule.Name);
@@ -87,14 +61,11 @@ public static class SarifReportGenerator
                 writer.WriteEndObject();
                 writer.WriteEndObject();
             }
-
             writer.WriteEndArray();
             writer.WriteEndObject();
             writer.WriteEndObject();
-
             writer.WriteStartArray("results");
-            foreach (var check in checks)
-            {
+            foreach (var check in checks) {
                 writer.WriteStartObject();
                 writer.WriteString("ruleId", check.Code);
                 writer.WriteNumber("ruleIndex", ruleIndexes[check.Code]);
@@ -102,16 +73,11 @@ public static class SarifReportGenerator
                 writer.WriteStartObject("message");
                 writer.WriteString("text", check.Message);
                 writer.WriteEndObject();
-
-                if (result.BaselineApplied)
-                    writer.WriteString("baselineState", check.IsKnown ? "unchanged" : "new");
-
+                if (result.BaselineApplied) writer.WriteString("baselineState", check.IsKnown ? "unchanged" : "new");
                 writer.WriteStartObject("partialFingerprints");
                 writer.WriteString("cqrslens/v1", Fingerprint(check.BaselineKey));
                 writer.WriteEndObject();
-
-                if (check.Location is not null)
-                {
+                if (check.Location is not null) {
                     writer.WriteStartArray("locations");
                     writer.WriteStartObject();
                     writer.WriteStartObject("physicalLocation");
@@ -119,42 +85,30 @@ public static class SarifReportGenerator
                     writer.WriteString("uri", CiPath.Uri(result, check.Location, ciRoot));
                     writer.WriteEndObject();
                     writer.WriteStartObject("region");
-                    writer.WriteNumber("startLine", check.Location.Line);
-                    writer.WriteNumber("startColumn", check.Location.Column);
+                    writer.WriteNumber("startLine", Math.Max(1, check.Location.Line));
+                    writer.WriteNumber("startColumn", Math.Max(1, check.Location.Column));
                     writer.WriteEndObject();
                     writer.WriteEndObject();
                     writer.WriteEndObject();
                     writer.WriteEndArray();
                 }
-
                 writer.WriteStartObject("properties");
-                if (!string.IsNullOrEmpty(check.Target))
-                    writer.WriteString("target", check.Target);
-                if (!string.IsNullOrEmpty(check.ProjectName))
-                    writer.WriteString("project", check.ProjectName);
+                if (!string.IsNullOrEmpty(check.Target)) writer.WriteString("target", check.Target);
+                if (!string.IsNullOrEmpty(check.ProjectName)) writer.WriteString("project", check.ProjectName);
                 writer.WriteBoolean("known", check.IsKnown);
                 writer.WriteEndObject();
-
                 writer.WriteEndObject();
             }
-
             writer.WriteEndArray();
-
             writer.WriteStartArray("invocations");
             writer.WriteStartObject();
-            writer.WriteBoolean(
-                "executionSuccessful",
-                !result.Diagnostics.Any(d => d.Severity == AnalysisDiagnosticSeverity.Error));
+            writer.WriteBoolean("executionSuccessful", !result.Diagnostics.Any(d => d.Severity == AnalysisDiagnosticSeverity.Error));
             writer.WriteString("endTimeUtc", result.GeneratedAt.UtcDateTime.ToString("O"));
             writer.WriteStartArray("toolExecutionNotifications");
-            foreach (var diagnostic in result.Diagnostics)
-            {
+            foreach (var diagnostic in result.Diagnostics) {
                 writer.WriteStartObject();
-                writer.WriteString("level", diagnostic.Severity switch
-                {
-                    AnalysisDiagnosticSeverity.Error => "error",
-                    AnalysisDiagnosticSeverity.Warning => "warning",
-                    _ => "note",
+                writer.WriteString("level", diagnostic.Severity switch {
+                    AnalysisDiagnosticSeverity.Error => "error", AnalysisDiagnosticSeverity.Warning => "warning", _ => "note",
                 });
                 writer.WriteStartObject("message");
                 writer.WriteString("text", diagnostic.Message);
@@ -164,11 +118,9 @@ public static class SarifReportGenerator
                 writer.WriteEndObject();
                 writer.WriteEndObject();
             }
-
             writer.WriteEndArray();
             writer.WriteEndObject();
             writer.WriteEndArray();
-
             writer.WriteString("columnKind", "utf16CodeUnits");
             writer.WriteStartObject("properties");
             writer.WriteString("scanner", result.ScannerName);
@@ -179,15 +131,11 @@ public static class SarifReportGenerator
             writer.WriteNumber("handlers", result.Handlers.Count);
             writer.WriteNumber("validators", result.Validators.Count);
             writer.WriteEndObject();
-
             writer.WriteEndObject();
             writer.WriteEndArray();
             writer.WriteEndObject();
         }
-
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
     }
-
-    private static string Fingerprint(string key)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
+    private static string Fingerprint(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
 }

@@ -1,5 +1,7 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
 using System.Text;
-using static CqrsLens.HtmlReportText;
 
 namespace CqrsLens;
 
@@ -8,18 +10,12 @@ namespace CqrsLens;
 /// stat cards, C4 System Landscape &amp; capability portal, interactive CQRS request explorer,
 /// and either Mermaid source blocks or pre-rendered inline SVG diagrams (zero-JS mode).
 /// </summary>
-public static class HtmlReportGenerator
-{
+public static class HtmlReportGenerator {
     public static string Generate(AnalysisResult result)
         => Generate(result, DiagramRenderMode.Mermaid, CqrsMapSplitMode.Count, ReportViewMode.Full, null, false);
-
     public static string Generate(AnalysisResult result, DiagramRenderMode renderMode)
         => Generate(result, renderMode, CqrsMapSplitMode.Count, ReportViewMode.Full, null, false);
-
-    public static string Generate(
-        AnalysisResult result,
-        DiagramRenderMode renderMode,
-        CqrsMapSplitMode cqrsMapSplit)
+    public static string Generate(AnalysisResult result, DiagramRenderMode renderMode, CqrsMapSplitMode cqrsMapSplit)
         => Generate(result, renderMode, cqrsMapSplit, ReportViewMode.Full, null, false);
 
     /// <summary>
@@ -28,41 +24,26 @@ public static class HtmlReportGenerator
     /// optionally focusing on a service (<paramref name="focusService"/>) and/or excluding
     /// test projects (<paramref name="excludeTests"/>).
     /// </summary>
-    public static string Generate(
-        AnalysisResult result,
-        DiagramRenderMode renderMode = DiagramRenderMode.Mermaid,
-        CqrsMapSplitMode cqrsMapSplit = CqrsMapSplitMode.Count,
-        ReportViewMode viewMode = ReportViewMode.Full,
-        string? focusService = null,
-        bool excludeTests = false)
-    {
+    public static string Generate(AnalysisResult result,
+        DiagramRenderMode renderMode = DiagramRenderMode.Mermaid, CqrsMapSplitMode cqrsMapSplit = CqrsMapSplitMode.Count,
+        ReportViewMode viewMode = ReportViewMode.Full, string? focusService = null, bool excludeTests = false) {
         ArgumentNullException.ThrowIfNull(result);
-
         var rootName = new DirectoryInfo(result.RootPath).Name;
-        var hasSystemData = SystemViewFilter.HasSystemData(result);
-        var visibleEntrypoints = hasSystemData
-            ? SystemViewFilter.VisibleEntrypoints(result, focusService, excludeTests)
-            : new List<SystemEntrypointInfo>();
-        var isZeroCqrsSystem = result.Requests.Count == 0 &&
-                               result.Handlers.Count == 0 &&
-                               result.Behaviors.Count == 0 &&
-                               result.SystemEntrypoints.Count > 0;
+        var hasSystemData = SystemViewFilter.HasVisibleSystemOverview(result, focusService, excludeTests);
+        var visibleEntrypoints = hasSystemData ? SystemViewFilter.VisibleEntrypoints(result, focusService, excludeTests) : new List<SystemEntrypointInfo>();
+        var isZeroCqrsSystem = result.Requests.Count == 0 && result.Handlers.Count == 0 && result.Behaviors.Count == 0 && result.SystemEntrypoints.Count > 0;
         var directFlows = DirectFlowDiagramBuilder.Build(result, focusService, excludeTests);
         var directSequences = DirectSequenceBuilder.Build(result, focusService, excludeTests);
         var hasNotifications = result.Notifications.Count > 0 || result.NotificationHandlers.Count > 0;
         var html = new StringBuilder();
-
         html.AppendLine("<!DOCTYPE html>");
         html.AppendLine("<html lang=\"en\">");
         html.AppendLine("<head>");
         html.AppendLine("<meta charset=\"utf-8\">");
         html.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
-        if (renderMode == DiagramRenderMode.Svg)
-        {
+        if (renderMode == DiagramRenderMode.Svg) {
             html.AppendLine("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:;\">");
-        }
-        else if (renderMode == DiagramRenderMode.Interactive)
-        {
+        } else if (renderMode == DiagramRenderMode.Interactive) {
             html.AppendLine("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;\">");
         }
         html.AppendLine($"<title>Architecture Report — {Encode(rootName)}</title>");
@@ -72,105 +53,69 @@ public static class HtmlReportGenerator
         html.AppendLine("</head>");
         html.AppendLine("<body>");
         html.AppendLine("<div class=\"portal-shell\">");
-
-        AppendNavigation(
-            html,
-            viewMode,
-            hasSystemData,
-            visibleEntrypoints.Count > 0,
-            isZeroCqrsSystem,
-            directFlows.Count > 0,
-            directSequences.Count > 0,
+        AppendNavigation(html, viewMode, hasSystemData, visibleEntrypoints.Count > 0, isZeroCqrsSystem, directFlows.Count > 0, directSequences.Count > 0,
             hasNotifications);
-
         html.AppendLine("<main>");
         html.AppendLine("<h1>Architecture Report</h1>");
-        html.AppendLine(
-            $"<p class=\"meta\">Generated by CqrsLens {Encode(ToolInfo.Version)} on " +
-            $"{result.GeneratedAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC · " +
-            $"{Encode(result.ScannerName)} scanner · Source: <code>{Encode(rootName)}</code></p>");
-
-        if (result.ArchitectureStyles.Count > 0)
-        {
+        html.AppendLine($"<p class=\"meta\">Generated by CqrsLens {Encode(ToolInfo.Version)} on " +
+            $"{result.GeneratedAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC · " + $"{Encode(result.ScannerName)} scanner · Source: <code>{Encode(rootName)}</code></p>");
+        if (result.ArchitectureStyles.Count > 0) {
             html.AppendLine("<div class=\"tech-badges\" aria-label=\"Architecture styles\">");
             html.Append("<span class=\"meta\"><strong>Architecture styles:</strong></span>");
             foreach (var style in result.ArchitectureStyles)
                 html.Append($"<span class=\"tech-badge\">{Encode(style)}</span>");
             html.AppendLine("</div>");
         }
-
-        if (!string.IsNullOrWhiteSpace(result.Watermark))
-        {
+        if (!string.IsNullOrWhiteSpace(result.Watermark)) {
             var stamp = ConsoleArtwork.RenderWatermarkStamp(result.Watermark, useColor: false);
             html.AppendLine($"<div class=\"watermark-overlay\" aria-hidden=\"true\">{Encode(result.Watermark)}</div>");
             html.AppendLine($"<pre class=\"ascii-watermark\" aria-label=\"Watermark\">{Encode(stamp)}</pre>");
         }
-
         // ---- Stat cards ------------------------------------------------------
         var checkErrors = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Error);
         var checkWarnings = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Warning);
-
         var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
             result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
-
         html.AppendLine("<section id=\"overview\" class=\"cards\">");
         AppendCard(html, "Projects", result.Projects.Count);
-        if (isZeroCqrsSystem)
-        {
+        if (isZeroCqrsSystem) {
             AppendCard(html, "System entrypoints", result.SystemEntrypoints.Count);
             AppendCard(html, "Integration flows", result.IntegrationFlows.Count);
-            if (result.Validators.Count > 0)
-                AppendCard(html, "Validators", result.Validators.Count);
-            if (result.DbContexts.Count == 0 && result.DataStores.Count > 0)
-            {
+            if (result.Validators.Count > 0) AppendCard(html, "Validators", result.Validators.Count);
+            if (result.DbContexts.Count == 0 && result.DataStores.Count > 0) {
                 AppendCard(html, "Data stores", result.DataStores.Count);
-            }
-            else
-            {
+            } else {
                 AppendCard(html, "DbContexts", result.DbContexts.Count);
-                if (hasNonEfStores)
-                    AppendCard(html, "Data stores", result.DataStores.Count);
+                if (hasNonEfStores) AppendCard(html, "Data stores", result.DataStores.Count);
             }
-            if (hasNotifications)
-            {
+            if (hasNotifications) {
                 AppendCard(html, "Notifications (domain events)", result.Notifications.Count);
                 AppendCard(html, "Notification handlers", result.NotificationHandlers.Count);
             }
-        }
-        else
-        {
+        } else {
             AppendCard(html, "Requests (commands + queries)", result.Requests.Count);
             AppendCard(html, "Handlers", result.Handlers.Count);
             AppendCard(html, "Validators", result.Validators.Count);
             AppendCard(html, "Pipeline behaviors", result.Behaviors.Count);
             AppendCard(html, "DbContexts", result.DbContexts.Count);
-            if (hasNonEfStores)
-                AppendCard(html, "Data stores", result.DataStores.Count);
-            if (hasNotifications)
-            {
+            if (hasNonEfStores) AppendCard(html, "Data stores", result.DataStores.Count);
+            if (hasNotifications) {
                 AppendCard(html, "Notifications (domain events)", result.Notifications.Count);
                 AppendCard(html, "Notification handlers", result.NotificationHandlers.Count);
             }
-            if (result.SystemEntrypoints.Count > 0 || result.IntegrationFlows.Count > 0)
-            {
+            if (result.SystemEntrypoints.Count > 0 || result.IntegrationFlows.Count > 0) {
                 AppendCard(html, "System entrypoints", result.SystemEntrypoints.Count);
                 AppendCard(html, "Integration flows", result.IntegrationFlows.Count);
             }
         }
         AppendCard(html, "Architecture checks", $"{checkErrors} error(s), {checkWarnings} warning(s)");
         html.AppendLine("</section>");
-
-        if (viewMode == ReportViewMode.Overview)
-        {
-            SystemOverviewHtmlRenderer.Append(
-                html, result, renderMode, focusService, excludeTests, entrypointsAnchorId: "entrypoints");
-
-            if (isZeroCqrsSystem)
-            {
+        if (viewMode == ReportViewMode.Overview) {
+            SystemOverviewHtmlRenderer.Append(html, result, renderMode, focusService, excludeTests, entrypointsAnchorId: "entrypoints");
+            if (isZeroCqrsSystem) {
                 HtmlDirectSectionRenderer.AppendFlows(html, directFlows, renderMode);
                 HtmlDirectSectionRenderer.AppendSequences(html, directSequences, renderMode, "Operation Sequences");
             }
-
             html.AppendLine("<section id=\"checks\">");
             html.AppendLine("<details class=\"portal-section\" open>");
             html.AppendLine($"<summary class=\"portal-summary\">Architecture Checks Summary ({checkErrors} error(s), {checkWarnings} warning(s))</summary>");
@@ -179,64 +124,39 @@ public static class HtmlReportGenerator
             html.AppendLine("</div>");
             html.AppendLine("</details>");
             html.AppendLine("</section>");
-        }
-        else
-        {
-            SystemOverviewHtmlRenderer.Append(
-                html, result, renderMode, focusService, excludeTests, entrypointsAnchorId: "system-entrypoints");
-
+        } else {
+            SystemOverviewHtmlRenderer.Append(html, result, renderMode, focusService, excludeTests, entrypointsAnchorId: "system-entrypoints");
             HtmlConfigurationSectionRenderer.Append(html, result);
-
             // ---- Architecture Graphs & Flow ----------------------------------
             html.AppendLine("<section id=\"architecture-graphs\">");
             html.AppendLine("<details class=\"portal-section\" open>");
-            html.AppendLine(isZeroCqrsSystem
-                ? "<summary class=\"portal-summary\">Project Dependency Graph &amp; Layers</summary>"
+            html.AppendLine(isZeroCqrsSystem ? "<summary class=\"portal-summary\">Project Dependency Graph &amp; Layers</summary>"
                 : "<summary class=\"portal-summary\">Project Dependency Graph, Layers &amp; Flow</summary>");
             html.AppendLine("<div class=\"portal-body\">");
-
-            var projectGraph = excludeTests || !string.IsNullOrWhiteSpace(focusService)
-                ? DiagramBuilder.ProjectGraph(result, excludeTests, focusService)
+            var projectGraph = excludeTests || !string.IsNullOrWhiteSpace(focusService) ? DiagramBuilder.ProjectGraph(result, excludeTests, focusService)
                 : DiagramBuilder.ProjectGraph(result);
-            HtmlDiagramSectionRenderer.Append(html, "Project Dependency Graph", projectGraph,
-                "No projects found.", renderMode);
-            if (result.Projects.Count > 0)
-                HtmlDiagramSectionRenderer.AppendLayerLegend(html, result);
-            if (result.Projects
-                .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .Any(g => g.Count() > 1))
-            {
+            HtmlDiagramSectionRenderer.Append(html, "Project Dependency Graph", projectGraph, "No projects found.", renderMode);
+            if (result.Projects.Count > 0) HtmlDiagramSectionRenderer.AppendLayerLegend(html, result);
+            if (result.Projects.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) {
                 html.AppendLine("<p class=\"note\">Project references are drawn only when the target name " +
-                                "resolves to a single project; ambiguous duplicate names are reported under " +
-                                "Architecture Checks.</p>");
+                                "resolves to a single project; ambiguous duplicate names are reported under " + "Architecture Checks.</p>");
             }
-
-            var layerGraph = excludeTests || !string.IsNullOrWhiteSpace(focusService)
-                ? DiagramBuilder.LayerGraph(result, excludeTests, focusService)
+            var layerGraph = excludeTests || !string.IsNullOrWhiteSpace(focusService) ? DiagramBuilder.LayerGraph(result, excludeTests, focusService)
                 : DiagramBuilder.LayerGraph(result);
-            HtmlDiagramSectionRenderer.Append(html, "Layers", layerGraph,
-                "No projects found.", renderMode);
-            if (result.Projects.Count > 0)
-            {
+            HtmlDiagramSectionRenderer.Append(html, "Layers", layerGraph, "No projects found.", renderMode);
+            if (result.Projects.Count > 0) {
                 html.AppendLine("<p class=\"note\">Dashed boundaries group projects into layers. Projects are " +
                                 "grouped by Clean Architecture naming convention (Domain / Application / " +
-                                "Infrastructure / Api / Web / UI); projects matching no convention are grouped by " +
-                                "their top-level folder.</p>");
+                                "Infrastructure / Api / Web / UI); projects matching no convention are grouped by " + "their top-level folder.</p>");
             }
-            if (!isZeroCqrsSystem)
-                HtmlDiagramSectionRenderer.AppendFlow(html, result, renderMode);
-
+            if (!isZeroCqrsSystem) HtmlDiagramSectionRenderer.AppendFlow(html, result, renderMode);
             html.AppendLine("</div>");
             html.AppendLine("</details>");
             html.AppendLine("</section>");
-
-            if (isZeroCqrsSystem)
-            {
+            if (isZeroCqrsSystem) {
                 HtmlDirectSectionRenderer.AppendFlows(html, directFlows, renderMode);
                 HtmlDirectSectionRenderer.AppendSequences(html, directSequences, renderMode, "Operation Sequences");
-
-                if (hasNotifications)
-                {
+                if (hasNotifications) {
                     html.AppendLine("<section id=\"notifications\">");
                     html.AppendLine("<details class=\"portal-section\">");
                     html.AppendLine($"<summary class=\"portal-summary\">Domain Events &amp; Notifications ({result.Notifications.Count})</summary>");
@@ -246,17 +166,13 @@ public static class HtmlReportGenerator
                     html.AppendLine("</details>");
                     html.AppendLine("</section>");
                 }
-            }
-            else
-            {
+            } else {
                 HtmlDirectSectionRenderer.AppendFlows(html, directFlows, renderMode);
                 HtmlDirectSectionRenderer.AppendSequences(html, directSequences, renderMode, "Direct Operation Sequences");
-
                 // ---- Entrypoints --------------------------------------------------
                 html.AppendLine("<section id=\"entrypoints\">");
                 HtmlEndpointSectionRenderer.Append(html, result);
                 html.AppendLine("</section>");
-
                 // ---- CQRS & Vertical Slices --------------------------------------
                 html.AppendLine("<section id=\"cqrs-slices\">");
                 html.AppendLine("<details class=\"portal-section\" open>");
@@ -264,11 +180,9 @@ public static class HtmlReportGenerator
                 html.AppendLine("<div class=\"portal-body\">");
                 HtmlDiagramSectionRenderer.AppendCqrs(html, result, renderMode, cqrsMapSplit);
                 HtmlValidationCoverageSectionRenderer.Append(html, result);
-
                 var seqHtml = new StringBuilder();
                 HtmlSequenceSectionRenderer.Append(seqHtml, result, renderMode);
-                if (seqHtml.Length > 0)
-                {
+                if (seqHtml.Length > 0) {
                     html.AppendLine("<details class=\"portal-section\">");
                     html.AppendLine("<summary class=\"portal-summary\">Request Sequences (per-request diagrams)</summary>");
                     html.AppendLine("<div class=\"portal-body\">");
@@ -276,7 +190,6 @@ public static class HtmlReportGenerator
                     html.AppendLine("</div>");
                     html.AppendLine("</details>");
                 }
-
                 HtmlRequestExplorerRenderer.Render(html, result, renderMode);
                 HtmlNotificationSectionRenderer.Render(html, result, renderMode);
                 HtmlBehaviorSectionRenderer.Append(html, result, renderMode);
@@ -284,7 +197,6 @@ public static class HtmlReportGenerator
                 html.AppendLine("</details>");
                 html.AppendLine("</section>");
             }
-
             // ---- Data model ---------------------------------------------------
             html.AppendLine("<section id=\"data-model\">");
             html.AppendLine("<details class=\"portal-section\">");
@@ -294,7 +206,6 @@ public static class HtmlReportGenerator
             html.AppendLine("</div>");
             html.AppendLine("</details>");
             html.AppendLine("</section>");
-
             // ---- Diagnostics & Checks -----------------------------------------
             html.AppendLine("<section id=\"checks\">");
             html.AppendLine("<details class=\"portal-section\">");
@@ -307,82 +218,50 @@ public static class HtmlReportGenerator
             html.AppendLine("</details>");
             html.AppendLine("</section>");
         }
-
         html.AppendLine("<hr>");
         html.AppendLine($"<p class=\"footer\">{Encode(ReportGenerator.TimingFooter(result))}<br>" +
                         "Report generated by <a href=\"https://github.com/AbdullahHakima/cqrslens\">CqrsLens</a> — " +
                         "static analysis only; the target solution was not built.</p>");
-
         html.AppendLine("</main>");
         html.AppendLine("</div>");
-
-        if (renderMode == DiagramRenderMode.Mermaid)
-        {
-            html.AppendLine(
-                $"<script src=\"https://cdn.jsdelivr.net/npm/mermaid@{HtmlReportAssets.MermaidVersion}/dist/mermaid.min.js\" " +
+        if (renderMode == DiagramRenderMode.Mermaid) {
+            html.AppendLine($"<script src=\"https://cdn.jsdelivr.net/npm/mermaid@{HtmlReportAssets.MermaidVersion}/dist/mermaid.min.js\" " +
                 $"integrity=\"{HtmlReportAssets.MermaidIntegrity}\" crossorigin=\"anonymous\"></script>");
             html.AppendLine("<script>");
             html.AppendLine(HtmlReportAssets.MermaidBootstrapScript);
             html.AppendLine("</script>");
-        }
-        else if (renderMode == DiagramRenderMode.Interactive)
-        {
+        } else if (renderMode == DiagramRenderMode.Interactive) {
             html.AppendLine("<script>");
             html.AppendLine(HtmlReportAssets.InteractiveDiagramScript);
             html.AppendLine("</script>");
         }
-
         html.AppendLine("</body>");
         html.AppendLine("</html>");
-
         return html.ToString();
     }
-
-    private static void AppendNavigation(
-        StringBuilder html,
-        ReportViewMode viewMode,
-        bool hasSystemData,
-        bool hasVisibleEntrypoints,
-        bool isZeroCqrsSystem,
-        bool hasDirectFlows,
-        bool hasDirectSequences,
-        bool hasNotifications)
-    {
+    private static void AppendNavigation(StringBuilder html, ReportViewMode viewMode, bool hasSystemData,
+        bool hasVisibleEntrypoints, bool isZeroCqrsSystem, bool hasDirectFlows, bool hasDirectSequences, bool hasNotifications) {
         html.AppendLine("<nav class=\"toc\" aria-label=\"Report navigation\">");
         html.AppendLine("<div class=\"toc-title\">Report Sections</div>");
         html.AppendLine("<ul>");
         html.AppendLine("<li><a href=\"#overview\">Overview</a></li>");
-        if (hasSystemData)
-            html.AppendLine("<li><a href=\"#system-at-a-glance\">System at a Glance</a></li>");
-        if (viewMode == ReportViewMode.Overview)
-        {
-            if (hasVisibleEntrypoints)
-                html.AppendLine("<li><a href=\"#entrypoints\">Entrypoints</a></li>");
-            if (isZeroCqrsSystem && hasDirectFlows)
-                html.AppendLine("<li><a href=\"#direct-flows\">Direct Flows</a></li>");
-            if (isZeroCqrsSystem && hasDirectSequences)
-                html.AppendLine("<li><a href=\"#operation-sequences\">Operation Sequences</a></li>");
+        if (hasSystemData) html.AppendLine("<li><a href=\"#system-at-a-glance\">System at a Glance</a></li>");
+        if (viewMode == ReportViewMode.Overview) {
+            if (hasVisibleEntrypoints) html.AppendLine("<li><a href=\"#entrypoints\">Entrypoints</a></li>");
+            if (isZeroCqrsSystem && hasDirectFlows) html.AppendLine("<li><a href=\"#direct-flows\">Direct Flows</a></li>");
+            if (isZeroCqrsSystem && hasDirectSequences) html.AppendLine("<li><a href=\"#operation-sequences\">Operation Sequences</a></li>");
             html.AppendLine("<li><a href=\"#checks\">Architecture Checks</a></li>");
-        }
-        else if (isZeroCqrsSystem)
-        {
+        } else if (isZeroCqrsSystem) {
             html.AppendLine("<li><a href=\"#architecture-graphs\">Architecture Graphs</a></li>");
-            if (hasDirectFlows)
-                html.AppendLine("<li><a href=\"#direct-flows\">Direct Flows</a></li>");
-            if (hasDirectSequences)
-                html.AppendLine("<li><a href=\"#operation-sequences\">Operation Sequences</a></li>");
-            if (hasNotifications)
-                html.AppendLine("<li><a href=\"#notifications\">Domain Events</a></li>");
+            if (hasDirectFlows) html.AppendLine("<li><a href=\"#direct-flows\">Direct Flows</a></li>");
+            if (hasDirectSequences) html.AppendLine("<li><a href=\"#operation-sequences\">Operation Sequences</a></li>");
+            if (hasNotifications) html.AppendLine("<li><a href=\"#notifications\">Domain Events</a></li>");
             html.AppendLine("<li><a href=\"#data-model\">Data Model</a></li>");
             html.AppendLine("<li><a href=\"#checks\">Diagnostics &amp; Checks</a></li>");
-        }
-        else
-        {
+        } else {
             html.AppendLine("<li><a href=\"#architecture-graphs\">Architecture Graphs</a></li>");
-            if (hasDirectFlows)
-                html.AppendLine("<li><a href=\"#direct-flows\">Direct Flows</a></li>");
-            if (hasDirectSequences)
-                html.AppendLine("<li><a href=\"#operation-sequences\">Direct Sequences</a></li>");
+            if (hasDirectFlows) html.AppendLine("<li><a href=\"#direct-flows\">Direct Flows</a></li>");
+            if (hasDirectSequences) html.AppendLine("<li><a href=\"#operation-sequences\">Direct Sequences</a></li>");
             html.AppendLine("<li><a href=\"#entrypoints\">Entrypoints</a></li>");
             html.AppendLine("<li><a href=\"#cqrs-slices\">CQRS &amp; Slices</a></li>");
             html.AppendLine("<li><a href=\"#data-model\">Data Model</a></li>");
@@ -391,14 +270,10 @@ public static class HtmlReportGenerator
         html.AppendLine("</ul>");
         html.AppendLine("</nav>");
     }
-
-    private static void AppendCard(StringBuilder html, string label, int value)
-    {
+    private static void AppendCard(StringBuilder html, string label, int value) {
         html.AppendLine($"<div class=\"card\"><div class=\"card-value\">{value}</div><div class=\"card-label\">{Encode(label)}</div></div>");
     }
-
-    private static void AppendCard(StringBuilder html, string label, string value)
-    {
+    private static void AppendCard(StringBuilder html, string label, string value) {
         html.AppendLine($"<div class=\"card\"><div class=\"card-value card-value-text\">{Encode(value)}</div><div class=\"card-label\">{Encode(label)}</div></div>");
     }
 
@@ -409,8 +284,1080 @@ public static class HtmlReportGenerator
     /// In <see cref="DiagramRenderMode.Svg"/> mode this compiles the diagram to
     /// deterministic inline SVG ahead of time for zero-JS HTML reports.
     /// </summary>
-    public static string RenderDiagram(
-        string mermaidCode,
-        DiagramRenderMode renderMode = DiagramRenderMode.Mermaid)
-        => HtmlDiagramSectionRenderer.Render(mermaidCode, renderMode);
+    public static string RenderDiagram(string mermaidCode,
+        DiagramRenderMode renderMode = DiagramRenderMode.Mermaid) => HtmlDiagramSectionRenderer.Render(mermaidCode, renderMode);
+    internal static string Encode(string? value) => HtmlReportText.Encode(value);
+    internal static string[] RenderBatch(IReadOnlyList<string> sources, DiagramRenderMode mode) {
+        var rendered = new string[sources.Count];
+        if (sources.Count == 0) return rendered;
+        if (mode is DiagramRenderMode.Svg or DiagramRenderMode.Interactive && sources.Count > 1) {
+            Parallel.For(0, sources.Count, i => rendered[i] = DiagramBuilder.IsWithinMermaidLimits(sources[i]) ? RenderDiagram(sources[i], mode) : "");
+        } else {
+            for (var i = 0; i < sources.Count; i++) rendered[i] = DiagramBuilder.IsWithinMermaidLimits(sources[i]) ? RenderDiagram(sources[i], mode) : "";
+        }
+        return rendered;
+    }
+
+    internal static class HtmlBehaviorSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
+            html.AppendLine("<h2>Pipeline Behaviors</h2>");
+            if (result.Behaviors.Count == 0) { html.AppendLine("<p><em>No IPipelineBehavior implementations found.</em></p>"); return; }
+            html.AppendLine($"<p class=\"note\">{Encode(BehaviorOrdering.RegisteredOrderNote)}</p>");
+            var chain = DiagramBuilder.BehaviorChain(result);
+            if (chain is not null && DiagramBuilder.IsWithinMermaidLimits(chain)) {
+                html.AppendLine("<figure class=\"diagram\">");
+                html.AppendLine(HtmlDiagramSectionRenderer.Render(chain, renderMode));
+                html.AppendLine($"<figcaption>{Encode(BehaviorOrdering.ChainCaption(result.Behaviors))}</figcaption>");
+                html.AppendLine("</figure>");
+            }
+            var registered = BehaviorOrdering.Registered(result.Behaviors);
+            if (registered.Count > 0) {
+                html.AppendLine("<h3>Registered order</h3>");
+                foreach (var group in registered) {
+                    html.AppendLine($"<h4><code>{Encode(group.Site)}</code></h4>");
+                    html.AppendLine("<table><thead><tr><th>#</th><th>Behavior</th><th>Project</th><th>Source</th></tr></thead><tbody>");
+                    foreach (var b in group.Behaviors) {
+                        var loc = b.Location is null ? "—" : $"<code>{Encode(b.Location.ToString())}</code>";
+                        html.AppendLine($"<tr><td>{b.RegistrationOrder}</td><td>{Encode(b.Name)}</td>" + $"<td>{Encode(b.ProjectName ?? "—")}</td><td>{loc}</td></tr>");
+                    }
+                    html.AppendLine("</tbody></table>");
+                }
+            }
+            var unregistered = BehaviorOrdering.Unregistered(result.Behaviors);
+            if (unregistered.Count > 0) {
+                html.AppendLine($"<h3>{Encode(BehaviorOrdering.UnregisteredHeading)}</h3>");
+                html.AppendLine("<table><thead><tr><th>Behavior</th><th>Project</th><th>Source</th></tr></thead><tbody>");
+                foreach (var b in unregistered) {
+                    var loc = b.Location is null ? "—" : $"<code>{Encode(b.Location.ToString())}</code>";
+                    html.AppendLine($"<tr><td>{Encode(b.Name)}</td><td>{Encode(b.ProjectName ?? "—")}</td><td>{loc}</td></tr>");
+                }
+                html.AppendLine("</tbody></table>");
+            }
+        }
+    }
+
+    internal static class HtmlCheckRenderer {
+        internal static void Append(StringBuilder html, CheckFinding check, bool known) => Append(html, check, known, check.Message, repeatCount: 1);
+        internal static void Append(StringBuilder html, CheckFinding check, bool known, string displayMessage, int repeatCount) {
+            var cls = known ? "info" : check.Severity == CheckSeverity.Error ? "error" : "warning";
+            var badge = known ? "ℹ️ Known" : check.Severity == CheckSeverity.Error ? "❌ Error" : "⚠️ Warning";
+            var repeat = repeatCount > 1 ? $" <strong>(×{repeatCount})</strong>" : "";
+            var locality = check.Location is null ? "" : $" <code>{Encode($"{check.Location.File}:{check.Location.Line}:{check.Location.Column}")}</code>";
+            html.AppendLine($"<li class=\"{cls}\">{badge} <strong>{Encode(check.Code)}</strong> — {Encode(displayMessage)}{repeat}{locality}</li>");
+        }
+    }
+
+    internal static class HtmlConfigurationSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var view = ConfigurationView.Build(result);
+            html.AppendLine("<h2>Configuration &amp; Conventions</h2>");
+            html.AppendLine("<p class=\"note\">The settings this scan ran under (declared) and what it found " +
+                            "under them (actual). Declared values are the resolved configuration; actual values " + "are the scan outcome.</p>");
+            html.AppendLine("<h3>Declared</h3>");
+            html.AppendLine("<table><thead><tr><th>Setting</th><th>Value</th></tr></thead><tbody>");
+            foreach (var row in view.Declared)
+                html.AppendLine($"<tr><td>{Encode(row.Label)}</td><td>{Encode(row.Value)}</td></tr>");
+            html.AppendLine("</tbody></table>");
+            html.AppendLine("<h3>Actual</h3>");
+            html.AppendLine("<table><thead><tr><th>Fact</th><th>Value</th></tr></thead><tbody>");
+            html.AppendLine($"<tr><td>Layer-model status</td><td>{Encode(view.LayerStatus)}</td></tr>");
+            html.AppendLine($"<tr><td>Layer checks</td><td>{Encode(view.LayerChecks)}</td></tr>");
+            html.AppendLine($"<tr><td>Requests discovered</td><td>{view.RequestsDiscovered}</td></tr>");
+            html.AppendLine($"<tr><td>Conventions detected</td><td>{Encode(view.Conventions)}</td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlDataModelRenderer {
+        internal static void Append(StringBuilder html, DataModelView.Summary view) {
+            html.AppendLine("<h3>Data model — all DbContexts</h3>");
+            html.AppendLine("<p class=\"note\">Every DbContext in the solution with its entities and relationships " +
+                            "in one place; each context's entity set matches its ER diagram below. Contexts with no " +
+                            "entities discovered are listed explicitly and never dropped.</p>");
+            html.AppendLine($"<p><strong>{view.ContextCount}</strong> DbContext(s): " +
+                            $"{view.ContextsWithEntities} with entities, {view.ContextsWithoutEntities} with none · " +
+                            $"{view.EntityCount} entities · {view.RelationshipCount} relationships.</p>");
+            html.AppendLine("<table><thead><tr><th>DbContext</th><th>Project</th><th>Entities</th>" + "<th>DbSets</th><th>Relationships</th></tr></thead>");
+            html.AppendLine("<tbody>");
+            foreach (var context in view.Contexts)
+                html.AppendLine($"<tr><td>{Encode(context.DisplayName)}</td><td>{Encode(context.Project ?? "—")}</td>" +
+                                $"<td>{context.EntityCount}</td><td>{context.DbSets.Count}</td>" + $"<td>{context.RelationshipCount}</td></tr>");
+            html.AppendLine("</tbody></table>");
+            var withoutEntities = view.Contexts.Where(c => c.EntityCount == 0).ToList();
+            if (withoutEntities.Count > 0) {
+                html.AppendLine($"<h4>DbContexts with no entities discovered ({withoutEntities.Count})</h4>");
+                html.AppendLine("<table><thead><tr><th>DbContext</th><th>Project</th></tr></thead><tbody>");
+                foreach (var context in withoutEntities)
+                    html.AppendLine($"<tr><td>{Encode(context.DisplayName)}</td>" + $"<td>{Encode(context.Project ?? "—")}</td></tr>");
+                html.AppendLine("</tbody></table>");
+            }
+            foreach (var context in view.Contexts.Where(c => c.EntityCount > 0)) {
+                html.AppendLine("<details class=\"data-model-context\">");
+                html.AppendLine($"<summary>{Encode(context.DisplayName)} — {context.EntityCount} entities, " + $"{context.RelationshipCount} relationships</summary>");
+                html.AppendLine("<table><thead><tr><th>Entity</th><th>Key</th><th>Mapped DbSet</th></tr></thead><tbody>");
+                foreach (var entity in context.Entities)
+                    html.AppendLine($"<tr><td>{Encode(DataModelView.EntityLabel(context, entity))}</td>" + $"<td>{Encode(DataModelView.KeyLabel(entity))}</td>" +
+                                    $"<td>{Encode(DataModelView.DbSetLabel(context, entity))}</td></tr>");
+                html.AppendLine("</tbody></table>");
+                if (context.Relationships.Count > 0) {
+                    html.AppendLine("<table><thead><tr><th>Principal</th><th>Dependent</th><th>Navigation</th>" + "<th>FK</th><th>Kind</th></tr></thead><tbody>");
+                    foreach (var relationship in context.Relationships)
+                        html.AppendLine($"<tr><td>{Encode(relationship.PrincipalEntity)}</td>" + $"<td>{Encode(relationship.DependentEntity)}</td>" +
+                                        $"<td>{Encode(DataModelView.NavigationLabel(relationship))}</td>" + $"<td>{Encode(relationship.ForeignKey ?? "—")}</td>" +
+                                        $"<td>{Encode(DataModelView.KindLabel(relationship.Kind))}</td></tr>");
+                    html.AppendLine("</tbody></table>");
+                }
+                html.AppendLine("</details>");
+            }
+        }
+    }
+
+    internal static class HtmlDbContextSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
+            // ---- Data model ----------------------------------------------------------------
+            html.AppendLine("<h2>Data Access (DbContexts)</h2>");
+            if (result.DbContexts.Count == 0) {
+                html.AppendLine("<p><em>No DbContext classes found.</em></p>");
+            } else {
+                var orderedContexts = result.DbContexts.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(c => c.Namespace, StringComparer.Ordinal).ToList();
+                var contextNameCounts = orderedContexts.GroupBy(c => c.Name, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                html.AppendLine("<table>");
+                html.AppendLine("<thead><tr><th>DbContext</th><th>Project</th><th>DbSets (property → entity)</th></tr></thead>");
+                html.AppendLine("<tbody>");
+                foreach (var ctx in orderedContexts) {
+                    var sets = ctx.DbSets.Count > 0 ? string.Join(", ", ctx.DbSets.Select(s => $"{s.Property} → {s.Entity}")) : "—";
+                    html.AppendLine($"<tr><td>{Encode(ctx.Name)}</td><td>{Encode(ctx.ProjectName ?? "—")}</td><td>{Encode(sets)}</td></tr>");
+                }
+                html.AppendLine("</tbody>");
+                html.AppendLine("</table>");
+                HtmlDataModelRenderer.Append(html, DataModelView.Build(result));
+                foreach (var ctx in orderedContexts) {
+                    var erDiagram = DiagramBuilder.ErDiagram(ctx);
+                    if (erDiagram is null) continue;
+                    var title = contextNameCounts[ctx.Name] > 1 && !string.IsNullOrEmpty(ctx.Namespace) ? $"{ctx.Namespace}.{ctx.Name}" : ctx.Name;
+                    html.AppendLine($"<h3>{Encode(title)} ER Diagram</h3>");
+                    if (!DiagramBuilder.IsWithinMermaidLimits(erDiagram)) {
+                        html.AppendLine("<p class=\"note\"><em>Diagram omitted: the source exceeds the CqrsLens " + "safety limit (45,000 characters / 400 edges).</em></p>");
+                        continue;
+                    }
+                    html.AppendLine("<figure class=\"diagram\">");
+                    html.AppendLine(HtmlDiagramSectionRenderer.Render(erDiagram, renderMode));
+                    html.AppendLine("</figure>");
+                }
+            }
+        }
+    }
+
+    internal static class HtmlDiagnosticsSectionRenderer {
+        internal static void AppendScan(StringBuilder html, AnalysisResult result) {
+            if (result.SkippedFiles.Count > 0) {
+                html.AppendLine("<h2>Scan Diagnostics</h2>");
+                html.AppendLine($"<p>{result.FileCount} of {result.DiscoveredFileCount} source files scanned. " + $"{result.SkippedFiles.Count} skipped:</p>");
+                html.AppendLine("<ul>");
+                foreach (var file in result.SkippedFiles)
+                    html.AppendLine($"<li><code>{Encode(file)}</code></li>");
+                html.AppendLine("</ul>");
+            }
+        }
+        internal static void AppendAnalysis(StringBuilder html, AnalysisResult result) {
+            // ---- Analysis diagnostics ---------------------------------------------------------
+            html.AppendLine("<h2>Analysis Diagnostics</h2>");
+            if (result.Diagnostics.Count == 0) {
+                html.AppendLine("<p>No analysis diagnostics.</p>");
+            } else {
+                var diagnosticErrors = result.Diagnostics.Count(d => d.Severity == AnalysisDiagnosticSeverity.Error);
+                var diagnosticWarnings = result.Diagnostics.Count(d => d.Severity == AnalysisDiagnosticSeverity.Warning);
+                var diagnosticInfo = result.Diagnostics.Count - diagnosticErrors - diagnosticWarnings;
+                html.AppendLine($"<p>{diagnosticErrors} error(s), {diagnosticWarnings} warning(s), " + $"{diagnosticInfo} info item(s):</p>");
+                html.AppendLine("<ul class=\"checks\">");
+                foreach (var diagnostic in result.Diagnostics) {
+                    var cls = diagnostic.Severity switch {
+                        AnalysisDiagnosticSeverity.Error => "error", AnalysisDiagnosticSeverity.Warning => "warning", _ => "info",
+                    };
+                    var badge = diagnostic.Severity switch {
+                        AnalysisDiagnosticSeverity.Error => "❌ Error", AnalysisDiagnosticSeverity.Warning => "⚠️ Warning", _ => "ℹ️ Info",
+                    };
+                    var locality = diagnostic.Location is null ? ""
+                        : $" <code>{Encode(diagnostic.Location.File)}:{diagnostic.Location.Line}:{diagnostic.Location.Column}</code>";
+                    var project = string.IsNullOrEmpty(diagnostic.ProjectName) ? "" : $" ({Encode(diagnostic.ProjectName)})";
+                    html.AppendLine($"<li class=\"{cls}\">{badge} <strong>{Encode(diagnostic.Code)}</strong> — " + $"{Encode(diagnostic.Message)}{locality}{project}</li>");
+                }
+                html.AppendLine("</ul>");
+            }
+        }
+        internal static void AppendChecks(StringBuilder html, AnalysisResult result) {
+            // ---- Checks -----------------------------------------------------------------------
+            html.AppendLine("<h2>Architecture Checks</h2>");
+            if (result.Checks.Count == 0) {
+                html.AppendLine("<p>All checks passed.</p>");
+            } else {
+                var newChecks = result.BaselineApplied ? result.Checks.Where(c => !c.IsKnown).ToList() : result.Checks;
+                var knownChecks = result.BaselineApplied ? result.Checks.Where(c => c.IsKnown).ToList() : new List<CheckFinding>();
+                var errors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
+                var warnings = newChecks.Count - errors;
+                if (result.BaselineApplied) {
+                    html.AppendLine($"<p>{errors} new error(s), {warnings} new warning(s); " + $"{knownChecks.Count} known finding(s) from the baseline:</p>");
+                    if (newChecks.Count == 0) html.AppendLine("<p>No new findings.</p>");
+                } else
+                    html.AppendLine($"<p>{errors} error(s), {warnings} warning(s):</p>");
+                foreach (var group in ReportGenerator.MarkdownChecksWriter.GroupChecks(newChecks)) AppendCheckGroup(html, group, known: false);
+                foreach (var group in ReportGenerator.MarkdownChecksWriter.GroupChecks(knownChecks)) AppendCheckGroup(html, group, known: true);
+                if (newChecks.Count > 0) HtmlFindingsClusterRenderer.Append(html, FindingsClustering.Analyze(newChecks, result));
+            }
+        }
+        internal static void AppendChecksSummary(StringBuilder html, AnalysisResult result) {
+            html.AppendLine("<h2>Architecture Checks</h2>");
+            if (result.Checks.Count == 0) { html.AppendLine("<p>All checks passed.</p>"); return; }
+            var newChecks = result.BaselineApplied ? result.Checks.Where(c => !c.IsKnown).ToList() : result.Checks;
+            var knownCount = result.BaselineApplied ? result.Checks.Count(c => c.IsKnown) : 0;
+            var errors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
+            var warnings = newChecks.Count - errors;
+            html.AppendLine(result.BaselineApplied
+                ? $"<p>{errors} new error(s), {warnings} new warning(s); {knownCount} known finding(s) from the baseline.</p>"
+                : $"<p>{errors} error(s), {warnings} warning(s):</p>");
+            if (newChecks.Count > 0) HtmlFindingsClusterRenderer.Append(html, FindingsClustering.Analyze(newChecks, result));
+        }
+        private static void AppendCheckGroup(StringBuilder html, ReportGenerator.MarkdownChecksWriter.CheckFindingGroup group, bool known) {
+            var icon = known ? "ℹ️" : group.HighestSeverity == CheckSeverity.Error ? "❌" : "⚠️";
+            html.AppendLine("<details class=\"check-group\" open>");
+            html.AppendLine($"<summary>{icon} <strong>{Encode(group.Code)}</strong> ({group.TotalCount})</summary>");
+            html.AppendLine("<ul class=\"checks\">");
+            foreach (var (note, count) in group.SharedNotes)
+                html.AppendLine($"<li class=\"info\">ℹ️ {Encode(note)} (×{count})</li>");
+            foreach (var (check, displayMessage, repeatCount) in group.Items) HtmlCheckRenderer.Append(html, check, known, displayMessage, repeatCount);
+            html.AppendLine("</ul>");
+            html.AppendLine("</details>");
+        }
+    }
+
+    internal static class HtmlDiagramSectionRenderer {
+        internal static void Append(StringBuilder html, string title, string? diagram, string emptyText, DiagramRenderMode renderMode) {
+            html.AppendLine($"<h2>{Encode(title)}</h2>");
+            if (diagram is null) {
+                html.AppendLine($"<p><em>{Encode(emptyText)}</em></p>");
+                return;
+            }
+            if (!DiagramBuilder.IsWithinMermaidLimits(diagram)) {
+                html.AppendLine("<p class=\"note\"><em>Diagram omitted: the source exceeds the CqrsLens " + "safety limit (45,000 characters / 400 edges).</em></p>");
+                return;
+            }
+            html.AppendLine("<figure class=\"diagram\">");
+            html.AppendLine(Render(diagram, renderMode));
+            html.AppendLine("</figure>");
+        }
+        internal static void AppendCqrs(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode)
+            => AppendCqrs(html, result, renderMode, CqrsMapSplitMode.Count);
+        internal static void AppendCqrs(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode, CqrsMapSplitMode cqrsMapSplit) {
+            html.AppendLine("<h2>CQRS Map</h2>");
+            var sections = DiagramBuilder.CqrsMapSections(result, cqrsMapSplit);
+            if (sections.Count == 0) { html.AppendLine("<p><em>No MediatR requests found.</em></p>"); return; }
+            AppendCqrsLegend(html, result);
+            html.AppendLine($"<p class=\"note\">{CqrsGroupingNote(cqrsMapSplit)}</p>");
+            if (sections.Count > 1) {
+                var projectCount = result.Requests.Select(r => string.IsNullOrEmpty(r.ProjectName) ? "(unassigned)" : r.ProjectName)
+                    .Distinct(StringComparer.Ordinal).Count();
+                var projectText = projectCount == 1 ? "1 project" : $"{projectCount} projects";
+                html.AppendLine($"<p class=\"note\">{result.Requests.Count} requests across {projectText}. " + CqrsSplitNote(cqrsMapSplit) + "</p>");
+            }
+            var renderedSources = RenderBatch(sections.Select(s => s.Source).ToArray(), renderMode);
+            for (var i = 0; i < sections.Count; i++) {
+                var section = sections[i];
+                if (sections.Count > 1)
+                    html.AppendLine($"<h3>{Encode(section.Heading)}</h3>");
+                if (renderedSources[i].Length == 0) {
+                    html.AppendLine($"<p class=\"note\"><em>Diagram omitted: {section.Requests.Count} requests exceed " +
+                                    "the CqrsLens safety limit (45,000 characters / 400 edges). The Requests table " + "below lists every request.</em></p>");
+                    continue;
+                }
+                html.AppendLine("<figure class=\"diagram\">");
+                html.AppendLine(renderedSources[i]);
+                html.AppendLine($"<figcaption>{Encode(section.Caption)}</figcaption>");
+                html.AppendLine("</figure>");
+            }
+        }
+        internal static void AppendFlow(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
+            var sections = DiagramBuilder.FlowDiagramSections(result);
+            if (sections.Count == 0) return;
+            html.AppendLine("<h2>Flow</h2>");
+            var totalEdges = sections.Sum(s => s.Edges.Count + s.ResolvedEdges.Count);
+            var edgeText = totalEdges == 1 ? "1 resolved flow edge" : $"{totalEdges} resolved flow edges";
+            var sectionText = sections.Count == 1 ? "1 diagram" : $"{sections.Count} feature/project diagrams";
+            var unresolvedNote = result.UnresolvedDispatches.Count > 0
+                ? $" {result.UnresolvedDispatches.Count} unresolved dispatch call(s) are not drawn as edges." : "";
+            var dbContextNote = result.ResolvedEdges.Count > 0 ? "DbContext nodes appear when a handler references a discovered DbContext type directly, " +
+                  "or through an injected interface resolved through DI"
+                : "DbContext nodes appear only when a handler directly references a discovered DbContext type";
+            html.AppendLine($"<p class=\"note\">{Encode(edgeText)} across {Encode(sectionText)} " +
+                $"(endpoint → request → handler and onward; {Encode(dbContextNote)}; " + $"every flow edge appears in exactly one diagram).{Encode(unresolvedNote)}</p>");
+            AppendFlowLegend(html, result.ResolvedEdges.Count > 0);
+            var renderedSources = RenderBatch(sections.Select(s => s.Source).ToArray(), renderMode);
+            for (var i = 0; i < sections.Count; i++) {
+                var section = sections[i];
+                if (sections.Count > 1 || section.Label is not null)
+                    html.AppendLine($"<h3>{Encode(section.Heading)}</h3>");
+                if (renderedSources[i].Length == 0) {
+                    html.AppendLine($"<p class=\"note\"><em>Diagram omitted: {section.Edges.Count} edges exceed " +
+                                    "the CqrsLens safety limit (45,000 characters / 400 edges).</em></p>");
+                    continue;
+                }
+                html.AppendLine("<figure class=\"diagram\">");
+                html.AppendLine(renderedSources[i]);
+                html.AppendLine($"<figcaption>{Encode(section.Caption)}</figcaption>");
+                html.AppendLine("</figure>");
+            }
+        }
+        private static void AppendFlowLegend(StringBuilder html, bool hasResolvedEdges) {
+            html.AppendLine("<ul class=\"legend\" aria-label=\"Flow map legend\">");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#e0f2fe;border-color:#0284c7\" aria-hidden=\"true\"></span>Endpoint</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#dbeafe;border-color:#2563eb\" aria-hidden=\"true\"></span>Request</li>");
+            html.AppendLine("<li><span class=\"swatch handler\" aria-hidden=\"true\"></span>Handler</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#fdf4ff;border-color:#a21caf\" aria-hidden=\"true\"></span>Notification</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#ecfdf5;border-color:#059669\" aria-hidden=\"true\"></span>DbContext</li>");
+            if (hasResolvedEdges)
+                html.AppendLine("<li><span class=\"swatch\" style=\"background:#ffffff;border-color:#7c3aed;border-style:dashed\" aria-hidden=\"true\"></span>DI-resolved (dotted)</li>");
+            html.AppendLine("</ul>");
+        }
+        private static string CqrsGroupingNote(CqrsMapSplitMode split) => split == CqrsMapSplitMode.Feature
+                ? "Requests are grouped by feature. Handler and validator nodes are shown " + "where linked and may be declared in a different project."
+                : "Requests are grouped by declaring project. Handler and validator nodes are shown " + "where linked and may be declared in a different project.";
+        private static string CqrsSplitNote(CqrsMapSplitMode split) => split switch {
+            CqrsMapSplitMode.Feature => "Diagrams are split by feature; every request appears exactly once.",
+            CqrsMapSplitMode.Unsplit => "Diagrams are grouped by project and only split further when a map exceeds GitHub's " +
+                "rendering limits; every request appears exactly once.", _ =>
+                "Diagrams are split by project and balanced so each stays within GitHub's " + "rendering limits; every request appears exactly once.",
+        };
+        private static void AppendCqrsLegend(StringBuilder html, AnalysisResult result) {
+            html.AppendLine("<ul class=\"legend\" aria-label=\"CQRS map legend\">");
+            AppendLegendItem(html, "command", "Command");
+            AppendLegendItem(html, "query", "Query");
+            AppendLegendItem(html, "request", "Other request");
+            AppendLegendItem(html, "handler", "Handler");
+            AppendLegendItem(html, "validator", "Validator");
+            if (result.Checks.Any(c => c.Code == ArchitectureChecker.MissingHandlerCode)) AppendLegendItem(html, "missing", "Missing handler");
+            if (result.Checks.Any(c => c.Code == ArchitectureChecker.CommandWithoutValidatorCode))
+                AppendLegendItem(html, "no-validator", "Command without validator");
+            html.AppendLine("</ul>");
+        }
+        internal static void AppendLayerLegend(StringBuilder html, AnalysisResult result) {
+            html.AppendLine("<ul class=\"legend\" aria-label=\"Layer colors\">");
+            AppendLegendItem(html, "domain", "Domain");
+            AppendLegendItem(html, "application", "Application");
+            AppendLegendItem(html, "infrastructure", "Infrastructure");
+            AppendLegendItem(html, "api", "Api / Web / UI");
+            AppendLegendItem(html, "tests", "Tests / other");
+            if (result.Checks.Any(c => c.Code == ArchitectureChecker.LayerViolationCode)) AppendLegendItem(html, "violation", "Layer violation");
+            html.AppendLine("</ul>");
+        }
+        private static void AppendLegendItem(StringBuilder html, string swatch, string label) => html.AppendLine(
+                $"<li><span class=\"swatch {Encode(swatch)}\" aria-hidden=\"true\"></span>{Encode(label)}</li>");
+        internal static string Render(string mermaidCode,
+            DiagramRenderMode renderMode = DiagramRenderMode.Mermaid) => renderMode is DiagramRenderMode.Svg or DiagramRenderMode.Interactive
+                ? MermaidSvgRenderer.Render(mermaidCode) : $"<pre class=\"mermaid\">{Encode(mermaidCode)}</pre>";
+    }
+
+    internal static class HtmlDirectSectionRenderer {
+        internal static void AppendFlows(StringBuilder html, IReadOnlyList<DirectFlowDiagramSection> sections, DiagramRenderMode renderMode) {
+            if (sections.Count == 0) return;
+            html.AppendLine("<section id=\"direct-flows\">");
+            html.AppendLine("<details class=\"portal-section\" open>");
+            html.AppendLine($"<summary class=\"portal-summary\">Direct Flows ({sections.Count} project(s))</summary>");
+            html.AppendLine("<div class=\"portal-body\">");
+            html.AppendLine("<h2>Direct Flows</h2>");
+            html.AppendLine("<p class=\"note\">Non-CQRS execution paths (HTTP Direct, gRPC, Background Workers, and Event Consumers) " +
+                            "traced from entrypoints through injected services to DbContexts and published integration events.</p>");
+            AppendFlowLegend(html);
+            var renderedFlows = RenderBatch(sections.Select(s => s.Source).ToArray(), renderMode);
+            for (var i = 0; i < sections.Count; i++) {
+                var section = sections[i];
+                html.AppendLine($"<h3>{Encode(section.Heading)}</h3>");
+                if (renderedFlows[i].Length == 0) {
+                    html.AppendLine("<p class=\"note\"><em>Diagram omitted: the direct flow exceeds the CqrsLens " + "safety limit (45,000 characters / 400 edges).</em></p>");
+                    continue;
+                }
+                html.AppendLine("<figure class=\"diagram\">");
+                html.AppendLine(renderedFlows[i]);
+                html.AppendLine($"<figcaption>{Encode(section.Caption)}</figcaption>");
+                html.AppendLine("</figure>");
+            }
+            html.AppendLine("</div>");
+            html.AppendLine("</details>");
+            html.AppendLine("</section>");
+        }
+        internal static void AppendSequences(StringBuilder html, IReadOnlyList<DirectSequence> sequences, DiagramRenderMode renderMode,
+            string heading = "Operation Sequences") {
+            if (sequences.Count == 0) return;
+            html.AppendLine("<section id=\"operation-sequences\">");
+            html.AppendLine("<details class=\"portal-section\" open>");
+            html.AppendLine($"<summary class=\"portal-summary\">{Encode(heading)} ({sequences.Count})</summary>");
+            html.AppendLine("<div class=\"portal-body\">");
+            html.AppendLine($"<h2>{Encode(heading)}</h2>");
+            html.AppendLine("<p class=\"note\">Sequence diagrams for non-CQRS operations (direct HTTP endpoints, gRPC RPCs, workers, and event consumers) " +
+                            "built strictly from traced service, DbContext, and integration-event dependencies.</p>");
+            var renderedSeqs = RenderBatch(sequences.Select(s => s.Source).ToArray(), renderMode);
+            for (var i = 0; i < sequences.Count; i++) {
+                var seq = sequences[i];
+                html.AppendLine($"<h3>{Encode(seq.OperationName)}</h3>");
+                if (renderedSeqs[i].Length == 0) {
+                    html.AppendLine("<p class=\"note\"><em>Diagram omitted: the operation sequence exceeds the CqrsLens " +
+                                    "safety limit (45,000 characters / 400 edges).</em></p>");
+                    continue;
+                }
+                html.AppendLine("<figure class=\"diagram\">");
+                html.AppendLine(renderedSeqs[i]);
+                html.AppendLine($"<figcaption>{Encode(seq.Caption)}</figcaption>");
+                html.AppendLine("</figure>");
+            }
+            html.AppendLine("</div>");
+            html.AppendLine("</details>");
+            html.AppendLine("</section>");
+        }
+        private static void AppendFlowLegend(StringBuilder html) {
+            html.AppendLine("<ul class=\"legend\" aria-label=\"Direct flow legend\">");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#e0f2fe;border-color:#0284c7\" aria-hidden=\"true\"></span>HTTP / UI</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#eef2ff;border-color:#4f46e5\" aria-hidden=\"true\"></span>gRPC</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#fff7ed;border-color:#c2410c\" aria-hidden=\"true\"></span>Worker</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#fdf4ff;border-color:#a21caf\" aria-hidden=\"true\"></span>Consumer</li>");
+            html.AppendLine("<li><span class=\"swatch handler\" aria-hidden=\"true\"></span>Service</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#ecfdf5;border-color:#059669\" aria-hidden=\"true\"></span>DbContext</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#fefce8;border-color:#ca8a04;border-style:dashed\" aria-hidden=\"true\"></span>Published event</li>");
+            html.AppendLine("</ul>");
+        }
+    }
+
+    internal static class HtmlEndpointSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var view = EndpointCatalogView.Build(result);
+            html.AppendLine("<h2>API Endpoints</h2>");
+            html.AppendLine("<p class=\"note\">The HTTP surface and the request each endpoint dispatches to. " +
+                            "<code>inferred</code> marks a route or verb guessed from naming rather than read from " +
+                            "source; an <code>unresolved</code> target has no matching request in the model.</p>");
+            if (view.EndpointCount == 0) { html.AppendLine("<p><em>No endpoints discovered.</em></p>"); return; }
+            var inferred = view.InferredCount > 0 ? $" ({view.InferredCount} inferred)" : "";
+            html.AppendLine($"<p><strong>{view.EndpointCount} endpoint(s)</strong>{inferred} across " + $"{view.ProjectCount} project(s).</p>");
+            html.AppendLine("<table><thead><tr><th>Method</th><th>Route</th><th>Endpoint</th><th>Project</th>" +
+                            "<th>Target request</th><th>Handler</th><th>Inferred</th></tr></thead><tbody>");
+            foreach (var row in view.Rows)
+                html.AppendLine($"<tr><td>{Encode(row.Method)}</td><td><code>{Encode(row.Route)}</code></td>" +
+                                $"<td>{Encode(row.Endpoint)}</td><td>{Encode(row.Project)}</td>" + $"<td>{Encode(row.Target)}</td><td>{Encode(row.Handler)}</td>" +
+                                $"<td>{(row.Inferred ? "yes" : "—")}</td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlFindingsClusterRenderer {
+        internal static void Append(StringBuilder html, FindingsClustering.FindingsMetrics metrics) {
+            html.AppendLine("<h3>Findings by module and feature</h3>");
+            html.AppendLine("<p class=\"note\">Each row is one module (project) and feature cluster; " +
+                            "each column is a rule. Every finding is counted exactly once; findings whose target " +
+                            "has no resolvable feature appear under <code>(unassigned)</code>.</p>");
+            html.AppendLine($"<p><strong>{metrics.Total}</strong> finding(s): " + $"{metrics.Errors} error(s), {metrics.Warnings} warning(s) across " +
+                            $"{metrics.ByModule.Count} module(s) and {metrics.Clusters.Count} cluster(s).</p>");
+            var rules = metrics.ByRule.Select(r => r.Code).ToList();
+            var maxTotal = metrics.Clusters.Count == 0 ? 0 : metrics.Clusters.Max(c => c.Total);
+            html.AppendLine("<table class=\"findings-matrix\">");
+            html.Append("<thead><tr><th>Module</th><th>Feature</th>");
+            foreach (var rule in rules)
+                html.Append($"<th>{Encode(rule)}</th>");
+            html.AppendLine("<th>Errors</th><th>Warnings</th><th>Total</th></tr></thead>");
+            html.AppendLine("<tbody>");
+            foreach (var cluster in metrics.Clusters) {
+                html.Append($"<tr><td>{Encode(cluster.Module)}</td><td>{Encode(cluster.Feature)}</td>");
+                foreach (var rule in rules) {
+                    var match = cluster.Rules.FirstOrDefault(r => string.Equals(r.Code, rule, StringComparison.Ordinal));
+                    html.Append($"<td>{match?.Total ?? 0}</td>");
+                }
+                var pct = maxTotal == 0 ? 0 : (int)Math.Round(cluster.Total * 100.0 / maxTotal);
+                html.AppendLine($"<td>{cluster.Errors}</td><td>{cluster.Warnings}</td>" + $"<td>{cluster.Total} <span class=\"bar\" style=\"display:inline-block;height:8px;" +
+                    $"width:{pct.ToString(CultureInfo.InvariantCulture)}px;max-width:120px;background:#c7d2fe;" + $"vertical-align:middle\"></span></td></tr>");
+            }
+            html.AppendLine("</tbody></table>");
+            html.AppendLine("<h4>Findings by module</h4>");
+            html.AppendLine("<table><thead><tr><th>Module</th><th>Errors</th><th>Warnings</th><th>Total</th></tr></thead>");
+            html.AppendLine("<tbody>");
+            foreach (var module in metrics.ByModule)
+                html.AppendLine($"<tr><td>{Encode(module.Module)}</td><td>{module.Errors}</td>" + $"<td>{module.Warnings}</td><td>{module.Total}</td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlInteractiveScript {
+        internal const string Script = """
+            (() => { const searchInput = document.getElementById('cqrs-explorer-search'); const expandBtn = document.getElementById('cqrs-explorer-expand'); const collapseBtn = document.getElementById('cqrs-explorer-collapse'); const explorerItems = [...document.querySelectorAll('details.explorer-item')]; const tableRows = [...document.querySelectorAll('table.requests-table tbody tr')]; const openRequestInspector = (anchorId) => { const target = document.getElementById(anchorId); if (!target) return; if (target.tagName === 'DETAILS') target.open = true; target.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); history.replaceState(null, '', '#' + anchorId); }; if (searchInput) { searchInput.addEventListener('input', () => { const q = searchInput.value.trim().toLowerCase(); explorerItems.forEach((item) => { const hay = (item.getAttribute('data-search') || '').toLowerCase(); item.hidden = q.length > 0 && !hay.includes(q); }); tableRows.forEach((row) => { const hay = (row.getAttribute('data-search') || '').toLowerCase(); row.hidden = q.length > 0 && !hay.includes(q); }); }); } if (expandBtn) { expandBtn.addEventListener('click', () => { explorerItems.forEach((item) => { if (!item.hidden) item.open = true; }); }); } if (collapseBtn) { collapseBtn.addEventListener('click', () => { explorerItems.forEach((item) => { item.open = false; }); }); } document.querySelectorAll('a.req-link').forEach((link) => { link.addEventListener('click', (e) => { const href = link.getAttribute('href') || ''; if (href.startsWith('#')) { e.preventDefault(); openRequestInspector(href.slice(1)); } }); }); const byName = new Map(); explorerItems.forEach((item) => { const reqName = item.getAttribute('data-request-name'); const reqFull = item.getAttribute('data-request-fullname');
+            if (reqName && !byName.has(reqName)) byName.set(reqName, item.id); if (reqFull) byName.set(reqFull, item.id); }); const mkEl = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; }; const numAttr = (el, name) => parseFloat(el.getAttribute(name) || '0') || 0; let activePan = null; window.addEventListener('mousemove', (e) => { if (!activePan) return; const dx = e.clientX - activePan.startX; const dy = e.clientY - activePan.startY; if (!activePan.dragged && Math.hypot(dx, dy) > 4) { activePan.dragged = true; activePan.container.classList.add('is-dragging'); } if (activePan.dragged) { activePan.container.scrollLeft = activePan.startScrollX - dx; activePan.container.scrollTop = activePan.startScrollY - dy; } }); window.addEventListener('mouseup', () => { if (!activePan) return; const pan = activePan; activePan = null; pan.container.classList.remove('is-dragging'); if (pan.dragged) pan.markDragged(); }); const escapeHandlers = []; document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; for (const fn of escapeHandlers) fn(); }); const enhanceSvgDiagram = (container) => { const svg = container.querySelector('svg'); if (!svg || container.dataset.interactiveAttached === '1') return; container.dataset.interactiveAttached = '1'; const markerPrefix = svg.getAttribute('data-marker-prefix') || ''; const flowchartNodes = [...svg.querySelectorAll('g.node[data-id]')]; const erNodes = [...svg.querySelectorAll('g.er-entity[data-id]')]; const seqNodes = [...svg.querySelectorAll('g.seq-participant[data-id]')]; let kind = 'flowchart'; let rawNodeEls = flowchartNodes; if (erNodes.length > 0) { kind = 'er';
+            rawNodeEls = erNodes; } else if (seqNodes.length > 0) { kind = 'sequence'; rawNodeEls = seqNodes; } const nodeGroups = new Map(); const nodeLabels = new Map(); rawNodeEls.forEach((el) => { const id = el.getAttribute('data-id'); if (!id) return; if (!nodeGroups.has(id)) nodeGroups.set(id, []); nodeGroups.get(id).push(el); if (!nodeLabels.has(id)) { const txtEl = kind === 'er' ? el.querySelector('.svg-er-title') : kind === 'sequence' ? el.querySelector('.svg-seq-text') : el.querySelector('.svg-node-text, text'); nodeLabels.set(id, ((txtEl && txtEl.textContent) || id).trim()); } el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', nodeLabels.get(id)); }); const edges = []; const origMarkers = new Map(); const pillsByIdx = new Map(); const lifelinesById = new Map(); const seqNotes = [...svg.querySelectorAll('g.seq-note')]; const subgraphs = []; if (kind === 'flowchart') { svg.querySelectorAll('g.edge-label[data-edge-index]').forEach((p) => { pillsByIdx.set(p.getAttribute('data-edge-index'), p); }); [...svg.querySelectorAll('g.edge[data-source][data-target]')].forEach((el, i) => { const key = el.getAttribute('data-edge-index') || String(i); const pathEl = el.querySelector('path.svg-edge-path'); if (pathEl && !origMarkers.has(pathEl)) origMarkers.set(pathEl, pathEl.getAttribute('marker-end') || ''); edges.push({ key, el, pill: pillsByIdx.get(key) || null, src: el.getAttribute('data-source') || '', dst: el.getAttribute('data-target') || '', label: (el.getAttribute('data-label') || (el.querySelector('title') && el.querySelector('title').textContent) || '').trim(), lineEl: pathEl }); }); svg.querySelectorAll('g.subgraph').forEach((sgEl) => {
+            const rect = sgEl.querySelector('rect.svg-sg-box'); if (!rect) return; const sx = numAttr(rect, 'x'); const sy = numAttr(rect, 'y'); const sw = numAttr(rect, 'width'); const sh = numAttr(rect, 'height'); const members = new Set(); nodeGroups.forEach((els, id) => { const r = els[0] && els[0].querySelector('rect'); if (!r) return; const cx = numAttr(r, 'x') + numAttr(r, 'width') / 2; const cy = numAttr(r, 'y') + numAttr(r, 'height') / 2; if (cx >= sx && cx <= sx + sw && cy >= sy && cy <= sy + sh) members.add(id); }); subgraphs.push({ el: sgEl, members }); }); } else if (kind === 'er') { svg.querySelectorAll('g.er-relationship-label[data-edge-index]').forEach((p) => { pillsByIdx.set(p.getAttribute('data-edge-index'), p); }); [...svg.querySelectorAll('g.er-relationship[data-principal][data-dependent]')].forEach((el, i) => { const key = el.getAttribute('data-edge-index') || String(i); const lineEl = el.querySelector('path.svg-er-line'); if (lineEl && !origMarkers.has(lineEl)) origMarkers.set(lineEl, lineEl.getAttribute('marker-end') || ''); edges.push({ key, el, pill: pillsByIdx.get(key) || null, src: el.getAttribute('data-principal') || '', dst: el.getAttribute('data-dependent') || '', label: (el.getAttribute('data-label') || '').trim(), lineEl }); }); } else { svg.querySelectorAll('line.svg-seq-lifeline[data-participant]').forEach((lineEl) => { const pid = lineEl.getAttribute('data-participant'); if (pid) lifelinesById.set(pid, lineEl); }); [...svg.querySelectorAll('g.seq-message[data-from][data-to]')].forEach((el, i) => { const key = el.getAttribute('data-edge-index') || String(i); const lineEl = el.querySelector('.svg-seq-msg-line'); if (lineEl && !origMarkers.has(lineEl))
+            origMarkers.set(lineEl, lineEl.getAttribute('marker-end') || ''); edges.push({ key, el, pill: null, src: el.getAttribute('data-from') || '', dst: el.getAttribute('data-to') || '', label: (el.getAttribute('data-label') || (el.querySelector('title') && el.querySelector('title').textContent) || '').trim(), lineEl }); }); } container.classList.add('is-interactive'); const vb = svg.viewBox && svg.viewBox.baseVal; const natW = (vb && vb.width > 0) ? vb.width : (numAttr(svg, 'width') || 800); let zoom = 1.0; const applyZoom = (mode) => { if (mode === 'fit') { svg.style.width = '100%'; svg.style.maxWidth = '100%'; } else { svg.style.maxWidth = 'none'; svg.style.width = Math.round(natW * zoom) + 'px'; } svg.style.height = 'auto'; }; applyZoom('fixed'); const toolbar = mkEl('div', 'diagram-toolbar'); const searchBox = mkEl('input', 'diagram-search'); searchBox.type = 'search'; searchBox.placeholder = 'Find component…'; searchBox.setAttribute('aria-label', 'Find component in diagram'); const modeGroup = mkEl('div', 'diagram-mode-group'); modeGroup.setAttribute('role', 'group'); modeGroup.setAttribute('aria-label', 'Connection direction filter'); const dirButtons = {}; const addDirBtn = (val, label) => { const b = mkEl('button', 'diagram-btn' + (val === 'all' ? ' is-active' : ''), label); b.type = 'button'; b.addEventListener('click', () => { direction = val; Object.entries(dirButtons).forEach(([k, btn]) => btn.classList.toggle('is-active', k === val)); renderState(); }); dirButtons[val] = b; modeGroup.appendChild(b); }; addDirBtn('all', 'All'); addDirBtn('in', 'In ←');
+            addDirBtn('out', 'Out →'); const chainBtn = mkEl('button', 'diagram-btn', 'Chain'); chainBtn.type = 'button'; chainBtn.title = 'Toggle full multi-hop upstream/downstream chain'; chainBtn.addEventListener('click', () => { chainMode = !chainMode; chainBtn.classList.toggle('is-active', chainMode); renderState(); }); modeGroup.appendChild(chainBtn); const zoomGroup = mkEl('div', 'diagram-zoom-group'); const mkZoomBtn = (label, fn) => { const b = mkEl('button', 'diagram-btn', label); b.type = 'button'; b.addEventListener('click', fn); return b; }; zoomGroup.append( mkZoomBtn('−', () => { zoom = Math.max(0.4, zoom - 0.15); applyZoom('fixed'); }), mkZoomBtn('100%', () => { zoom = 1.0; applyZoom('fixed'); }), mkZoomBtn('Fit', () => applyZoom('fit')), mkZoomBtn('+', () => { zoom = Math.min(2.5, zoom + 0.15); applyZoom('fixed'); }), mkZoomBtn('Reset', () => clearFocus(true)) ); toolbar.append(searchBox, modeGroup, zoomGroup); const inspector = mkEl('div', 'diagram-inspector'); inspector.setAttribute('aria-live', 'polite'); container.parentNode.insertBefore(toolbar, container); container.parentNode.insertBefore(inspector, container); let selectedNodeId = null; let selectedEdgeKey = null; let direction = 'all'; let chainMode = false; let query = ''; let suppressClick = false; const restoreLine = (edge) => { if (!edge.lineEl) return; const orig = origMarkers.get(edge.lineEl) || ''; if (orig) edge.lineEl.setAttribute('marker-end', orig); else edge.lineEl.removeAttribute('marker-end'); }; const setMarker = (edge, markerId) => { if (!edge.lineEl || edge.el.classList.contains('is-violation')) return; const orig = origMarkers.get(edge.lineEl) || '';
+            if (orig) edge.lineEl.setAttribute('marker-end', 'url(#' + markerPrefix + markerId + ')'); }; const scrollNodeIntoView = (nodeId) => { const els = nodeGroups.get(nodeId); if (!els || !els[0]) return; const rect = els[0].querySelector('rect'); if (!rect) return; const box = svg.getBoundingClientRect(); const scale = box.width > 0 ? box.width / natW : 1; const cx = (numAttr(rect, 'x') + numAttr(rect, 'width') / 2) * scale; const cy = (numAttr(rect, 'y') + numAttr(rect, 'height') / 2) * scale; container.scrollTo({ left: Math.max(0, cx - container.clientWidth / 2), top: Math.max(0, cy - container.clientHeight / 2), behavior: 'smooth' }); }; const collectBfs = (startId, reverse) => { const foundEdges = new Set(); const foundNodes = new Set(); const visited = new Set([startId]); const queue = [startId]; while (queue.length > 0) { const cur = queue.shift(); edges.forEach((e) => { const hit = reverse ? e.dst === cur : e.src === cur; if (!hit) return; foundEdges.add(e); const next = reverse ? e.src : e.dst; if (next !== startId) { foundNodes.add(next); if (chainMode && !visited.has(next)) { visited.add(next); queue.push(next); } } }); if (!chainMode) break; } return { foundEdges, foundNodes }; }; const makeNodeChip = (nodeId, cls) => { const chip = mkEl('button', 'inspector-chip ' + cls, nodeLabels.get(nodeId) || nodeId); chip.type = 'button'; chip.addEventListener('click', () => { selectNode(nodeId); scrollNodeIntoView(nodeId); }); return chip; }; const resetClasses = () => { svg.classList.remove('is-focusing'); nodeGroups.forEach((els) => { els.forEach((el) => el.classList.remove( 'is-selected', 'is-neighbor-in', 'is-neighbor-out', 'is-neighbor-both', 'is-match', 'is-dim')); }); edges.forEach((e) => { e.el.classList.remove('is-in', 'is-out', 'is-active', 'is-dim');
+            if (e.pill) e.pill.classList.remove('is-in', 'is-out', 'is-active', 'is-dim'); restoreLine(e); }); lifelinesById.forEach((line) => line.classList.remove('is-active', 'is-dim')); seqNotes.forEach((n) => n.classList.remove('is-dim')); subgraphs.forEach((sg) => sg.el.classList.remove('is-dim', 'is-active')); }; const renderInspector = (info) => { inspector.textContent = ''; if (info.mode === 'idle') { inspector.appendChild(mkEl( 'span', 'inspector-hint', 'Click any component or arrow to focus its incoming/outgoing paths · Drag canvas to pan · Esc to reset')); return; } if (info.mode === 'search') { const header = mkEl('div', 'inspector-header'); header.appendChild(mkEl( 'span', 'inspector-title', 'Matches (' + info.matches.length + ') — press Enter to focus first')); inspector.appendChild(header); if (info.matches.length > 0) { const row = mkEl('div', 'inspector-group'); info.matches.slice(0, 12).forEach((id) => row.appendChild(makeNodeChip(id, 'chip-match'))); inspector.appendChild(row); } return; } if (info.mode === 'edge') { const e = info.edge; const header = mkEl('div', 'inspector-header'); const flow = mkEl('div', 'inspector-edge-flow'); flow.appendChild(makeNodeChip(e.src, 'chip-in')); flow.appendChild(mkEl('span', 'inspector-arrow', e.label ? ' ──(' + e.label + ')──▶ ' : ' ────▶ ')); flow.appendChild(makeNodeChip(e.dst, 'chip-out')); header.appendChild(flow); const clearBtn = mkEl('button', 'inspector-clear', 'Clear ×'); clearBtn.type = 'button'; clearBtn.addEventListener('click', () => clearFocus(false)); header.appendChild(clearBtn); inspector.appendChild(header); return; }
+            const label = nodeLabels.get(selectedNodeId) || selectedNodeId; const header = mkEl('div', 'inspector-header'); const left = mkEl('div', 'inspector-header-left'); left.appendChild(mkEl('span', 'inspector-title', label)); left.appendChild(mkEl( 'span', 'inspector-stats', 'In: ' + info.inNodes.size + ' · Out: ' + info.outNodes.size + ' · ' + (chainMode ? 'Chain' : '1-hop'))); header.appendChild(left); const right = mkEl('div', 'inspector-header-right'); const cqrsId = byName.get(label) || byName.get(selectedNodeId); if (cqrsId) { const jumpBtn = mkEl('button', 'inspector-clear', 'Inspect CQRS slice ↗'); jumpBtn.type = 'button'; jumpBtn.addEventListener('click', () => openRequestInspector(cqrsId)); right.appendChild(jumpBtn); } const clearBtn = mkEl('button', 'inspector-clear', 'Clear ×'); clearBtn.type = 'button'; clearBtn.addEventListener('click', () => clearFocus(false)); right.appendChild(clearBtn); header.appendChild(right); inspector.appendChild(header); if (info.inNodes.size > 0) { const row = mkEl('div', 'inspector-group'); row.appendChild(mkEl('span', 'inspector-group-label chip-in-lbl', '← In')); [...info.inNodes].forEach((id) => row.appendChild(makeNodeChip(id, 'chip-in'))); inspector.appendChild(row); } if (info.outNodes.size > 0) { const row = mkEl('div', 'inspector-group'); row.appendChild(mkEl('span', 'inspector-group-label chip-out-lbl', 'Out →')); [...info.outNodes].forEach((id) => row.appendChild(makeNodeChip(id, 'chip-out'))); inspector.appendChild(row); } }; const renderState = () => { resetClasses(); if (selectedNodeId && nodeGroups.has(selectedNodeId)) { svg.classList.add('is-focusing'); const up = (direction === 'all' || direction === 'in') ? collectBfs(selectedNodeId, true)
+            : { foundEdges: new Set(), foundNodes: new Set() }; const down = (direction === 'all' || direction === 'out') ? collectBfs(selectedNodeId, false) : { foundEdges: new Set(), foundNodes: new Set() }; const visibleNodes = new Set([selectedNodeId, ...up.foundNodes, ...down.foundNodes]); edges.forEach((e) => { const isIn = up.foundEdges.has(e); const isOut = down.foundEdges.has(e); if (isIn && isOut) { e.el.classList.add('is-active'); if (e.pill) e.pill.classList.add('is-active'); setMarker(e, 'arrow-active'); } else if (isIn) { e.el.classList.add('is-in'); if (e.pill) e.pill.classList.add('is-in'); setMarker(e, 'arrow-in'); } else if (isOut) { e.el.classList.add('is-out'); if (e.pill) e.pill.classList.add('is-out'); setMarker(e, 'arrow-out'); } else { e.el.classList.add('is-dim'); if (e.pill) e.pill.classList.add('is-dim'); } }); nodeGroups.forEach((els, id) => { const isSel = id === selectedNodeId; const isIn = up.foundNodes.has(id); const isOut = down.foundNodes.has(id); els.forEach((el) => { if (isSel) el.classList.add('is-selected'); else if (isIn && isOut) el.classList.add('is-neighbor-both'); else if (isIn) el.classList.add('is-neighbor-in'); else if (isOut) el.classList.add('is-neighbor-out'); else el.classList.add('is-dim'); }); }); lifelinesById.forEach((line, pid) => { if (visibleNodes.has(pid)) line.classList.add('is-active'); else line.classList.add('is-dim'); }); seqNotes.forEach((n) => n.classList.add('is-dim')); subgraphs.forEach((sg) => { const hasVisible = [...visibleNodes].some((id) => sg.members.has(id)); sg.el.classList.add(hasVisible ? 'is-active' : 'is-dim'); }); renderInspector({ mode: 'node', inNodes: up.foundNodes, outNodes: down.foundNodes }); return; }
+            if (selectedEdgeKey) { const targetEdge = edges.find((e) => e.key === selectedEdgeKey); if (targetEdge) { svg.classList.add('is-focusing'); const activeNodes = new Set([targetEdge.src, targetEdge.dst]); edges.forEach((e) => { if (e === targetEdge) { e.el.classList.add('is-active'); if (e.pill) e.pill.classList.add('is-active'); setMarker(e, 'arrow-active'); } else { e.el.classList.add('is-dim'); if (e.pill) e.pill.classList.add('is-dim'); } }); nodeGroups.forEach((els, id) => { els.forEach((el) => { if (id === targetEdge.src && id === targetEdge.dst) el.classList.add('is-selected'); else if (id === targetEdge.src) el.classList.add('is-neighbor-in'); else if (id === targetEdge.dst) el.classList.add('is-neighbor-out'); else el.classList.add('is-dim'); }); }); lifelinesById.forEach((line, pid) => { line.classList.add(activeNodes.has(pid) ? 'is-active' : 'is-dim'); }); seqNotes.forEach((n) => n.classList.add('is-dim')); subgraphs.forEach((sg) => { const hasVisible = [...activeNodes].some((id) => sg.members.has(id)); sg.el.classList.add(hasVisible ? 'is-active' : 'is-dim'); }); renderInspector({ mode: 'edge', edge: targetEdge }); return; } } if (query.length > 0) { svg.classList.add('is-focusing'); const matches = []; const matchSet = new Set(); nodeLabels.forEach((lbl, id) => { if (lbl.toLowerCase().includes(query) || id.toLowerCase().includes(query)) { matches.push(id); matchSet.add(id); } }); nodeGroups.forEach((els, id) => { els.forEach((el) => el.classList.add(matchSet.has(id) ? 'is-match' : 'is-dim')); }); edges.forEach((e) => { const hit = matchSet.has(e.src) || matchSet.has(e.dst);
+            e.el.classList.add(hit ? 'is-active' : 'is-dim'); if (e.pill) e.pill.classList.add(hit ? 'is-active' : 'is-dim'); }); lifelinesById.forEach((line, pid) => { line.classList.add(matchSet.has(pid) ? 'is-active' : 'is-dim'); }); seqNotes.forEach((n) => n.classList.add('is-dim')); subgraphs.forEach((sg) => { const hasVisible = matches.some((id) => sg.members.has(id)); sg.el.classList.add(hasVisible ? 'is-active' : 'is-dim'); }); renderInspector({ mode: 'search', matches }); return; } renderInspector({ mode: 'idle' }); }; const selectNode = (id) => { selectedEdgeKey = null; selectedNodeId = selectedNodeId === id ? null : id; renderState(); }; const selectEdge = (key) => { selectedNodeId = null; selectedEdgeKey = selectedEdgeKey === key ? null : key; renderState(); }; const clearFocus = (resetZoomToo) => { selectedNodeId = null; selectedEdgeKey = null; query = ''; searchBox.value = ''; if (resetZoomToo) { zoom = 1.0; applyZoom('fixed'); direction = 'all'; chainMode = false; chainBtn.classList.remove('is-active'); Object.entries(dirButtons).forEach(([k, btn]) => btn.classList.toggle('is-active', k === 'all')); } renderState(); }; nodeGroups.forEach((els, id) => { els.forEach((el) => { el.addEventListener('click', (e) => { if (suppressClick) return; e.stopPropagation(); selectNode(id); }); el.addEventListener('dblclick', (e) => { e.stopPropagation(); const lbl = nodeLabels.get(id) || id; const anchor = byName.get(lbl) || byName.get(id); if (anchor) openRequestInspector(anchor); }); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault(); selectNode(id); } else if (e.key === 'Escape') { clearFocus(false); } }); }); }); edges.forEach((edge) => { edge.el.addEventListener('click', (e) => { if (suppressClick) return; e.stopPropagation(); selectEdge(edge.key); }); if (edge.pill) { edge.pill.addEventListener('click', (e) => { if (suppressClick) return; e.stopPropagation(); selectEdge(edge.key); }); } }); svg.addEventListener('click', (e) => { if (suppressClick) return; if (e.target === svg || e.target.classList.contains('svg-sg-box')) clearFocus(false); }); searchBox.addEventListener('input', () => { selectedNodeId = null; selectedEdgeKey = null; query = searchBox.value.trim().toLowerCase(); renderState(); }); searchBox.addEventListener('keydown', (e) => { if (e.key === 'Enter' && query.length > 0) { e.preventDefault(); for (const [id, lbl] of nodeLabels.entries()) { if (lbl.toLowerCase().includes(query) || id.toLowerCase().includes(query)) { selectNode(id); scrollNodeIntoView(id); break; } } } else if (e.key === 'Escape') { clearFocus(false); } }); container.addEventListener('mousedown', (e) => { if (e.button !== 0) return; activePan = { container, startX: e.clientX, startY: e.clientY, startScrollX: container.scrollLeft, startScrollY: container.scrollTop, dragged: false, markDragged: () => { suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); } }; }); container.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom = Math.min(2.5, Math.max(0.4, zoom + (e.deltaY < 0 ? 0.12 : -0.12))); applyZoom('fixed'); } }, { passive: false }); escapeHandlers.push(() => { if (selectedNodeId || selectedEdgeKey || query.length > 0)
+            clearFocus(false); }); renderState(); }; const scheduleDiagramEnhance = (container) => { let node = container.parentElement; let closedDetails = null; while (node) { if (node.tagName === 'DETAILS' && !node.open) closedDetails = node; node = node.parentElement; } if (!closedDetails) { enhanceSvgDiagram(container); return; } closedDetails.addEventListener('toggle', () => { if (closedDetails.open) scheduleDiagramEnhance(container); }, { once: true }); }; document.querySelectorAll('.svg-diagram').forEach(scheduleDiagramEnhance); })();
+            """;
+    }
+
+    internal static class HtmlNotificationSectionRenderer {
+        internal static void Render(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
+            if (result.Notifications.Count == 0 && result.NotificationHandlers.Count == 0) return;
+            html.AppendLine("<h2>Domain Events &amp; Notifications</h2>");
+            var notificationMap = DiagramBuilder.NotificationMap(result);
+            if (notificationMap is not null) {
+                AppendNotificationLegend(html);
+                if (!DiagramBuilder.IsWithinMermaidLimits(notificationMap)) {
+                    html.AppendLine("<p class=\"note\"><em>Diagram omitted: notification graph exceeds the " +
+                                    "CqrsLens safety limit (45,000 characters / 400 edges).</em></p>");
+                } else {
+                    html.AppendLine("<figure class=\"diagram\">");
+                    html.AppendLine(HtmlDiagramSectionRenderer.Render(notificationMap, renderMode));
+                    html.AppendLine($"<figcaption>{Encode(NotificationCaption(result))}</figcaption>");
+                    html.AppendLine("</figure>");
+                }
+            }
+            if (result.Notifications.Count > 0) {
+                var allHandlers = result.Notifications.SelectMany(n => n.Handlers).Distinct(StringComparer.Ordinal).ToList();
+                html.AppendLine("<table>");
+                html.AppendLine("<thead><tr><th>Notification</th><th>Marker</th><th>Handlers</th><th>Project</th><th>Source</th></tr></thead>");
+                html.AppendLine("<tbody>");
+                foreach (var n in result.Notifications) {
+                    var handlers = n.Handlers.Count > 0 ? string.Join(", ", n.Handlers
+                            .Select(h => MermaidDiagramText.ShortTypeName(h, allHandlers)).OrderBy(h => h, StringComparer.Ordinal)) : "—";
+                    var loc = n.Location is null ? "—" : $"<code>{Encode(n.Location.ToString())}</code>";
+                    html.AppendLine($"<tr><td><code>{Encode(n.Name)}</code></td><td><code>{Encode(n.ViaMarker ?? "INotification")}</code></td>" +
+                        $"<td>{Encode(handlers)}</td><td>{Encode(n.ProjectName ?? "—")}</td><td>{loc}</td></tr>");
+                }
+                html.AppendLine("</tbody>");
+                html.AppendLine("</table>");
+            }
+        }
+        private static void AppendNotificationLegend(StringBuilder html) {
+            html.AppendLine("<ul class=\"legend\" aria-label=\"Notification map legend\">");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#fdf4ff;border-color:#a21caf\" aria-hidden=\"true\"></span>Notification</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#fffbeb;border-color:#d97706;border-style:dashed\" aria-hidden=\"true\"></span>Orphan notification</li>");
+            html.AppendLine("<li><span class=\"swatch handler\" aria-hidden=\"true\"></span>Handler</li>");
+            html.AppendLine("<li><span class=\"swatch\" style=\"background:#eef2ff;border-color:#4f46e5\" aria-hidden=\"true\"></span>Publisher</li>");
+            html.AppendLine("</ul>");
+        }
+        private static string NotificationCaption(AnalysisResult result) {
+            var caption = $"{MermaidDiagramText.CountText(result.Notifications.Count, "notification")}, " +
+                          $"{MermaidDiagramText.CountText(result.NotificationHandlers.Count, "handler")}.";
+            var omission = NotificationDiagramBuilder.ComputeOmission(result);
+            if (omission.HasOmission) {
+                caption += $" {omission.Omitted} notifications with no publisher or handler are omitted from " +
+                           $"this diagram; all {omission.Total} are listed in the table below.";
+            }
+            return caption;
+        }
+    }
+
+    internal static class HtmlReportAssets {
+        internal const string MermaidVersion = "12.2.0";
+        internal const string MermaidIntegrity = "sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxft5NYgp";
+        internal const string Css = HtmlReportStyles.Css; internal const string MermaidBootstrapScript = HtmlReportScripts.MermaidBootstrapScript;
+        internal const string InteractiveDiagramScript = HtmlInteractiveScript.Script;
+    }
+
+    internal static class HtmlReportScripts {
+        internal const string MermaidBootstrapScript = """
+            (async () => { const searchInput = document.getElementById('cqrs-explorer-search'); const expandBtn = document.getElementById('cqrs-explorer-expand'); const collapseBtn = document.getElementById('cqrs-explorer-collapse'); const explorerItems = [...document.querySelectorAll('details.explorer-item')]; const tableRows = [...document.querySelectorAll('table.requests-table tbody tr')]; const openRequestInspector = (anchorId) => { const target = document.getElementById(anchorId); if (!target) return; if (target.tagName === 'DETAILS') target.open = true; target.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); history.replaceState(null, '', '#' + anchorId); }; if (searchInput) { searchInput.addEventListener('input', () => { const q = searchInput.value.trim().toLowerCase(); explorerItems.forEach((item) => { const hay = (item.getAttribute('data-search') || '').toLowerCase(); item.hidden = q.length > 0 && !hay.includes(q); }); tableRows.forEach((row) => { const hay = (row.getAttribute('data-search') || '').toLowerCase(); row.hidden = q.length > 0 && !hay.includes(q); }); }); } if (expandBtn) { expandBtn.addEventListener('click', () => { explorerItems.forEach((item) => { if (!item.hidden) item.open = true; }); }); } if (collapseBtn) { collapseBtn.addEventListener('click', () => { explorerItems.forEach((item) => { item.open = false; }); }); } document.querySelectorAll('a.req-link').forEach((link) => { link.addEventListener('click', (e) => { const href = link.getAttribute('href') || ''; if (href.startsWith('#')) { e.preventDefault(); openRequestInspector(href.slice(1)); } }); });
+            const nodes = [...document.querySelectorAll('pre.mermaid')]; const showSource = (node, message) => { const error = document.createElement('p'); error.className = 'diagram-error'; error.textContent = message; const details = document.createElement('details'); const summary = document.createElement('summary'); summary.textContent = 'Show diagram source'; const pre = document.createElement('pre'); pre.textContent = node.textContent ?? ''; details.append(summary, pre); node.replaceWith(error, details); }; if (typeof mermaid === 'undefined') { nodes.forEach((node) => showSource(node, 'Mermaid could not be loaded. The diagram source is shown below.')); return; } try { mermaid.initialize({ startOnLoad: false, theme: 'default', look: 'classic', layout: 'elk', maxTextSize: 50000, maxEdges: 500, securityLevel: 'strict', suppressErrorRendering: true, themeVariables: { fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' } }); } catch (error) { nodes.forEach((node) => showSource(node, 'Mermaid could not be initialized. ' + (error && error.message ? error.message : String(error)))); return; } const byName = new Map(); explorerItems.forEach((item) => { const reqName = item.getAttribute('data-request-name'); const reqFull = item.getAttribute('data-request-fullname'); if (reqName && !byName.has(reqName)) byName.set(reqName, item.id); if (reqFull) byName.set(reqFull, item.id); }); const attachZoomControls = (container, svgEl) => { if (!svgEl) return; const vb = svgEl.viewBox && svgEl.viewBox.baseVal; const natW = (vb && vb.width > 0) ? vb.width : svgEl.getBoundingClientRect().width || 800; svgEl.style.display = 'block'; svgEl.style.maxWidth = 'none'; svgEl.style.height = 'auto'; svgEl.style.margin = '0 auto'; let zoom = 1.0;
+            const applyZoom = (mode) => { if (mode === 'fit') { svgEl.style.width = '100%'; svgEl.style.maxWidth = '100%'; } else { svgEl.style.maxWidth = 'none'; svgEl.style.width = Math.round(natW * zoom) + 'px'; } }; applyZoom('fixed'); const bar = document.createElement('div'); bar.className = 'mermaid-toolbar'; const mkBtn = (label, onClick) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'mermaid-zoom-btn'; b.textContent = label; b.addEventListener('click', onClick); return b; }; bar.append( mkBtn('−', () => { zoom = Math.max(0.4, zoom - 0.15); applyZoom('fixed'); }), mkBtn('100%', () => { zoom = 1.0; applyZoom('fixed'); }), mkBtn('Fit', () => applyZoom('fit')), mkBtn('+', () => { zoom = Math.min(2.5, zoom + 0.15); applyZoom('fixed'); }) ); container.parentNode.insertBefore(bar, container); }; const wireMermaidFocus = (svgEl) => { if (!svgEl) return; const gNodes = [...svgEl.querySelectorAll('g.node')]; const links = [...svgEl.querySelectorAll('path.flowchart-link')]; if (gNodes.length === 0) return; const getNodeKey = (g) => { const raw = g.getAttribute('data-id') || g.id || ''; const m = /^flowchart-(.+)-\d+$/.exec(raw); return m ? m[1] : raw; }; const nodeKeys = new Set(gNodes.map(getNodeKey)); const getEndpoints = (p) => { let src = ''; let dst = ''; p.classList.forEach((c) => { if (c.startsWith('LS-')) src = c.slice(3); else if (c.startsWith('LE-')) dst = c.slice(3); }); if (src && dst) return [src, dst]; const raw = p.getAttribute('data-id') || p.id || ''; const trimmed = raw.replace(/^L[_-]/, '').replace(/[_-]\d+$/, '');
+            for (let idx = 1; idx < trimmed.length; idx++) { if (trimmed[idx] !== '_' && trimmed[idx] !== '-') continue; const candSrc = trimmed.slice(0, idx); const candDst = trimmed.slice(idx + 1); if (nodeKeys.has(candSrc) && nodeKeys.has(candDst)) return [candSrc, candDst]; } const m = /^L_(.+?)_(.+?)_\d+$/.exec(raw); if (m) return [m[1], m[2]]; return [src, dst]; }; let focused = null; const clearMermaid = () => { focused = null; svgEl.classList.remove('is-focusing'); gNodes.forEach((n) => n.classList.remove('is-selected', 'is-neighbor-in', 'is-neighbor-out', 'is-dim')); links.forEach((l) => l.classList.remove('is-active', 'is-dim')); }; gNodes.forEach((g) => { g.style.cursor = 'pointer'; const key = getNodeKey(g); g.addEventListener('click', (e) => { e.stopPropagation(); if (focused === key) { clearMermaid(); return; } focused = key; svgEl.classList.add('is-focusing'); const rel = new Set([key]); links.forEach((l) => { const [s, d] = getEndpoints(l); const hit = s === key || d === key; l.classList.toggle('is-active', hit); l.classList.toggle('is-dim', !hit); if (hit) { if (s) rel.add(s); if (d) rel.add(d); } }); gNodes.forEach((n) => { const nk = getNodeKey(n); n.classList.toggle('is-selected', nk === key); n.classList.toggle('is-dim', !rel.has(nk)); }); }); const label = (g.textContent || '').trim(); const anchorId = byName.get(label); if (anchorId) { g.addEventListener('dblclick', (e) => { e.stopPropagation(); openRequestInspector(anchorId); }); } }); svgEl.addEventListener('click', (e) => { if (e.target === svgEl) clearMermaid(); }); document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && focused !== null) clearMermaid(); }); }; for (let i = 0; i < nodes.length; i++) { const node = nodes[i];
+            const source = node.textContent ?? ''; try { const { svg } = await mermaid.render('cqrslens-diagram-' + i, source); node.innerHTML = svg; const svgEl = node.querySelector('svg'); attachZoomControls(node, svgEl); wireMermaidFocus(svgEl); } catch (error) { showSource(node, 'This diagram could not be rendered. ' + (error && error.message ? error.message : String(error))); } } })();
+            """;
+    }
+
+    internal static class HtmlReportStyles {
+        internal const string Css = """
+            :root { color-scheme: light dark; --bg: #f8fafc; --surface: #ffffff; --surface-subtle: #f1f5f9; --border: #dce1e8; --border-strong: #94a3b8; --ink: #0f172a; --ink-muted: #475569; --accent: #2563eb; --accent-soft: #eff6ff; --danger: #dc2626; --warn: #d97706; --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+            * { box-sizing: border-box; } body { margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--ink); line-height: 1.55; } code, pre, .tech-badge, .inspector-stats, .svg-edge-text, .svg-er-pill-text, .svg-seq-msg-text, .svg-er-attr, .svg-er-key { font-family: var(--font-mono); }
+            .portal-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1.5rem; max-width: 1520px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; align-items: start; } nav.toc { position: sticky; top: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .9rem 1rem; font-size: .88rem; } .toc-title { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); margin-bottom: .5rem; } nav.toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; } nav.toc a { text-decoration: none; font-weight: 500; display: block; padding: .24rem .42rem; border-radius: 6px; } nav.toc a:hover { background: var(--accent-soft); } main { max-width: 1260px; width: 100%; min-width: 0; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; } .portal-shell main { margin: 0; padding: 0; } @media (max-width: 959px) { .portal-shell { display: block; padding: 1rem .9rem 2.5rem; } nav.toc { position: static; margin-bottom: 1.25rem; } nav.toc ul { flex-direction: row; flex-wrap: wrap; gap: .35rem .55rem; } } .service-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .95rem; margin: 1rem 0 1.35rem; } .service-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.05rem; display: flex; flex-direction: column; gap: .6rem; min-width: 0; }
+            .service-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; } .service-card-header strong { min-width: 0; flex: 1; overflow-wrap: anywhere; word-break: break-word; font-size: .98rem; line-height: 1.35; } .role-pill { display: inline-block; flex-shrink: 0; padding: .15rem .55rem; border-radius: 999px; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; } .role-api { background: #f8fafc; color: #1e40af; border: 1px solid #93c5fd; } .role-worker { background: #fffbf5; color: #9a3412; border: 1px solid #fdba74; } .role-ui { background: #fdf8ff; color: #86198f; border: 1px solid #e9d5ff; } .role-orchestrator { background: #f8f7ff; color: #5b21b6; border: 1px solid #c4b5fd; } .role-library, .role-tests { background: var(--surface-subtle); color: var(--ink-muted); border: 1px solid var(--border); } .tech-badges, .service-metrics { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; } .tech-badge { font-size: .74rem; padding: .14rem .48rem; border-radius: 4px; background: var(--surface-subtle); color: #334155; border: 1px solid var(--border); } .start-here { font-size: .82rem; color: var(--ink-muted); line-height: 1.45; } .start-here-title { display: block; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-muted); margin-bottom: .3rem; } ul.start-here-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .24rem; } ul.start-here-list li { min-width: 0; } ul.start-here-list code { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; padding: .14rem .42rem; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 4px; color: var(--ink); }
+            details.portal-section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin: 1rem 0; overflow: hidden; } summary.portal-summary { cursor: pointer; padding: .75rem 1rem; font-weight: 600; font-size: .96rem; list-style: none; display: flex; align-items: center; gap: .5rem; background: var(--surface-subtle); } summary.portal-summary::-webkit-details-marker { display: none; } summary.portal-summary::before { content: "▸"; color: var(--ink-muted); font-size: .85rem; } details.portal-section[open] > summary.portal-summary::before { content: "▾"; } .portal-body { padding: .95rem 1.05rem 1.1rem; border-top: 1px solid var(--border); overflow-x: auto; } .portal-body > h2:first-child { margin-top: .25rem; } h1 { font-size: 1.8rem; margin: 0 0 .25rem; line-height: 1.25; } h2 { font-size: 1.25rem; margin: 2rem 0 .75rem; border-bottom: 1px solid var(--border); padding-bottom: .35rem; } h3 { font-size: 1.05rem; margin: 1.4rem 0 .5rem; } h4 { font-size: .88rem; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); margin: 0 0 .5rem; } .meta, .footer, .note { color: var(--ink-muted); font-size: .9rem; } .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; margin: 1.25rem 0 .75rem; } .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .95rem 1rem; text-align: center; display: flex; flex-direction: column; justify-content: center; min-width: 0; } .card-value { font-size: 1.8rem; font-weight: 700; line-height: 1.15; } .card-value.card-value-text { font-size: 1.02rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; } .card-label { color: var(--ink-muted); font-size: .84rem; margin-top: .28rem; } figure.diagram { margin: 0 0 1.4rem; }
+            figure.diagram figcaption { color: var(--ink-muted); font-size: .85rem; margin-top: .5rem; } .svg-diagram { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; overflow: auto; max-height: 78vh; } .svg-diagram svg { display: block; width: auto; height: auto; max-width: none; margin: 0 auto; } .svg-diagram.is-interactive { cursor: grab; user-select: none; } .svg-diagram.is-interactive.is-dragging { cursor: grabbing; } .svg-diagram.is-interactive .node, .svg-diagram.is-interactive .edge, .svg-diagram.is-interactive .edge-label, .svg-diagram.is-interactive .er-entity, .svg-diagram.is-interactive .er-relationship, .svg-diagram.is-interactive .er-relationship-label, .svg-diagram.is-interactive .seq-participant, .svg-diagram.is-interactive .seq-message { cursor: pointer; } .svg-diagram .node, .svg-diagram .edge, .svg-diagram .edge-label, .svg-diagram .subgraph, .svg-diagram .er-entity, .svg-diagram .er-relationship, .svg-diagram .er-relationship-label, .svg-diagram .seq-participant, .svg-diagram .seq-message, .svg-diagram .svg-seq-lifeline, .svg-diagram .seq-note { transition: opacity .15s ease; } .svg-diagram .node:hover .svg-node-box, .svg-diagram .er-entity:hover .svg-er-box, .svg-diagram .seq-participant:hover .svg-seq-box { stroke-width: 2; stroke: var(--accent); } .svg-diagram .edge:hover .svg-edge-path, .svg-diagram .er-relationship:hover .svg-er-line, .svg-diagram .seq-message:hover .svg-seq-msg-line { stroke: var(--accent); stroke-width: 2; } .diagram-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .45rem; }
+            .svg-node-box[data-role="clsCommand"], .svg-node-box[data-role="clsFlowRequest"], .svg-node-box[data-role="clsApplication"], .svg-node-box[data-role="clsApi"], .svg-node-box[data-role="clsRequest"], .svg-node-box[data-role="clsDirectGrpc"] { fill: #ffffff; stroke: #3b82f6; } .svg-node-text[data-role="clsCommand"], .svg-node-text[data-role="clsFlowRequest"], .svg-node-text[data-role="clsApplication"], .svg-node-text[data-role="clsApi"], .svg-node-text[data-role="clsRequest"], .svg-node-text[data-role="clsDirectGrpc"] { fill: #1e3a8a; } .svg-node-box[data-role="clsQuery"], .svg-node-box[data-role="clsDomain"], .svg-node-box[data-role="clsData"], .svg-node-box[data-role="clsFlowDbContext"], .svg-node-box[data-role="clsDirectDbContext"], .svg-node-box[data-role="clsImpDownstream"], .svg-node-box[data-role="clsImpTested"] { fill: #ffffff; stroke: #0d9488; } .svg-node-text[data-role="clsQuery"], .svg-node-text[data-role="clsDomain"], .svg-node-text[data-role="clsData"], .svg-node-text[data-role="clsFlowDbContext"], .svg-node-text[data-role="clsDirectDbContext"], .svg-node-text[data-role="clsImpDownstream"], .svg-node-text[data-role="clsImpTested"] { fill: #115e59; } .svg-node-box[data-role="clsHandler"], .svg-node-box[data-role="clsFlowHandler"], .svg-node-box[data-role="clsDirectService"], .svg-node-box[data-role="clsImpUpstream"] { fill: #ffffff; stroke: #94a3b8; } .svg-node-text[data-role="clsHandler"], .svg-node-text[data-role="clsFlowHandler"], .svg-node-text[data-role="clsDirectService"], .svg-node-text[data-role="clsImpUpstream"] { fill: #1e293b; } .svg-node-box[data-role="clsValidator"], .svg-node-box[data-role="clsWorker"], .svg-node-box[data-role="clsInfrastructure"], .svg-node-box[data-role="clsBehavior"], .svg-node-box[data-role="clsDirectWorker"], .svg-node-box[data-role="clsBroker"], .svg-node-box[data-role="clsDirectEvent"] { fill: #ffffff; stroke: #d97706; } .svg-node-text[data-role="clsValidator"], .svg-node-text[data-role="clsWorker"], .svg-node-text[data-role="clsInfrastructure"], .svg-node-text[data-role="clsBehavior"], .svg-node-text[data-role="clsDirectWorker"], .svg-node-text[data-role="clsBroker"], .svg-node-text[data-role="clsDirectEvent"] { fill: #92400e; } .svg-node-box[data-role="clsFlowEndpoint"], .svg-node-box[data-role="clsDirectEndpoint"] { fill: #ffffff; stroke: #0284c7; } .svg-node-text[data-role="clsFlowEndpoint"], .svg-node-text[data-role="clsDirectEndpoint"] { fill: #0c4a6e; } .svg-node-box[data-role="clsUi"], .svg-node-box[data-role="clsOrchestrator"], .svg-node-box[data-role="clsDirectConsumer"], .svg-node-box[data-role="clsFlowNotification"] { fill: #ffffff; stroke: #7c3aed; } .svg-node-text[data-role="clsUi"], .svg-node-text[data-role="clsOrchestrator"], .svg-node-text[data-role="clsDirectConsumer"], .svg-node-text[data-role="clsFlowNotification"] { fill: #5b21b6; } .svg-node-box[data-role="clsImpHotspot"], .svg-node-box[data-role="clsMissing"] { fill: #fef2f2; stroke: #dc2626; } .svg-node-text[data-role="clsImpHotspot"], .svg-node-text[data-role="clsMissing"] { fill: #991b1b; } .svg-node-box[data-role="clsNoValidator"] { fill: #fffbeb; stroke: #d97706; } .svg-node-text[data-role="clsNoValidator"] { fill: #92400e; } .svg-node-box[data-role="clsImpTarget"], .svg-node-box[data-role="clsFocus"] { fill: #eff6ff; stroke: #2563eb; } .svg-node-text[data-role="clsImpTarget"], .svg-node-text[data-role="clsFocus"] { fill: #1e3a8a; }
+            .diagram-search { padding: .34rem .65rem; border: 1px solid var(--border); border-radius: 6px; font-size: .84rem; min-width: 190px; max-width: 280px; width: 100%; background: var(--surface); color: inherit; } .diagram-mode-group, .diagram-zoom-group { display: flex; flex-wrap: wrap; align-items: center; gap: .28rem; } .diagram-btn { cursor: pointer; padding: .26rem .56rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink-muted); font-size: .78rem; font-weight: 600; } .diagram-btn:hover { background: var(--surface-subtle); } .diagram-btn.is-active { background: var(--accent); border-color: var(--accent); color: #ffffff; } .diagram-inspector { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; padding: .52rem .75rem; margin-bottom: .5rem; font-size: .83rem; display: flex; flex-direction: column; gap: .38rem; } .inspector-hint { color: var(--ink-muted); font-size: .8rem; } .inspector-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; } .inspector-header-left, .inspector-header-right, .inspector-edge-flow { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; } .inspector-title { font-weight: 700; color: var(--ink); } .inspector-stats { font-size: .74rem; padding: .12rem .48rem; border-radius: 999px; background: var(--border); color: var(--ink); font-weight: 600; } .inspector-clear { cursor: pointer; padding: .18rem .52rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink-muted); font-size: .76rem; font-weight: 600; } .inspector-clear:hover { background: var(--surface-subtle); } .inspector-group { display: flex; flex-wrap: wrap; align-items: center; gap: .32rem; } .inspector-group-label { font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-right: .15rem; }
+            .chip-in-lbl { color: #0369a1; } .chip-out-lbl { color: #b45309; } .inspector-chip { cursor: pointer; padding: .16rem .52rem; border-radius: 999px; font-size: .77rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--ink); } .inspector-chip.chip-in { background: #f0f9ff; border-color: #7dd3fc; color: #0369a1; } .inspector-chip.chip-in:hover { background: #e0f2fe; } .inspector-chip.chip-out { background: #fffbeb; border-color: #fcd34d; color: #b45309; } .inspector-chip.chip-out:hover { background: #fef3c7; } .inspector-chip.chip-match { background: var(--accent-soft); border-color: #93c5fd; color: #1d4ed8; } .inspector-arrow { color: var(--ink-muted); font-weight: 600; } .svg-diagram svg.is-focusing .node.is-dim, .svg-diagram svg.is-focusing .edge.is-dim, .svg-diagram svg.is-focusing .edge-label.is-dim, .svg-diagram svg.is-focusing .er-entity.is-dim, .svg-diagram svg.is-focusing .er-relationship.is-dim, .svg-diagram svg.is-focusing .er-relationship-label.is-dim, .svg-diagram svg.is-focusing .seq-participant.is-dim, .svg-diagram svg.is-focusing .seq-message.is-dim, .svg-diagram svg.is-focusing .seq-note.is-dim, .svg-diagram svg.is-focusing .svg-seq-lifeline.is-dim, pre.mermaid svg.is-focusing g.node.is-dim, pre.mermaid svg.is-focusing path.flowchart-link.is-dim { opacity: 0.13; } .svg-diagram svg.is-focusing .subgraph.is-dim { opacity: 0.30; } .svg-diagram svg.is-focusing .node.is-selected .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-selected .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-selected .svg-seq-box { stroke: var(--accent); stroke-width: 2.25; }
+            .svg-diagram svg.is-focusing .node.is-selected .svg-node-text, .svg-diagram svg.is-focusing .er-entity.is-selected .svg-er-title, .svg-diagram svg.is-focusing .seq-participant.is-selected .svg-seq-text { font-weight: 700; } .svg-diagram svg.is-focusing .node.is-neighbor-in .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-neighbor-in .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-neighbor-in .svg-seq-box { stroke: #0284c7; stroke-width: 2; } .svg-diagram svg.is-focusing .node.is-neighbor-out .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-neighbor-out .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-neighbor-out .svg-seq-box { stroke: #d97706; stroke-width: 2; } .svg-diagram svg.is-focusing .node.is-neighbor-both .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-neighbor-both .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-neighbor-both .svg-seq-box { stroke: #7c3aed; stroke-width: 2; } .svg-diagram svg.is-focusing .node.is-match .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-match .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-match .svg-seq-box { stroke: var(--accent); stroke-width: 2; } .svg-diagram svg.is-focusing .edge.is-in .svg-edge-path, .svg-diagram svg.is-focusing .er-relationship.is-in .svg-er-line, .svg-diagram svg.is-focusing .seq-message.is-in .svg-seq-msg-line { stroke: #0284c7; stroke-width: 2; } .svg-diagram svg.is-focusing .edge.is-out .svg-edge-path, .svg-diagram svg.is-focusing .er-relationship.is-out .svg-er-line, .svg-diagram svg.is-focusing .seq-message.is-out .svg-seq-msg-line { stroke: #d97706; stroke-width: 2; }
+            .svg-diagram svg.is-focusing .edge.is-active .svg-edge-path, .svg-diagram svg.is-focusing .er-relationship.is-active .svg-er-line, .svg-diagram svg.is-focusing .seq-message.is-active .svg-seq-msg-line, pre.mermaid svg.is-focusing path.flowchart-link.is-active { stroke: var(--accent); stroke-width: 2.25; } .svg-diagram svg.is-focusing .edge-label.is-in .svg-edge-pill, .svg-diagram svg.is-focusing .er-relationship-label.is-in .svg-er-pill, .svg-diagram svg.is-focusing .seq-message.is-in .svg-seq-msg-bg { fill: #e0f2fe; stroke: #0284c7; stroke-width: 1.5; } .svg-diagram svg.is-focusing .edge-label.is-in .svg-edge-text, .svg-diagram svg.is-focusing .er-relationship-label.is-in .svg-er-pill-text, .svg-diagram svg.is-focusing .seq-message.is-in .svg-seq-msg-text { fill: #0c4a6e; font-weight: 600; } .svg-diagram svg.is-focusing .edge-label.is-out .svg-edge-pill, .svg-diagram svg.is-focusing .er-relationship-label.is-out .svg-er-pill, .svg-diagram svg.is-focusing .seq-message.is-out .svg-seq-msg-bg { fill: #fef3c7; stroke: #d97706; stroke-width: 1.5; } .svg-diagram svg.is-focusing .edge-label.is-out .svg-edge-text, .svg-diagram svg.is-focusing .er-relationship-label.is-out .svg-er-pill-text, .svg-diagram svg.is-focusing .seq-message.is-out .svg-seq-msg-text { fill: #78350f; font-weight: 600; } .svg-diagram svg.is-focusing .edge-label.is-active .svg-edge-pill, .svg-diagram svg.is-focusing .er-relationship-label.is-active .svg-er-pill, .svg-diagram svg.is-focusing .seq-message.is-active .svg-seq-msg-bg { fill: #dbeafe; stroke: var(--accent); stroke-width: 1.5; }
+            .svg-diagram svg.is-focusing .edge-label.is-active .svg-edge-text, .svg-diagram svg.is-focusing .er-relationship-label.is-active .svg-er-pill-text, .svg-diagram svg.is-focusing .seq-message.is-active .svg-seq-msg-text { fill: #1e3a8a; font-weight: 600; } .svg-diagram svg.is-focusing .svg-seq-lifeline.is-active { stroke: var(--accent); stroke-width: 1.5; } pre.mermaid { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; overflow: auto; max-height: 78vh; } .mermaid-toolbar { display: flex; align-items: center; gap: .35rem; margin-bottom: .45rem; justify-content: flex-end; } .mermaid-zoom-btn { cursor: pointer; padding: .22rem .55rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink-muted); font-size: .78rem; font-weight: 600; } .mermaid-zoom-btn:hover { background: var(--surface-subtle); } ul.legend { display: flex; flex-wrap: wrap; gap: .4rem 1.05rem; list-style: none; padding: 0; margin: .5rem 0 1rem; font-size: .88rem; } ul.legend li { display: flex; align-items: center; gap: .4rem; } .swatch { display: inline-block; width: 1rem; height: 1rem; border-radius: 4px; border: 1.5px solid; } .swatch.command { background: #ffffff; border-color: #2563eb; } .swatch.query { background: #ffffff; border-color: #0d9488; } .swatch.request { background: #ffffff; border-color: #6d28d9; } .swatch.handler { background: #ffffff; border-color: #64748b; } .swatch.validator { background: #ffffff; border-color: #c2410c; } .swatch.missing { background: #fef2f2; border-color: #dc2626; border-style: dashed; } .swatch.no-validator { background: #fffbeb; border-color: #d97706; border-style: dashed; } .swatch.domain { background: #ffffff; border-color: #059669; }
+            .swatch.application { background: #ffffff; border-color: #2563eb; } .swatch.infrastructure { background: #ffffff; border-color: #c2410c; } .swatch.api { background: #ffffff; border-color: #7c3aed; } .swatch.tests { background: #f8fafc; border-color: #64748b; } .swatch.violation { background: transparent; border-color: #dc2626; border-style: dashed; } .diagram-error { background: #fdecec; border: 1px solid #f0b4b4; border-radius: 8px; padding: .7rem; color: #7f1d1d; } details { margin: .35rem 0 1rem; } details pre { background: var(--surface-subtle); padding: .7rem; border-radius: 6px; overflow: auto; } table { border-collapse: collapse; width: 100%; background: var(--surface); } th, td { border: 1px solid var(--border); padding: .5rem .65rem; text-align: left; font-size: .92rem; } th { background: var(--surface-subtle); } a.req-link { font-weight: 600; text-decoration: none; } a.req-link:hover { text-decoration: underline; } .cqrs-explorer { margin: .75rem 0 1.5rem; } .filter-radio { position: absolute; opacity: 0; pointer-events: none; } .explorer-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .85rem; } .filter-pills { display: flex; flex-wrap: wrap; gap: .4rem; } .filter-pill { cursor: pointer; padding: .35rem .75rem; border-radius: 999px; font-size: .85rem; font-weight: 600; background: var(--surface); border: 1px solid var(--border); color: var(--ink-muted); user-select: none; }
+            #cqrs-filter-all:checked ~ .explorer-toolbar label[for="cqrs-filter-all"], #cqrs-filter-command:checked ~ .explorer-toolbar label[for="cqrs-filter-command"], #cqrs-filter-query:checked ~ .explorer-toolbar label[for="cqrs-filter-query"], #cqrs-filter-issues:checked ~ .explorer-toolbar label[for="cqrs-filter-issues"] { background: var(--accent); border-color: var(--accent); color: #ffffff; } #cqrs-filter-command:checked ~ .explorer-list details.explorer-item:not([data-kind="command"]) { display: none; } #cqrs-filter-query:checked ~ .explorer-list details.explorer-item:not([data-kind="query"]) { display: none; } #cqrs-filter-issues:checked ~ .explorer-list details.explorer-item:not([data-issues="true"]) { display: none; } .explorer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; flex: 1; justify-content: flex-end; } .explorer-search { padding: .4rem .7rem; border: 1px solid var(--border); border-radius: 6px; font-size: .88rem; min-width: 240px; max-width: 340px; width: 100%; background: var(--surface); color: inherit; } .explorer-btn { cursor: pointer; padding: .38rem .68rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: inherit; font-size: .84rem; font-weight: 500; } .explorer-btn:hover { background: var(--surface-subtle); } details.explorer-item { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin: 0 0 .55rem; overflow: hidden; transition: border-color .15s; } details.explorer-item:target { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; } summary.explorer-summary { cursor: pointer; padding: .65rem .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: .93rem; list-style: none; } summary.explorer-summary::-webkit-details-marker { display: none; }
+            .explorer-title { flex: 1; min-width: 180px; } .explorer-response { color: var(--ink-muted); font-size: .86rem; } .explorer-meta { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; } .badge { display: inline-block; padding: .15rem .5rem; border-radius: 4px; font-size: .76rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; } .badge-command { background: #eff6ff; color: #1e40af; border: 1px solid #93c5fd; } .badge-query { background: #f0fdfa; color: #115e59; border: 1px solid #5eead4; } .badge-request { background: #f5f3ff; color: #5b21b6; border: 1px solid #c4b5fd; } .meta-pill { font-size: .78rem; padding: .15rem .5rem; border-radius: 4px; background: var(--surface-subtle); color: var(--ink-muted); } .meta-pill.status-error { background: #fef2f2; color: #991b1b; } .meta-pill.status-warning { background: #fffbeb; color: #92400e; } .explorer-body { border-top: 1px solid var(--border); padding: .9rem; background: var(--bg); } .explorer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .85rem; } .explorer-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: .75rem; } dl.explorer-dl { margin: 0; display: grid; grid-template-columns: 92px 1fr; row-gap: .3rem; column-gap: .5rem; font-size: .86rem; } dl.explorer-dl dt { color: var(--ink-muted); font-weight: 600; } dl.explorer-dl dd { margin: 0; word-break: break-word; } ul.explorer-links { margin: 0; padding-left: 1.1rem; font-size: .86rem; } ul.explorer-links li { margin-bottom: .35rem; } .meta-sub { color: var(--ink-muted); font-size: .8rem; } .explorer-empty { margin: 0; color: var(--ink-muted); font-size: .85rem; font-style: italic; } ul.explorer-checks { margin: .75rem 0 0; } ul.checks { list-style: none; padding: 0; }
+            ul.checks li { padding: .45rem .65rem; border-radius: 6px; margin-bottom: .35rem; } ul.checks li.error { background: #fef2f2; } ul.checks li.warning { background: #fffbeb; } ul.checks li.info { background: #eff6ff; } code { background: var(--surface-subtle); padding: .1rem .32rem; border-radius: 4px; } hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0 1rem; } a { color: #1d4ed8; } .watermark-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 9999; display: flex; align-items: center; justify-content: center; font-size: clamp(2.5rem, 6vw, 5.5rem); font-weight: 900; letter-spacing: .18em; text-transform: uppercase; color: rgba(99, 102, 241, .06); transform: rotate(-24deg); user-select: none; white-space: nowrap; } pre.ascii-watermark { background: #0f172a; color: #38bdf8; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.25rem; margin: 1rem 0; font-family: var(--font-mono); font-size: .78rem; line-height: 1.15; overflow-x: auto; text-align: center; } @media (prefers-color-scheme: dark) { :root { --bg: #0f172a; --surface: #161e2e; --surface-subtle: #1e293b; --border: #273449; --border-strong: #64748b; --ink: #e2e8f0; --ink-muted: #94a3b8; --accent: #60a5fa; --accent-soft: #1e293b; --danger: #f87171; --warn: #fbbf24; } body { background: var(--bg); color: var(--ink); } .card, table, details.explorer-item, .explorer-panel, .filter-pill, .explorer-search, .explorer-btn, nav.toc, .service-card, details.portal-section { background: var(--surface); border-color: var(--border); color: var(--ink); } summary.portal-summary { background: var(--surface-subtle); color: var(--ink); } .portal-body { border-color: var(--border); } nav.toc a:hover { background: var(--surface-subtle); } .toc-title, .start-here, .start-here-title { color: var(--ink-muted); } ul.start-here-list code { background: var(--surface-subtle); border-color: #334155; color: #cbd5e1; }
+            .tech-badge { background: var(--surface-subtle); color: #cbd5e1; border-color: #334155; } .role-api { background: #161e2e; color: #93c5fd; border-color: #3b82f6; } .role-worker { background: #161e2e; color: #fdba74; border-color: #f97316; } .role-ui { background: #161e2e; color: #e9d5ff; border-color: #a855f7; } .role-orchestrator { background: #161e2e; color: #c4b5fd; border-color: #8b5cf6; } .role-library, .role-tests { background: var(--surface-subtle); color: #cbd5e1; border-color: #475569; } .explorer-body { background: #131b29; border-color: var(--border); } .meta-pill { background: var(--surface-subtle); color: #cbd5e1; } .badge-command { background: #1e293b; color: #93c5fd; border-color: #3b82f6; } .badge-query { background: #1e293b; color: #5eead4; border-color: #14b8a6; } .badge-request { background: #1e293b; color: #c4b5fd; border-color: #8b5cf6; } .swatch.command, .swatch.application { background: #161e2e; border-color: #60a5fa; } .swatch.query, .swatch.domain { background: #161e2e; border-color: #2dd4bf; } .swatch.request, .swatch.api { background: #161e2e; border-color: #a78bfa; } .swatch.handler, .swatch.tests { background: #161e2e; border-color: #94a3b8; } .swatch.validator, .swatch.infrastructure { background: #161e2e; border-color: #fbbf24; } .swatch.missing { background: #450a0a; border-color: #f87171; } .swatch.no-validator { background: #271a06; border-color: #fbbf24; } th { background: var(--surface-subtle); } th, td { border-color: var(--border); } h2 { border-color: var(--border); } code { background: var(--surface-subtle); } ul.checks li.error { background: #3a1a22; } ul.checks li.warning { background: #383016; } ul.checks li.info { background: #172554; } .meta, .footer, .note, .card-label, figure.diagram figcaption, .explorer-response, .meta-sub, dl.explorer-dl dt, h4 { color: var(--ink-muted); } .diagram-error { background: #3a1a22; border-color: #7f1d1d; color: #fecaca; } details pre { background: var(--surface-subtle); } hr { border-color: var(--border); } a { color: #60a5fa; } .mermaid-zoom-btn { background: var(--surface-subtle); border-color: #334155; color: var(--ink); } .mermaid-zoom-btn:hover { background: #334155; } pre.mermaid { background: #f1f5f9; border-color: #334155; color: #0f172a; } .svg-diagram { background: #131b29; border-color: var(--border); } .svg-sg-box { fill: #1b2538; fill-opacity: .72; stroke: #475569; } .svg-sg-divider { stroke: var(--border); } .svg-sg-label { fill: #cbd5e1; }
+            .svg-edge-path { stroke: #94a3b8; } .svg-edge-path.is-violation { stroke: #f87171; } .svg-arrow-default { fill: #94a3b8; } .svg-arrow-violation { fill: #f87171; } .svg-edge-pill { fill: #1e293b; fill-opacity: .96; stroke: #475569; } .svg-edge-text { fill: #e2e8f0; } .edge-label.is-violation .svg-edge-pill { fill: #450a0a; stroke: #ef4444; } .edge-label.is-violation .svg-edge-text { fill: #fecaca; } .svg-node-box { fill: #161e2e; stroke: #64748b; } .svg-node-text { fill: #f1f5f9; } .svg-node-box[data-role="clsUi"], .svg-node-box[data-role="clsOrchestrator"], .svg-node-box[data-role="clsDirectConsumer"], .svg-node-box[data-role="clsFlowNotification"] { fill: #161e2e; stroke: #a78bfa; } .svg-node-text[data-role="clsUi"], .svg-node-text[data-role="clsOrchestrator"], .svg-node-text[data-role="clsDirectConsumer"], .svg-node-text[data-role="clsFlowNotification"] { fill: #e9d5ff; } .svg-node-box[data-role="clsApi"], .svg-node-box[data-role="clsRequest"], .svg-node-box[data-role="clsCommand"], .svg-node-box[data-role="clsFlowRequest"], .svg-node-box[data-role="clsApplication"], .svg-node-box[data-role="clsDirectGrpc"] { fill: #161e2e; stroke: #60a5fa; } .svg-node-text[data-role="clsApi"], .svg-node-text[data-role="clsRequest"], .svg-node-text[data-role="clsCommand"], .svg-node-text[data-role="clsFlowRequest"], .svg-node-text[data-role="clsApplication"], .svg-node-text[data-role="clsDirectGrpc"] { fill: #dbeafe; } .svg-node-box[data-role="clsQuery"], .svg-node-box[data-role="clsData"], .svg-node-box[data-role="clsDomain"], .svg-node-box[data-role="clsFlowDbContext"], .svg-node-box[data-role="clsDirectDbContext"], .svg-node-box[data-role="clsImpDownstream"], .svg-node-box[data-role="clsImpTested"] { fill: #161e2e; stroke: #2dd4bf; } .svg-node-text[data-role="clsQuery"], .svg-node-text[data-role="clsData"], .svg-node-text[data-role="clsDomain"], .svg-node-text[data-role="clsFlowDbContext"], .svg-node-text[data-role="clsDirectDbContext"], .svg-node-text[data-role="clsImpDownstream"], .svg-node-text[data-role="clsImpTested"] { fill: #ccfbf1; } .svg-node-box[data-role="clsFlowEndpoint"], .svg-node-box[data-role="clsDirectEndpoint"] { fill: #161e2e; stroke: #38bdf8; } .svg-node-text[data-role="clsFlowEndpoint"], .svg-node-text[data-role="clsDirectEndpoint"] { fill: #e0f2fe; } .svg-node-box[data-role="clsWorker"], .svg-node-box[data-role="clsValidator"], .svg-node-box[data-role="clsInfrastructure"], .svg-node-box[data-role="clsBehavior"], .svg-node-box[data-role="clsDirectWorker"], .svg-node-box[data-role="clsBroker"], .svg-node-box[data-role="clsDirectEvent"] { fill: #161e2e; stroke: #fbbf24; }
+            .svg-node-text[data-role="clsWorker"], .svg-node-text[data-role="clsValidator"], .svg-node-text[data-role="clsInfrastructure"], .svg-node-text[data-role="clsBehavior"], .svg-node-text[data-role="clsDirectWorker"], .svg-node-text[data-role="clsBroker"], .svg-node-text[data-role="clsDirectEvent"] { fill: #fef3c7; } .svg-node-box[data-role="clsImpHotspot"], .svg-node-box[data-role="clsMissing"] { fill: #450a0a; stroke: #f87171; } .svg-node-text[data-role="clsImpHotspot"], .svg-node-text[data-role="clsMissing"] { fill: #fecaca; } .svg-node-box[data-role="clsNoValidator"] { fill: #271a06; stroke: #fbbf24; } .svg-node-text[data-role="clsNoValidator"] { fill: #fef3c7; }
+            .svg-node-box[data-role="clsImpTarget"], .svg-node-box[data-role="clsFocus"] { fill: #1e293b; stroke: #93c5fd; } .svg-node-text[data-role="clsImpTarget"], .svg-node-text[data-role="clsFocus"] { fill: #eff6ff; } .svg-node-box[data-role="clsHandler"], .svg-node-box[data-role="clsFlowHandler"], .svg-node-box[data-role="clsDirectService"], .svg-node-box[data-role="clsImpUpstream"] { fill: #161e2e; stroke: #64748b; } .svg-node-text[data-role="clsHandler"], .svg-node-text[data-role="clsFlowHandler"], .svg-node-text[data-role="clsDirectService"], .svg-node-text[data-role="clsImpUpstream"] { fill: #e2e8f0; } .svg-seq-lifeline { stroke: #475569; } .svg-seq-box { fill: #161e2e; stroke: #64748b; } .svg-seq-text { fill: #e2e8f0; } .svg-seq-msg-line { stroke: #94a3b8; } .svg-seq-msg-bg { fill: #1e293b; stroke: #475569; } .svg-seq-msg-text { fill: #e2e8f0; } .svg-seq-note-box { fill: #271a06; stroke: #d97706; } .svg-seq-note-text { fill: #fef08a; } .svg-er-line { stroke: #94a3b8; } .svg-er-box { fill: #161e2e; stroke: #475569; } .svg-er-header { fill: #1e293b; stroke: #475569; } .svg-er-title { fill: #f1f5f9; } .svg-er-sep { stroke: var(--border); } .svg-er-attr { fill: #cbd5e1; } .svg-er-key { fill: #fbbf24; } .svg-er-pill { fill: #1e293b; stroke: #475569; } .svg-er-pill-text { fill: #e2e8f0; } .diagram-search, .diagram-btn, .inspector-clear { background: var(--surface-subtle); border-color: #334155; color: var(--ink); } .diagram-btn:hover, .inspector-clear:hover { background: #334155; } .diagram-btn.is-active { background: #2563eb; border-color: #3b82f6; color: #ffffff; } .diagram-inspector { background: var(--surface); border-color: var(--border); color: var(--ink); } .inspector-title { color: #f8fafc; } .inspector-stats { background: var(--surface-subtle); color: #cbd5e1; }
+            .inspector-hint, .inspector-arrow { color: var(--ink-muted); } .chip-in-lbl { color: #38bdf8; } .chip-out-lbl { color: #fbbf24; } .inspector-chip.chip-in { background: #0c4a6e; border-color: #0284c7; color: #e0f2fe; } .inspector-chip.chip-in:hover { background: #075985; } .inspector-chip.chip-out { background: #451a03; border-color: #d97706; color: #fef3c7; } .inspector-chip.chip-out:hover { background: #78350f; } .inspector-chip.chip-match { background: #172554; border-color: #3b82f6; color: #dbeafe; } .svg-diagram .edge:hover .svg-edge-path, .svg-diagram .er-relationship:hover .svg-er-line, .svg-diagram .seq-message:hover .svg-seq-msg-line { stroke: #60a5fa; } .svg-arrow-in { fill: #38bdf8; } .svg-arrow-out { fill: #fbbf24; } .svg-arrow-active { fill: #60a5fa; } .svg-diagram svg.is-focusing .node.is-selected .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-selected .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-selected .svg-seq-box { stroke: #60a5fa; stroke-width: 2.25; } .svg-diagram svg.is-focusing .node.is-neighbor-in .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-neighbor-in .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-neighbor-in .svg-seq-box { stroke: #38bdf8; stroke-width: 2; } .svg-diagram svg.is-focusing .node.is-neighbor-out .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-neighbor-out .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-neighbor-out .svg-seq-box { stroke: #fbbf24; stroke-width: 2; }
+            .svg-diagram svg.is-focusing .node.is-neighbor-both .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-neighbor-both .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-neighbor-both .svg-seq-box { stroke: #c084fc; stroke-width: 2; } .svg-diagram svg.is-focusing .node.is-match .svg-node-box, .svg-diagram svg.is-focusing .er-entity.is-match .svg-er-box, .svg-diagram svg.is-focusing .seq-participant.is-match .svg-seq-box { stroke: #60a5fa; stroke-width: 2; } .svg-diagram svg.is-focusing .edge.is-in .svg-edge-path, .svg-diagram svg.is-focusing .er-relationship.is-in .svg-er-line, .svg-diagram svg.is-focusing .seq-message.is-in .svg-seq-msg-line { stroke: #38bdf8; stroke-width: 2; } .svg-diagram svg.is-focusing .edge.is-out .svg-edge-path, .svg-diagram svg.is-focusing .er-relationship.is-out .svg-er-line, .svg-diagram svg.is-focusing .seq-message.is-out .svg-seq-msg-line { stroke: #fbbf24; stroke-width: 2; } .svg-diagram svg.is-focusing .edge.is-active .svg-edge-path, .svg-diagram svg.is-focusing .er-relationship.is-active .svg-er-line, .svg-diagram svg.is-focusing .seq-message.is-active .svg-seq-msg-line { stroke: #60a5fa; stroke-width: 2.25; } .svg-diagram svg.is-focusing .edge-label.is-in .svg-edge-pill, .svg-diagram svg.is-focusing .er-relationship-label.is-in .svg-er-pill, .svg-diagram svg.is-focusing .seq-message.is-in .svg-seq-msg-bg { fill: #0c4a6e; stroke: #38bdf8; } .svg-diagram svg.is-focusing .edge-label.is-in .svg-edge-text, .svg-diagram svg.is-focusing .er-relationship-label.is-in .svg-er-pill-text, .svg-diagram svg.is-focusing .seq-message.is-in .svg-seq-msg-text { fill: #e0f2fe; }
+            .svg-diagram svg.is-focusing .edge-label.is-out .svg-edge-pill, .svg-diagram svg.is-focusing .er-relationship-label.is-out .svg-er-pill, .svg-diagram svg.is-focusing .seq-message.is-out .svg-seq-msg-bg { fill: #451a03; stroke: #fbbf24; } .svg-diagram svg.is-focusing .edge-label.is-out .svg-edge-text, .svg-diagram svg.is-focusing .er-relationship-label.is-out .svg-er-pill-text, .svg-diagram svg.is-focusing .seq-message.is-out .svg-seq-msg-text { fill: #fef3c7; } .svg-diagram svg.is-focusing .edge-label.is-active .svg-edge-pill, .svg-diagram svg.is-focusing .er-relationship-label.is-active .svg-er-pill, .svg-diagram svg.is-focusing .seq-message.is-active .svg-seq-msg-bg { fill: #172554; stroke: #60a5fa; } .svg-diagram svg.is-focusing .edge-label.is-active .svg-edge-text, .svg-diagram svg.is-focusing .er-relationship-label.is-active .svg-er-pill-text, .svg-diagram svg.is-focusing .seq-message.is-active .svg-seq-msg-text { fill: #dbeafe; } .svg-diagram svg.is-focusing .svg-seq-lifeline.is-active { stroke: #818cf8; stroke-width: 1.5; } }
+            """;
+    }
+
+    internal static class HtmlReportText { internal static string Encode(string? value) => WebUtility.HtmlEncode(value ?? ""); }
+
+    internal static class HtmlRequestExplorerRenderer {
+        internal static void Render(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
+            html.AppendLine("<h2>Requests</h2>");
+            if (result.Requests.Count == 0) { html.AppendLine("<p><em>No MediatR requests found.</em></p>"); return; }
+            var index = RequestExplorerIndex.Create(result);
+            RequestTableRenderer.Render(html, result, index);
+            RequestExplorerRenderer.Render(html, result, renderMode, index);
+        }
+    }
+
+    internal static class HtmlSequenceSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
+            var sequences = RequestSequenceBuilder.Build(result);
+            if (sequences.Count == 0) return;
+            html.AppendLine("<h2>Request sequences</h2>");
+            html.AppendLine("<p class=\"note\">One sequence diagram per request with a resolved handler, built " +
+                            "only from data the scan model holds. Participants: endpoint → mediator → pipeline " +
+                            "behaviors (registered order) → handler → DbContext → published notifications. A " +
+                            "DbContext participant appears only when the model holds a handler → DbContext edge; " +
+                            "behavior order is registered order, not execution order.</p>");
+            var renderedSeqs = RenderBatch(sequences.Select(s => s.Source).ToArray(), renderMode);
+            for (var i = 0; i < sequences.Count; i++) {
+                var sequence = sequences[i];
+                html.AppendLine($"<h3>{Encode(sequence.RequestName)}</h3>");
+                if (renderedSeqs[i].Length == 0) {
+                    html.AppendLine("<p class=\"note\"><em>Diagram omitted: the request sequence exceeds the " +
+                                    "CqrsLens safety limit (45,000 characters / 400 edges).</em></p>");
+                    continue;
+                }
+                html.AppendLine("<figure class=\"diagram\">");
+                html.AppendLine(renderedSeqs[i]);
+                html.AppendLine($"<figcaption>{Encode(sequence.Caption)}</figcaption>");
+                html.AppendLine("</figure>");
+            }
+        }
+    }
+
+    internal static class HtmlValidationCoverageSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var view = ValidationCoverageView.Build(result);
+            html.AppendLine("<h2>Validation Coverage</h2>");
+            html.AppendLine("<p class=\"note\">The share of requests with a linked validator (the model's " +
+                            "request→validator linkage). A request with no linked validator is also reported " + "individually by the command-without-validator check.</p>");
+            html.AppendLine("<table><thead><tr><th>Project</th><th>Requests</th>" + "<th>With linked validator</th><th>Coverage</th><th>Validators</th></tr></thead><tbody>");
+            foreach (var row in view.Projects) {
+                html.AppendLine($"<tr><td>{Encode(row.Project)}</td><td>{row.Requests}</td><td>{row.Covered}</td>" +
+                                $"<td>{Encode(ValidationCoverageView.CoverageText(row))}</td>" + $"<td>{row.Validators}</td></tr>");
+            }
+            var solution = view.Solution;
+            html.AppendLine($"<tr><td><strong>{Encode(solution.Project)}</strong></td>" + $"<td><strong>{solution.Requests}</strong></td>" +
+                            $"<td><strong>{solution.Covered}</strong></td>" + $"<td><strong>{Encode(ValidationCoverageView.CoverageText(solution))}</strong></td>" +
+                            $"<td><strong>{solution.Validators}</strong></td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal sealed class RequestExplorerIndex {
+        private RequestExplorerIndex(Dictionary<CqrsRequest, string> anchors,
+            Dictionary<string, HandlerInfo> handlersByFullName, Dictionary<string, HandlerInfo> handlersBySimpleName,
+            Dictionary<string, ValidatorInfo> validatorsByFullName, Dictionary<string, ValidatorInfo> validatorsBySimpleName,
+            Dictionary<string, List<CheckFinding>> checksByTarget, Dictionary<string, List<string>> callersByRequest) {
+            Anchors = anchors;
+            HandlersByFullName = handlersByFullName;
+            HandlersBySimpleName = handlersBySimpleName;
+            ValidatorsByFullName = validatorsByFullName;
+            ValidatorsBySimpleName = validatorsBySimpleName;
+            ChecksByTarget = checksByTarget;
+            CallersByRequest = callersByRequest;
+        }
+        public Dictionary<CqrsRequest, string> Anchors { get; } public Dictionary<string, HandlerInfo> HandlersByFullName { get; }
+        public Dictionary<string, HandlerInfo> HandlersBySimpleName { get; } public Dictionary<string, ValidatorInfo> ValidatorsByFullName { get; }
+        public Dictionary<string, ValidatorInfo> ValidatorsBySimpleName { get; } public Dictionary<string, List<CheckFinding>> ChecksByTarget { get; }
+        public Dictionary<string, List<string>> CallersByRequest { get; }
+        internal static RequestExplorerIndex Create(AnalysisResult result) {
+            var usedAnchors = new HashSet<string>(StringComparer.Ordinal);
+            var anchors = new Dictionary<CqrsRequest, string>();
+            foreach (var r in result.Requests) {
+                var baseId = "explorer-" + DiagramBuilder.MermaidId(r.FullName);
+                var id = baseId;
+                var suffix = 2;
+                while (!usedAnchors.Add(id))
+                    id = $"{baseId}-{suffix++}";
+                anchors[r] = id;
+            }
+            return new RequestExplorerIndex(anchors, result.Handlers.GroupBy(h => h.FullName, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal), result.Handlers
+                    .GroupBy(h => h.Name, StringComparer.Ordinal).Where(g => g.Count() == 1)
+                    .ToDictionary(g => g.Key, g => g.Single(), StringComparer.Ordinal), result.Validators
+                    .GroupBy(v => v.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal),
+                result.Validators.GroupBy(v => v.Name, StringComparer.Ordinal)
+                    .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single(), StringComparer.Ordinal),
+                result.Checks.Where(c => (!result.BaselineApplied || !c.IsKnown) && !string.IsNullOrEmpty(c.Target))
+                    .GroupBy(c => c.Target!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal),
+                result.DispatchCallSites.Where(s => s.TargetKind == DispatchTargetKind.Request && !s.IsTestProject && !string.IsNullOrEmpty(s.SenderFullName))
+                    .GroupBy(s => s.TargetFullName, StringComparer.Ordinal).ToDictionary(
+                        g => g.Key, g => g.Select(s => MermaidDiagramText.ShortTypeName(s.SenderFullName))
+                              .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal));
+        }
+        internal string BuildSearchBlob(CqrsRequest r) {
+            var sb = new StringBuilder();
+            sb.Append(r.FullName).Append(' ').Append(r.Kind).Append(' ').Append(r.ResponseType).Append(' ').Append(r.ProjectName).Append(' ')
+              .Append(r.Location?.File).Append(' ');
+            foreach (var ep in r.Entrypoints) sb.Append(ep).Append(' ');
+            if (CallersByRequest.TryGetValue(r.FullName, out var callers)) {
+                foreach (var caller in callers) sb.Append(caller).Append(' ');
+            }
+            foreach (var prop in r.Properties) sb.Append(prop.Name).Append(' ').Append(prop.Type).Append(' ');
+            foreach (var entity in r.TouchedEntities) sb.Append(entity).Append(' ');
+            foreach (var notif in r.PublishedNotifications) sb.Append(notif).Append(' ');
+            foreach (var h in r.Handlers) {
+                sb.Append(h).Append(' ');
+                var info = ResolveHandler(h);
+                if (info?.Location is not null) sb.Append(info.Location.File).Append(' ');
+            }
+            foreach (var v in r.Validators) {
+                sb.Append(v).Append(' ');
+                var info = ResolveValidator(v);
+                if (info?.Location is not null) sb.Append(info.Location.File).Append(' ');
+            }
+            return sb.ToString().Trim();
+        }
+        internal HandlerInfo? ResolveHandler(string name) {
+            if (HandlersByFullName.TryGetValue(name, out var h)) return h;
+            return HandlersBySimpleName.TryGetValue(CSharpScanner.SimpleName(name), out h) ? h : null;
+        }
+        internal ValidatorInfo? ResolveValidator(string name) {
+            if (ValidatorsByFullName.TryGetValue(name, out var v)) return v;
+            return ValidatorsBySimpleName.TryGetValue(CSharpScanner.SimpleName(name), out v) ? v : null;
+        }
+        internal static string FormatLocation(SourceLocation? location) => location is null
+                ? "—" : $"<code>{Encode($"{location.File}:{location.Line}:{location.Column}")}</code>";
+    }
+
+    internal static class RequestExplorerRenderer {
+        internal static void Render(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode, RequestExplorerIndex index) {
+            var commandCount = result.Requests.Count(r => string.Equals(r.Kind, "Command", StringComparison.Ordinal));
+            var queryCount = result.Requests.Count(r => string.Equals(r.Kind, "Query", StringComparison.Ordinal));
+            var issueCount = result.Requests.Count(r => index.ChecksByTarget.ContainsKey(r.FullName));
+            html.AppendLine("<h2>Interactive CQRS Explorer</h2>");
+            html.AppendLine("<p class=\"note\">Click any request in the table or diagram (or expand a card below) to inspect its contract, handlers, validators, and source file locations.</p>");
+            html.AppendLine("<section class=\"cqrs-explorer\" aria-label=\"Interactive CQRS explorer\">");
+            // Pure CSS radio filter inputs (work in both Mermaid and zero-JS SVG modes)
+            html.AppendLine("<input type=\"radio\" name=\"cqrs-filter\" id=\"cqrs-filter-all\" class=\"filter-radio\" checked>");
+            html.AppendLine("<input type=\"radio\" name=\"cqrs-filter\" id=\"cqrs-filter-command\" class=\"filter-radio\">");
+            html.AppendLine("<input type=\"radio\" name=\"cqrs-filter\" id=\"cqrs-filter-query\" class=\"filter-radio\">");
+            html.AppendLine("<input type=\"radio\" name=\"cqrs-filter\" id=\"cqrs-filter-issues\" class=\"filter-radio\">");
+            html.AppendLine("<div class=\"explorer-toolbar\">");
+            html.AppendLine("<div class=\"filter-pills\" role=\"group\" aria-label=\"Filter requests by type\">");
+            html.AppendLine($"<label for=\"cqrs-filter-all\" class=\"filter-pill\">All ({result.Requests.Count})</label>");
+            html.AppendLine($"<label for=\"cqrs-filter-command\" class=\"filter-pill\">Commands ({commandCount})</label>");
+            html.AppendLine($"<label for=\"cqrs-filter-query\" class=\"filter-pill\">Queries ({queryCount})</label>");
+            html.AppendLine($"<label for=\"cqrs-filter-issues\" class=\"filter-pill\">With Findings ({issueCount})</label>");
+            html.AppendLine("</div>");
+            if (renderMode != DiagramRenderMode.Svg) {
+                html.AppendLine("<div class=\"explorer-actions\">");
+                html.AppendLine("<input type=\"search\" id=\"cqrs-explorer-search\" class=\"explorer-search\" placeholder=\"Filter by request, handler, validator, project, or file…\" aria-label=\"Filter requests\">");
+                html.AppendLine("<button type=\"button\" id=\"cqrs-explorer-expand\" class=\"explorer-btn\">Expand all</button>");
+                html.AppendLine("<button type=\"button\" id=\"cqrs-explorer-collapse\" class=\"explorer-btn\">Collapse all</button>");
+                html.AppendLine("</div>");
+            }
+            html.AppendLine("</div>");
+            html.AppendLine("<div class=\"explorer-list\">");
+            foreach (var r in result.Requests) RenderItem(html, r, index);
+            html.AppendLine("</div>"); // .explorer-list
+            html.AppendLine("</section>");
+        }
+        private static void RenderItem(StringBuilder html, CqrsRequest r, RequestExplorerIndex index) {
+            var anchor = index.Anchors[r];
+            var kindClass = r.Kind.ToLowerInvariant() switch { "command" => "command", "query" => "query", _ => "request", };
+            index.ChecksByTarget.TryGetValue(r.FullName, out var reqChecks);
+            var hasIssues = reqChecks is { Count: > 0 };
+            var issueAttr = hasIssues ? "true" : "false";
+            var searchBlob = index.BuildSearchBlob(r);
+            html.AppendLine($"<details class=\"explorer-item\" id=\"{Encode(anchor)}\" " +
+                $"data-kind=\"{Encode(kindClass)}\" data-issues=\"{issueAttr}\" " + $"data-request-name=\"{Encode(r.Name)}\" data-request-fullname=\"{Encode(r.FullName)}\" " +
+                $"data-search=\"{Encode(searchBlob)}\">");
+            WriteSummary(html, r, kindClass, hasIssues, reqChecks);
+            html.AppendLine("<div class=\"explorer-body\">");
+            html.AppendLine("<div class=\"explorer-grid\">");
+            WriteContractPanel(html, r, index);
+            WriteHandlersPanel(html, r, index);
+            WriteValidatorsPanel(html, r, index);
+            html.AppendLine("</div>"); // .explorer-grid
+            if (hasIssues) {
+                html.AppendLine("<ul class=\"checks explorer-checks\">");
+                foreach (var check in reqChecks!) HtmlCheckRenderer.Append(html, check, check.IsKnown);
+                html.AppendLine("</ul>");
+            }
+            html.AppendLine("</div>"); // .explorer-body
+            html.AppendLine("</details>");
+        }
+        private static void WriteSummary(StringBuilder html, CqrsRequest r, string kindClass, bool hasIssues, List<CheckFinding>? reqChecks) {
+            html.Append("<summary class=\"explorer-summary\">");
+            html.Append($"<span class=\"badge badge-{Encode(kindClass)}\">{Encode(r.Kind)}</span>");
+            html.Append($"<span class=\"explorer-title\"><strong>{Encode(r.Name)}</strong>");
+            if (!string.IsNullOrEmpty(r.ResponseType))
+                html.Append($" <span class=\"explorer-response\">→ <code>{Encode(r.ResponseType)}</code></span>");
+            html.Append("</span>");
+            html.Append("<span class=\"explorer-meta\">");
+            if (!string.IsNullOrEmpty(r.ProjectName))
+                html.Append($"<span class=\"meta-pill\">{Encode(r.ProjectName)}</span>");
+            if (hasIssues) {
+                var hasErr = reqChecks!.Any(c => c.Severity == CheckSeverity.Error);
+                var statusCls = hasErr ? "status-error" : "status-warning";
+                var statusLabel = hasErr ? "❌ Check error" : "⚠️ Check warning";
+                html.Append($"<span class=\"meta-pill {statusCls}\">{statusLabel}</span>");
+            }
+            html.Append("</span>");
+            html.AppendLine("</summary>");
+        }
+        private static void WriteContractPanel(StringBuilder html, CqrsRequest r, RequestExplorerIndex index) {
+            html.AppendLine("<div class=\"explorer-panel\">");
+            html.AppendLine("<h4>Request Contract</h4>");
+            html.AppendLine("<dl class=\"explorer-dl\">");
+            html.AppendLine($"<dt>Full name</dt><dd><code>{Encode(r.FullName)}</code></dd>");
+            html.AppendLine($"<dt>Kind</dt><dd>{Encode(r.Kind)}{(string.IsNullOrEmpty(r.ViaMarker) ? "" : $" (via <code>{Encode(r.ViaMarker)}</code>)")}</dd>");
+            html.AppendLine($"<dt>Response</dt><dd><code>{Encode(r.ResponseType ?? "void")}</code></dd>");
+            html.AppendLine($"<dt>Project</dt><dd>{Encode(r.ProjectName ?? "—")}</dd>");
+            html.AppendLine($"<dt>Source file</dt><dd>{RequestExplorerIndex.FormatLocation(r.Location)}</dd>");
+            if (r.Entrypoints.Count > 0)
+                html.AppendLine($"<dt>Entrypoints</dt><dd>{string.Join(", ", r.Entrypoints.Select(e => $"<code>{Encode(e)}</code>"))}</dd>");
+            if (index.CallersByRequest.TryGetValue(r.FullName, out var callers) && callers.Count > 0)
+                html.AppendLine($"<dt>Dispatched by</dt><dd>{string.Join(", ", callers.Select(c => $"<code>{Encode(c)}</code>"))}</dd>");
+            if (r.Properties.Count > 0)
+                html.AppendLine($"<dt>Payload</dt><dd>{string.Join(", ", r.Properties.Select(p => $"<code>{Encode(p.Name)}: {Encode(p.Type)}</code>"))}</dd>");
+            if (r.TouchedEntities.Count > 0)
+                html.AppendLine($"<dt>DbSets</dt><dd>{string.Join(", ", r.TouchedEntities.Select(e => $"<code>{Encode(e)}</code>"))}</dd>");
+            if (r.PublishedNotifications.Count > 0)
+                html.AppendLine($"<dt>Events</dt><dd>{string.Join(", ", r.PublishedNotifications.Select(n => $"<code>{Encode(MermaidDiagramText.ShortTypeName(n))}</code>"))}</dd>");
+            html.AppendLine("</dl>");
+            html.AppendLine("</div>");
+        }
+        private static void WriteHandlersPanel(StringBuilder html, CqrsRequest r, RequestExplorerIndex index) {
+            html.AppendLine("<div class=\"explorer-panel\">");
+            html.AppendLine($"<h4>Handlers ({r.Handlers.Count})</h4>");
+            if (r.Handlers.Count == 0) {
+                html.AppendLine("<p class=\"explorer-empty\">No handler linked.</p>");
+            } else {
+                html.AppendLine("<ul class=\"explorer-links\">");
+                foreach (var handlerName in r.Handlers) {
+                    var hInfo = index.ResolveHandler(handlerName);
+                    var hDisplay = MermaidDiagramText.ShortTypeName(handlerName);
+                    var hLoc = hInfo?.Location is not null ? $" · {RequestExplorerIndex.FormatLocation(hInfo.Location)}" : "";
+                    var hProj = !string.IsNullOrEmpty(hInfo?.ProjectName) ? $" <span class=\"meta-sub\">({Encode(hInfo!.ProjectName)})</span>" : "";
+                    var hDeps = hInfo is { Dependencies.Count: > 0 } ? $"<br><span class=\"meta-sub\">Deps: <code>{Encode(string.Join(", ", hInfo.Dependencies))}</code></span>" : "";
+                    html.AppendLine($"<li><strong>{Encode(hDisplay)}</strong>{hProj}<br><span class=\"meta-sub\"><code>{Encode(hInfo?.FullName ?? handlerName)}</code>{hLoc}</span>{hDeps}</li>");
+                }
+                html.AppendLine("</ul>");
+            }
+            html.AppendLine("</div>");
+        }
+        private static void WriteValidatorsPanel(StringBuilder html, CqrsRequest r, RequestExplorerIndex index) {
+            html.AppendLine("<div class=\"explorer-panel\">");
+            html.AppendLine($"<h4>Validators ({r.Validators.Count})</h4>");
+            if (r.Validators.Count == 0) {
+                html.AppendLine("<p class=\"explorer-empty\">No validators linked.</p>");
+            } else {
+                html.AppendLine("<ul class=\"explorer-links\">");
+                foreach (var validatorName in r.Validators) {
+                    var vInfo = index.ResolveValidator(validatorName);
+                    var vDisplay = MermaidDiagramText.ShortTypeName(validatorName);
+                    var vLoc = vInfo?.Location is not null ? $" · {RequestExplorerIndex.FormatLocation(vInfo.Location)}" : "";
+                    var vProj = !string.IsNullOrEmpty(vInfo?.ProjectName) ? $" <span class=\"meta-sub\">({Encode(vInfo!.ProjectName)})</span>" : "";
+                    html.AppendLine($"<li><strong>{Encode(vDisplay)}</strong>{vProj}<br><span class=\"meta-sub\"><code>{Encode(vInfo?.FullName ?? validatorName)}</code>{vLoc}</span></li>");
+                }
+                html.AppendLine("</ul>");
+            }
+            html.AppendLine("</div>");
+        }
+    }
+
+    internal static class RequestTableRenderer {
+        internal static void Render(StringBuilder html, AnalysisResult result, RequestExplorerIndex index) {
+            html.AppendLine("<table class=\"requests-table\">");
+            html.AppendLine("<thead><tr><th>Request</th><th>Type</th><th>Response</th><th>Handler</th><th>Validators</th><th>Project</th></tr></thead>");
+            html.AppendLine("<tbody>");
+            foreach (var r in result.Requests) {
+                var anchor = index.Anchors[r];
+                var searchBlob = index.BuildSearchBlob(r);
+                html.AppendLine($"<tr data-search=\"{Encode(searchBlob)}\">" + $"<td><a class=\"req-link\" href=\"#{Encode(anchor)}\">{Encode(r.Name)}</a></td>" +
+                    $"<td>{Encode(r.Kind)}</td>" + $"<td>{Encode(r.ResponseType ?? "—")}</td>" +
+                    $"<td>{Encode(r.Handlers.Count > 0 ? string.Join(", ", r.Handlers.Select(MermaidDiagramText.ShortTypeName)) : "—")}</td>" +
+                    $"<td>{Encode(r.Validators.Count > 0 ? string.Join(", ", r.Validators.Select(MermaidDiagramText.ShortTypeName)) : "—")}</td>" +
+                    $"<td>{Encode(r.ProjectName ?? "—")}</td>" + "</tr>");
+            }
+            html.AppendLine("</tbody>");
+            html.AppendLine("</table>");
+        }
+    }
+
+    internal static class SystemOverviewHtmlRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode,
+            string? focusService = null, bool excludeTests = false, string entrypointsAnchorId = "system-entrypoints") {
+            if (!SystemViewFilter.HasVisibleSystemOverview(result, focusService, excludeTests)) return;
+            html.AppendLine("<section id=\"system-at-a-glance\" class=\"system-glance\">");
+            html.AppendLine("<h2>System at a Glance</h2>");
+            var filterNote = SystemViewFilter.DescribeFilters(result, excludeTests, focusService);
+            if (filterNote is not null)
+                html.AppendLine($"<p class=\"note\">Filtered view: {Encode(filterNote)}.</p>");
+            var profiles = SystemViewFilter.VisibleProfiles(result, focusService, includeTests: false);
+            AppendServiceCards(html, result, profiles);
+            var landscape = DiagramBuilder.SystemLandscape(result, focusService);
+            if (landscape is not null) {
+                html.AppendLine("<h3>System Landscape</h3>");
+                if (!DiagramBuilder.IsWithinMermaidLimits(landscape)) {
+                    html.AppendLine("<p class=\"note\"><em>Diagram omitted: the system landscape exceeds the " +
+                                    "CqrsLens safety limit (45,000 characters / 400 edges).</em></p>");
+                } else {
+                    html.AppendLine("<figure class=\"diagram\">");
+                    html.AppendLine(HtmlReportGenerator.RenderDiagram(landscape, renderMode));
+                    html.AppendLine("<figcaption>C4-style service, data store, and messaging landscape " + "(test projects excluded).</figcaption>");
+                    html.AppendLine("</figure>");
+                }
+            }
+            var flows = SystemViewFilter.VisibleFlows(result, focusService, excludeTests);
+            if (flows.Count > 0) AppendIntegrationFlows(html, flows);
+            var dataStores = SystemViewFilter.VisibleNonEfDataStores(result, focusService, excludeTests);
+            if (dataStores.Count > 0) AppendDataStores(html, dataStores);
+            var entrypoints = SystemViewFilter.VisibleEntrypoints(result, focusService, excludeTests);
+            if (entrypoints.Count > 0) AppendEntrypoints(html, entrypoints, entrypointsAnchorId);
+            html.AppendLine("</section>");
+        }
+        private static void AppendServiceCards(StringBuilder html, AnalysisResult result, IReadOnlyList<ServiceProfileInfo> profiles) {
+            if (profiles.Count == 0) return;
+            html.AppendLine("<h3>Services &amp; Capabilities</h3>");
+            html.AppendLine("<div class=\"service-grid\">");
+            foreach (var profile in profiles) {
+                var roleClass = SystemViewFilter.RoleCssClass(profile.RuntimeRole);
+                var roleLabel = SystemViewFilter.RoleLabel(profile.RuntimeRole);
+                html.AppendLine("<article class=\"service-card\">");
+                html.AppendLine("<div class=\"service-card-header\">" + $"<strong>{Encode(profile.ProjectName)}</strong>" +
+                                $"<span class=\"role-pill {roleClass}\">{Encode(roleLabel)}</span></div>");
+                if (profile.Technologies.Count > 0) {
+                    html.AppendLine("<div class=\"tech-badges\">");
+                    foreach (var tech in profile.Technologies)
+                        html.AppendLine($"<span class=\"tech-badge\">{Encode(tech)}</span>");
+                    html.AppendLine("</div>");
+                }
+                var metrics = FormatMetrics(result, profile);
+                html.AppendLine("<div class=\"service-metrics\">");
+                if (metrics.Count == 0) {
+                    html.AppendLine("<span class=\"meta-pill\">Support / Shared</span>");
+                } else {
+                    foreach (var metric in metrics)
+                        html.AppendLine($"<span class=\"meta-pill\">{Encode(metric)}</span>");
+                }
+                html.AppendLine("</div>");
+                if (profile.EntryFiles.Count > 0) {
+                    html.AppendLine("<div class=\"start-here\"><span class=\"start-here-title\">Start Here</span><ul class=\"start-here-list\">");
+                    foreach (var entryFile in profile.EntryFiles)
+                        html.AppendLine($"<li><code title=\"{Encode(entryFile)}\">{Encode(CompactPath(entryFile))}</code></li>");
+                    html.AppendLine("</ul></div>");
+                }
+                html.AppendLine("</article>");
+            }
+            html.AppendLine("</div>");
+        }
+        private static List<string> FormatMetrics(AnalysisResult result, ServiceProfileInfo profile) {
+            var list = new List<string>();
+            var (httpCqrs, httpDirect, uiRoutes) = SystemViewFilter.ProjectEndpointCounts(result, profile.ProjectName);
+            if (httpCqrs > 0 || httpDirect > 0)
+                list.Add($"HTTP: {httpCqrs} CQRS / {httpDirect} Direct");
+            else if (profile.HttpEndpointCount > 0)
+                list.Add($"HTTP: {profile.HttpEndpointCount}");
+            if (uiRoutes > 0)
+                list.Add($"UI routes: {uiRoutes}");
+            if (profile.GrpcEndpointCount > 0)
+                list.Add($"gRPC: {profile.GrpcEndpointCount}");
+            if (profile.WorkerCount > 0)
+                list.Add($"Workers: {profile.WorkerCount}");
+            if (profile.MessageConsumerCount > 0)
+                list.Add($"Consumers: {profile.MessageConsumerCount}");
+            if (profile.RequestCount > 0)
+                list.Add($"Requests: {profile.RequestCount}");
+            if (profile.DbContextCount > 0)
+                list.Add($"DbContexts: {profile.DbContextCount}");
+            var nonEfStoreCount = Math.Max(0, profile.DataStoreCount - profile.DbContextCount);
+            if (nonEfStoreCount > 0)
+                list.Add($"Data stores: {nonEfStoreCount}");
+            if (profile.PublishedEventCount > 0 || profile.ConsumedEventCount > 0)
+                list.Add($"Events: {profile.PublishedEventCount} pub / {profile.ConsumedEventCount} sub");
+            return list;
+        }
+        private static void AppendIntegrationFlows(StringBuilder html, IReadOnlyList<IntegrationFlowEdge> flows) {
+            html.AppendLine("<details class=\"portal-section\" open>");
+            html.AppendLine($"<summary class=\"portal-summary\">Cross-Service Integration Flows ({flows.Count})</summary>");
+            html.AppendLine("<div class=\"portal-body\">");
+            html.AppendLine("<table><thead><tr><th>From</th><th>To</th><th>Kind</th><th>Details</th><th>Source</th></tr></thead><tbody>");
+            foreach (var flow in flows) {
+                var detail = !string.IsNullOrWhiteSpace(flow.MessageType) && !string.Equals(flow.MessageType, flow.Label, StringComparison.Ordinal)
+                    ? $"{flow.Label} ({flow.MessageType})" : flow.Label;
+                var source = flow.Location is null ? "—" : $"<code>{Encode($"{flow.Location.File}:{flow.Location.Line}")}</code>";
+                html.AppendLine($"<tr><td><code>{Encode(flow.FromProject)}</code></td>" + $"<td><code>{Encode(flow.ToProject)}</code></td>" +
+                                $"<td>{Encode(SystemViewFilter.FlowKindLabel(flow.Kind))}</td>" + $"<td>{Encode(detail)}</td>" + $"<td>{source}</td></tr>");
+            }
+            html.AppendLine("</tbody></table>");
+            html.AppendLine("</div>");
+            html.AppendLine("</details>");
+        }
+        private static void AppendDataStores(StringBuilder html, IReadOnlyList<DataStoreInfo> stores) {
+            html.AppendLine("<details class=\"portal-section\" open>");
+            html.AppendLine($"<summary class=\"portal-summary\">Data Stores &amp; Persistence ({stores.Count})</summary>");
+            html.AppendLine("<div class=\"portal-body\">");
+            html.AppendLine("<table><thead><tr><th>Store</th><th>Technology</th><th>Provider</th><th>Project</th><th>Entities / Tables</th><th>Accessed By</th></tr></thead><tbody>");
+            foreach (var store in stores) {
+                var provider = string.IsNullOrWhiteSpace(store.Provider) ? "—" : Encode(store.Provider);
+                var project = string.IsNullOrWhiteSpace(store.ProjectName) ? "—" : $"<code>{Encode(store.ProjectName)}</code>";
+                var entities = store.Entities.Count > 0 ? Encode(FormatLimited(store.Entities, 10)) : "—";
+                var accessed = store.AccessedBy.Count > 0 ? Encode(FormatLimited(store.AccessedBy.Select(CSharpScanner.SimpleName), 5)) : "—";
+                html.AppendLine($"<tr><td><code>{Encode(store.Name)}</code></td>" + $"<td>{Encode(store.Technology)}</td>" + $"<td>{provider}</td>" + $"<td>{project}</td>" +
+                                $"<td>{entities}</td>" + $"<td>{accessed}</td></tr>");
+            }
+            html.AppendLine("</tbody></table>");
+            html.AppendLine("</div>");
+            html.AppendLine("</details>");
+        }
+        private static string CompactPath(string path) {
+            var parts = path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length <= 2 ? string.Join("/", parts) : string.Join("/", parts[^2..]);
+        }
+        private static string FormatLimited(IEnumerable<string> values, int limit) {
+            var items = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.Ordinal).ToList();
+            if (items.Count <= limit) return string.Join(", ", items);
+            return string.Join(", ", items.Take(limit)) + $" +{items.Count - limit} more";
+        }
+        private static void AppendEntrypoints(StringBuilder html, IReadOnlyList<SystemEntrypointInfo> entrypoints, string anchorId) {
+            var groups = entrypoints.GroupBy(e => string.IsNullOrWhiteSpace(e.ProjectName) ? MermaidDiagramText.UnassignedProject : e.ProjectName!)
+                .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
+            html.AppendLine($"<div id=\"{Encode(anchorId)}\">");
+            html.AppendLine($"<h3>System Entrypoints ({entrypoints.Count})</h3>");
+            var expandAll = groups.Count <= 4;
+            foreach (var group in groups) {
+                var ordered = group.OrderBy(e => e.Kind)
+                    .ThenBy(e => e.RouteOrTrigger, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Method, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                var noun = ordered.Count == 1 ? "entrypoint" : "entrypoints";
+                var openAttr = expandAll ? " open" : "";
+                html.AppendLine($"<details class=\"portal-section\"{openAttr}>");
+                html.AppendLine($"<summary class=\"portal-summary\"><code>{Encode(group.Key)}</code> — {ordered.Count} {noun}</summary>");
+                html.AppendLine("<div class=\"portal-body\">");
+                html.AppendLine("<table><thead><tr><th>Method</th><th>Route / Trigger</th><th>Entrypoint</th>" +
+                                "<th>Style</th><th>Target Requests</th><th>Services &amp; Data</th></tr></thead><tbody>");
+                foreach (var entry in ordered) {
+                    var route = string.IsNullOrWhiteSpace(entry.RouteOrTrigger) ? "—" : $"<code>{Encode(entry.RouteOrTrigger)}</code>";
+                    var name = entry.IsInferred ? $"{entry.Name} (inferred)" : entry.Name;
+                    var targets = entry.TargetRequests.Count > 0 ? Encode(SystemViewFilter.JoinShort(entry.TargetRequests, 4)) : "—";
+                    var parts = SystemViewFilter.DownstreamParts(entry);
+                    var downstream = parts.Count > 0 ? Encode(string.Join(" · ", parts)) : "—";
+                    html.AppendLine($"<tr><td>{Encode(entry.Method)}</td><td>{route}</td>" +
+                                    $"<td>{Encode(name)}</td><td>{Encode(SystemViewFilter.StyleLabel(entry.ExecutionStyle))}</td>" +
+                                    $"<td>{targets}</td><td>{downstream}</td></tr>");
+                }
+                html.AppendLine("</tbody></table>");
+                html.AppendLine("</div>");
+                html.AppendLine("</details>");
+            }
+            html.AppendLine("</div>");
+        }
+    }
 }
