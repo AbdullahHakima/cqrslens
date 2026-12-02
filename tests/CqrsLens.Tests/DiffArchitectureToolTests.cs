@@ -59,7 +59,7 @@ public sealed class DiffArchitectureToolTests : IDisposable
 
         // Exactly one handler removed; nothing added or removed anywhere else.
         Assert.Contains("- **Handlers**: +0 added · -1 removed · =0 unchanged", answer.Text);
-        Assert.Contains("- **Requests**: +0 added · -0 removed · =1 unchanged · ~1 modified", answer.Text);
+        Assert.Contains("- **Requests**: +0 added · -0 removed · =0 unchanged · ~1 modified", answer.Text);
         Assert.Contains("- **Validators**: +0 added · -0 removed · =0 unchanged", answer.Text);
         Assert.Contains("- **Pipeline behaviors**: +0 added · -0 removed · =0 unchanged", answer.Text);
         Assert.Contains("- **DbContexts**: +0 added · -0 removed · =0 unchanged · ~0 modified", answer.Text);

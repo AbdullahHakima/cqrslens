@@ -1,3 +1,5 @@
+using System.Security;
+
 namespace CqrsLens;
 
 /// <summary>
@@ -6,100 +8,70 @@ namespace CqrsLens;
 /// build-config, solution, explicit config and baseline file name with its size
 /// and write time.
 /// </summary>
-internal static class McpScanFingerprintCalculator
-{
-    public static McpScanFingerprint Calculate(
-        string fullRoot,
-        string? configPath,
-        string? baselinePath)
-    {
+internal static class McpScanFingerprintCalculator {
+    private static readonly HashSet<string> ScannedExtensions = new(StringComparer.OrdinalIgnoreCase) {
+        ".cs", ".csproj", ".sln", ".slnx", ".razor", ".cshtml",
+    };
+    private static readonly HashSet<string> ScannedFileNames = new(StringComparer.OrdinalIgnoreCase) {
+        "packages.config", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", ".cqrslens.json", "cqrslens.json",
+    };
+    private static readonly HashSet<string> AncestorBuildFileNames = new(StringComparer.OrdinalIgnoreCase) {
+        "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props",
+    };
+    private static readonly EnumerationOptions AncestorFileOptions = new() {
+        RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint, ReturnSpecialDirectories = false,
+    };
+    public static McpScanFingerprint Calculate(string fullRoot, string? configPath, string? baselinePath) {
         var fileCount = 0;
         var maxTicks = 0L;
         var hash = 14695981039346656037UL;
-
-        void AddHash(ulong value)
-        {
-            for (var i = 0; i < 8; i++)
-            {
-                hash ^= (byte)(value >> (i * 8));
-                hash *= 1099511628211UL;
-            }
+        void AddHash(ulong value) {
+            for (var i = 0; i < 8; i++) { hash ^= (byte)(value >> (i * 8)); hash *= 1099511628211UL; }
         }
-
-        void AddString(string value)
-        {
-            foreach (var character in value)
-            {
-                hash ^= character;
-                hash *= 1099511628211UL;
-            }
-
+        void AddString(string value) {
+            foreach (var character in value) { hash ^= character; hash *= 1099511628211UL; }
             AddHash(0xFFFF); // separator so "ab"+"c" != "a"+"bc"
         }
-
-        void Include(string path)
-        {
-            try
-            {
+        void Include(string path) {
+            try {
                 var info = new FileInfo(Path.GetFullPath(path));
-                if (!info.Exists)
-                    return;
-
+                if (!info.Exists) return;
                 fileCount++;
                 var ticks = info.LastWriteTimeUtc.Ticks;
-                if (ticks > maxTicks)
-                    maxTicks = ticks;
-
+                if (ticks > maxTicks) maxTicks = ticks;
                 AddString(Path.GetRelativePath(fullRoot, info.FullName));
                 AddHash((ulong)info.Length);
                 AddHash((ulong)ticks);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            {
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
                 // Unreadable inputs simply do not participate in the fingerprint.
             }
         }
-
-        try
-        {
-            foreach (var file in CsprojParser.FindSourceFiles(fullRoot))
-                Include(file);
-            foreach (var file in CsprojParser.FindProjectFiles(fullRoot))
-                Include(file);
-
-            var discoveryOptions = new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint,
-                ReturnSpecialDirectories = false,
-            };
-
-            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", ".cqrslens.json" })
-            {
-                foreach (var file in Directory.EnumerateFiles(fullRoot, name, discoveryOptions))
-                {
-                    if (!CsprojParser.IsSkippedPath(file, fullRoot))
-                        Include(file);
+        var uniquePaths = new HashSet<string>(PathComparer.Ordinal);
+        foreach (var file in ProjectFileDiscovery.FindMatchingFiles(fullRoot, ScannedExtensions, ScannedFileNames)) uniquePaths.Add(Path.GetFullPath(file));
+        try {
+            var parent = Directory.GetParent(fullRoot);
+            while (parent is not null) {
+                try {
+                    foreach (var entry in parent.EnumerateFiles("*", AncestorFileOptions)) {
+                        if (AncestorBuildFileNames.Contains(entry.Name)) uniquePaths.Add(Path.GetFullPath(entry.FullName));
+                    }
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException) {
+                    // Skip unreadable ancestor directories.
                 }
+                parent = parent.Parent;
             }
-
-            foreach (var file in Directory.EnumerateFiles(fullRoot, "*.sln", discoveryOptions))
-            {
-                if (!CsprojParser.IsSkippedPath(file, fullRoot))
-                    Include(file);
-            }
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException) {
+            // Fall back to whatever was discovered beneath fullRoot.
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            // Fall back to whatever was included before enumeration failed.
+        if (!string.IsNullOrWhiteSpace(configPath)) {
+            try { uniquePaths.Add(Path.GetFullPath(configPath)); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
         }
-
-        if (!string.IsNullOrWhiteSpace(configPath))
-            Include(configPath);
-        if (!string.IsNullOrWhiteSpace(baselinePath))
-            Include(baselinePath);
-
+        if (!string.IsNullOrWhiteSpace(baselinePath)) {
+            try { uniquePaths.Add(Path.GetFullPath(baselinePath)); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+        }
+        foreach (var path in uniquePaths.OrderBy(p => p, StringComparer.Ordinal)) Include(path);
         return new McpScanFingerprint(fileCount, maxTicks, hash);
     }
 }

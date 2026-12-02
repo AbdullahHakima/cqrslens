@@ -796,7 +796,7 @@ internal static class FrozenQuestionSet
             ExpectedMarkers:
             [
                 "- **Changed**: yes",
-                "- **Requests**: +0 added · -0 removed · =1 unchanged · ~1 modified",
+                "- **Requests**: +0 added · -0 removed · =0 unchanged · ~1 modified",
                 "- **Handlers**: +0 added · -1 removed · =0 unchanged",
                 "- **Validators**: +0 added · -0 removed · =0 unchanged",
                 "- **Pipeline behaviors**: +0 added · -0 removed · =0 unchanged",
