@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: A detection, output format or workflow CqrsLens should support
+about: A detection, output format or workflow Noctua (cqrslens) should support
 title: "[Feature] "
 labels: enhancement
 ---

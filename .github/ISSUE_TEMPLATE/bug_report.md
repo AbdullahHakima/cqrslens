@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something CqrsLens detected wrongly — or failed to detect
+about: Something Noctua (cqrslens) detected wrongly — or failed to detect
 title: "[Bug] "
 labels: bug
 ---
@@ -16,7 +16,7 @@ labels: bug
 ## Minimal repro
 
 - Solution layout (projects, or a link to a minimal sample):
-- CqrsLens version:
+- Noctua (`cqrslens`) version:
 - Command you ran:
 - .NET SDK version (`dotnet --version`):
 

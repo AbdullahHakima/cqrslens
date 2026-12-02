@@ -1,319 +1,102 @@
-# CqrsLens
+# Noctua
 
-**See any .NET architecture — Layered / N-Tier, MVC + Service Layer, Minimal APIs, gRPC, Event-Driven / Microservices, Modular Monolith, Clean / Onion / Hexagonal, Blazor / Razor UI, Background Workers, and CQRS / MediatR / Wolverine — drawn without building.**
+**Architectural intelligence for any .NET codebase — drawn without building.**
 
-**Website:** [https://noctua-map.pages.dev](https://noctua-map.pages.dev)
+**Website:** [noctua-map.pages.dev](https://noctua-map.pages.dev) · **Docs:** [docs/README.md](docs/README.md) · **Modeling & TDD:** [docs/modeling.md](docs/modeling.md) · **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-CqrsLens is a .NET CLI tool and MCP server that statically scans any .NET solution, **without building it**,
-and generates an `ARCHITECTURE.md` (or progressive-disclosure HTML / JSON) report with Mermaid and zero-JS SVG diagrams: automatic **architecture style detection** (`architectureStyles`), a **C4-style System Landscape** and service capabilities, all **system entrypoints** (HTTP CQRS + direct non-MediatR Minimal API/MVC with inherited `[Area]`/`[ActionName]` routes and method-scoped action tracing, gRPC, Blazor, Razor Pages, background workers, and message consumers), cross-service **integration flows** (integration events, .NET Aspire wiring, HTTP/gRPC clients, shared DbContexts), **Direct Flows** and **Operation Sequences** for non-MediatR paths (no synthetic `Mediator` box), your project dependency graph and layers, universal **data stores & persistence** discovery (`EF Core`, `EF6`, `Linq2Db` + `IRepository<T>`, `Dapper`, `MongoDB`, `NHibernate`, `ADO.NET`, `Redis`, `Cosmos DB`, `Marten`/`RavenDB`), DI service cycle detection (`CircularServiceDependency`), and — when CQRS/MediatR/Wolverine is present — a full CQRS map, pipeline behaviors, and request sequences. Zero-CQRS codebases automatically omit empty CQRS clutter and adapt console, Markdown, HTML, and JSON reports around `SystemEntrypoints`, `IntegrationFlows`, and `DataStores`.
+> **Naming:** **Noctua** is the product and tool name. **`cqrslens`** is the codename, GitHub repository ([`AbdullahHakima/cqrslens`](https://github.com/AbdullahHakima/cqrslens)), NuGet package ID (`CqrsLens`), and CLI executable (`cqrslens`) — kept stable for backwards compatibility.
 
-Point it at a codebase you just inherited, or your own six months later, and get the
-map nobody wrote down.
+Noctua is a .NET CLI tool and read-only MCP server that statically scans any .NET solution **without building or restoring packages**, generating Markdown, interactive or zero-JS SVG HTML portals, JSON models, SARIF, PR architecture diffs, change-impact graphs, and closed-loop TDD checks. Point it at a codebase you just inherited — or your own six months later — and get the map nobody wrote down.
 
-![Running CqrsLens on SampleShop: the NOCTUA owl banner, then the architecture summary card (4 projects, 4 requests, 4 handlers, 2 validators, 1 pipeline behavior, 1 DbContext, 4 warnings, no errors)](docs/images/readme/console-run.png)
+![Running Noctua (cqrslens) on SampleShop: the NOCTUA owl banner and architecture summary card (4 projects, 4 requests, 4 handlers, 2 validators, 1 pipeline behavior, 1 DbContext, 4 warnings, no errors)](docs/images/readme/console-run.png)
 
-## Install
+**Contents:** [What Noctua Maps](#what-noctua-maps) · [Quick Start](#quick-start) · [What You Get](#what-you-get) · [Architecture Checks & CI](#architecture-checks--ci) · [MCP Server](#mcp-server) · [Real-World Validation](#real-world-validation) · [Documentation](#documentation) · [Development](#development)
+
+---
+
+## What Noctua Maps
+
+- **Any .NET architecture style**: Automatically detects `architectureStyles` across Layered / N-Tier, MVC + Service Layer, Minimal APIs, gRPC, Blazor / Razor UI, Background Workers, Event-Driven / Microservices, Modular Monolith, Clean / Onion / Hexagonal, and CQRS / MediatR / Mediator / Wolverine.
+- **System overview & cross-service flows**: Builds a C4-style **System Landscape**, service capability profiles (`Api`, `Worker`, `Ui`, `Orchestrator`, `Library`), all **System Entrypoints** (HTTP, gRPC, Blazor, Razor Pages, workers, message consumers), cross-service **Integration Flows** (integration events, `.NET Aspire` wiring, HTTP/gRPC clients, shared DbContexts), and **Direct Flows & Operation Sequences** for non-MediatR paths — omitting empty CQRS clutter on zero-CQRS apps.
+- **Universal data & EF Core ER models**: Maps EF Core / EF6 `DbContext`s (properties, keys, annotations, Fluent API relationships) plus non-EF `DataStores` (`Linq2Db`, `Dapper`, `MongoDB`, `NHibernate`, `ADO.NET`, `Redis`, `Cosmos DB`, `Marten` / `RavenDB`).
+- **Full CQRS depth (when present)**: Links commands/queries, handlers, FluentValidation / FastEndpoints validators, `IPipelineBehavior` chains, domain event fan-outs, dispatch call sites, and per-request sequence diagrams.
+- **Pre-implementation modeling & closed-loop TDD**: Evaluates proposed project references (`--proposal`), traces bidirectional blast radius (`--impact`), drafts/verifies slice contracts (`--draft-slice` / `--slice-design`), and gates TDD phases from `.trx` test runs (`--tdd-check`).
+- **Read-only MCP server**: Exposes 14 evidence-backed tools and 3 hardened workflow prompts over stdio (`cqrslens --mcp`).
+
+---
+
+## Quick Start
+
+Install the global .NET tool (package ID `CqrsLens`, command `cqrslens`):
 
 ```bash
 dotnet tool install -g CqrsLens
 ```
 
-## Usage
+Common workflows:
 
 ```bash
-cqrslens <path-to-solution-folder> [-o OUTPUT] [--format md|html|json|agent] [--render mermaid|svg] [--view full|overview] [--focus NAME] [--exclude-tests] [--cqrs-map-split count|feature|unsplit] [--slice FILTER] [--config FILE] [--baseline FILE] [--write-baseline FILE] [--diff PATH_OR_JSON] [--diff-output FILE] [--sarif FILE] [--summary FILE] [--github-annotations] [--ci-root DIR] [--analysis text|roslyn] [--generated-at ISO8601] [--markers ICommand,IQuery] [--handler-markers ICommandHandler,IQueryHandler] [--ascii] [--profile] [--strict]
-cqrslens <path-to-solution-folder> [--proposal FILE | --slice-design PATH | --draft-slice REQUEST | --impact TARGET [--impact-kind KIND] | --tdd-check FILE [--test-results FILE]] [--strict]
-```
-
-- The folder is searched recursively for `.csproj` and `.cs` files (`bin`, `obj`, `.git` are skipped).
-  Files are scanned in parallel; the report ends with a timing footer
-  (`Generated by CqrsLens 1.1.0 in N ms — M files scanned.`).
-- Default output: `ARCHITECTURE.md` in the current directory
-  (`ARCHITECTURE.html` when `--format html`, `ARCHITECTURE.json` when `--format json`).
-- `--view full|overview` controls report depth: `full` (default) emits every
-  section, while `overview` emits a fast executive brief (**Overview**, **System at a
-  Glance** with the C4 System Landscape, service capabilities, integration flows, and
-  system entrypoints catalog, plus **Architecture Checks** summary). `--focus NAME`
-  zooms reports and system/project graphs to a matching project or service and its
-  direct neighbors, and `--exclude-tests` omits test projects from system overview
-  and architecture graphs.
-- `--diff PATH_OR_JSON`, `--diff-output FILE`, `--sarif FILE`, `--summary FILE`,
-  `--github-annotations`, and `--ci-root DIR` add CI and architecture diff outputs
-  without changing the primary report; see [docs/ci.md](docs/ci.md).
-- `--export-svg DIR` and `--export-mermaid DIR` write every diagram in the
-  report as standalone `.svg` / `.mmd` files: system landscape (when present),
-  project graph, layers, CQRS map, flow, notifications, behavior chain, ER diagrams,
-  and one sequence diagram per handled request.
-- `--mcp` starts the MCP server for agent workflows instead of scanning;
-  use repeatable `--allow-root DIR` (or `--allow-external-paths`) to permit MCP tool
-  paths outside the startup workspace root. See [MCP server](#mcp-server).
-- `--proposal FILE`, `--slice-design PATH` (single `.json` file or directory of `*.slice.json`),
-  `--draft-slice REQUEST`, `--impact TARGET [--impact-kind KIND]`, and
-  `--tdd-check FILE [--test-results FILE]` run standalone JSON modeling, impact,
-  and TDD cycle workflows to stdout across both CQRS (`Command`, `Query`, `Request`)
-  and universal non-MediatR kinds (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`);
-  `--impact-kind` accepts `project`, `entity`, `dbcontext`, `datastore`, `service`, `notification`,
-  `handler`, `request`, `entrypoint`, or `event`, and `--slice-design` / `--tdd-check`
-  support `--strict` (exit `4` unless `matched` / `verified`). See [docs/modeling.md](docs/modeling.md).
-- `--generated-at` pins the report timestamp (and reports 0 ms elapsed) for
-  byte-reproducible golden files.
-- `--ascii` swaps the box-drawing and block characters for single-width
-  equivalents. Use it on a terminal with a CJK font, where those code points
-  render two cells wide and shear the card and banner apart; `CQRSLENS_ASCII=1`
-  does the same without the flag. `--unicode` restores the default.
-- Exit codes: `0` ok · `1` usage error · `2` path not found · `3` no projects found ·
-  `4` strict check failure (see [Architecture checks](#architecture-checks)).
-
-Try it on the bundled sample:
-
-```bash
+# 1. Generate ARCHITECTURE.md on the bundled Clean Architecture sample
 cqrslens samples/SampleShop -o docs/sample-output/ARCHITECTURE.md
+
+# 2. Generate a zero-JavaScript, offline, CSP-locked HTML portal with inline SVGs
+cqrslens <path-to-solution> --format html --render svg -o ARCHITECTURE.html
+
+# 3. Interactive HTML portal or deterministic JSON model
+cqrslens <path-to-solution> --format html --render interactive
+cqrslens <path-to-solution> --format json
+
+# 4. Fast executive brief (or zoom onto one service excluding tests)
+cqrslens <path-to-solution> --view overview --exclude-tests
+cqrslens <path-to-solution> --focus Ordering.API --exclude-tests
+
+# 5. Use opt-in Roslyn symbol resolution (still build-free)
+cqrslens <path-to-solution> --analysis roslyn
+
+# 6. Architecture modeling, impact trace, PR diff & closed-loop TDD
+cqrslens <path-to-solution> --impact Order --impact-kind entity
+cqrslens <path-to-solution> --draft-slice CreateOrderCommand
+cqrslens <path-to-solution> --slice-design create-order.slice.json --strict
+cqrslens <path-to-solution> --tdd-check create-order.slice.json --test-results TestResults/run.trx --strict
+cqrslens <path-to-solution> --diff base-architecture.json --diff-output cqrslens-diff.md
 ```
 
-### HTML and JSON output
+For the full CLI flag reference, output modes, custom `--markers` / `--handler-markers`, and detector details, see [`docs/cli-reference.md`](docs/cli-reference.md) and [`docs/configuration.md`](docs/configuration.md).
 
-```bash
-cqrslens <path> --format html
-cqrslens <path> --format html --render svg
-cqrslens <path> --format json
-```
+---
 
-- **HTML (`--format html`)**: A single portable `ARCHITECTURE.html` portal with a
-  sticky left navigation sidebar (`<nav class="toc">`), adaptive summary stat cards
-  (displaying `System entrypoints` and `Integration flows` instead of empty `0 Requests /
-  0 Handlers / 0 Behaviors` cards on non-MediatR codebases), detected `Architecture styles`
-  badges, a **System at a Glance** portal (service capability cards with runtime role pills,
-  detected stack badges, and `Start Here` entry files, the C4 System Landscape, and
-  collapsible `<details>` panels for integration flows and system entrypoints), **Direct
-  Flows** and **Operation Sequences** accordions for direct non-MediatR operations, an
-  **Interactive CQRS Explorer** when CQRS requests exist (clickable requests, filter pills
-  for `All` / `Commands` / `Queries` / `With Findings`, live search, and expandable inspector
-  cards showing every request's contract, handlers, validators, `File:Line:Col`
-  source locations, and architecture check findings), native HTML5 `<details>`
-  accordions for deep-dive sections, and two diagram rendering modes:
-  - `--render mermaid` (default): emits `<pre class="mermaid">` blocks rendered in
-    the browser by Mermaid `12.2.0` (loaded with a SHA-384 SRI check from jsDelivr;
-    the first view needs network access, while the Mermaid source blocks remain
-    readable offline).
-  - `--render svg`: compiles every diagram (`flowchart TD`, `flowchart LR`, and
-    `erDiagram`) to deterministic inline `<svg>` ahead of time, enforces a strict
-    `Content-Security-Policy` `<meta>` (`default-src 'none'; style-src 'unsafe-inline';
-    img-src data:;`), and omits all `<script>` tags, producing a 100%
-    zero-JavaScript, offline-ready HTML portal.
-- **CQRS map splitting (`--cqrs-map-split`, or `"cqrsMapSplit"` in
-  `.cqrslens.json`)** controls how the CQRS map is split into diagrams:
-  - `count` (default): group by declaring project, then balance each project's
-    requests into bounded parts that stay within GitHub's Mermaid limits.
-  - `feature`: one diagram per feature (the namespace segment the requests live in).
-  - `unsplit`: one diagram per project, split further only when a project's map
-    would exceed the renderer's safety limit. Every request still appears exactly
-    once; the CLI flag overrides the config key. JSON output is unaffected by this
-    setting.
-- **JSON (`--format json`)**: A deterministic, schema-versioned `ARCHITECTURE.json`
-  document containing summary counts, detected `architectureStyles`, projects, requests,
-  handlers, validators, pipeline behaviors, DbContexts (with entities and relationships),
-  architecture checks, diagnostics, and additive `systemEntrypoints`, `integrationFlows`,
-  and `serviceProfiles` arrays for external dashboards and custom tooling.
+## What You Get
 
-(A `.html` or `.json` path passed to `-o` also implies that format.)
+Everything below is **actual output** generated from [`samples/SampleShop`](samples/SampleShop) (full report: [`docs/sample-output/ARCHITECTURE.md`](docs/sample-output/ARCHITECTURE.md)):
 
-### Analysis modes
+### Project dependency graph & layers
 
-Text analysis remains the default:
+![Project dependency graph for SampleShop (4 projects, 5 references)](docs/images/readme/project-dependency-graph.svg)
 
-```bash
-cqrslens <path> --analysis text
-```
+![Layer diagram for SampleShop (4 projects in Api, Application, Infrastructure and Domain layers)](docs/images/readme/layers.svg)
 
-It is build-free and tolerant of incomplete solutions. The opt-in Roslyn
-backend can be selected with:
+### CQRS map
 
-```bash
-cqrslens <path> --analysis roslyn
-```
+![CQRS map for SampleShop (4 requests, 4 handlers, 2 validators)](docs/images/readme/cqrs-map.svg)
 
-Roslyn mode resolves source-defined symbols, aliases and declaration namespaces
-instead of matching declaration text. It compiles all source groups together so
-cross-project request/handler types bind, evaluates `.csproj` and ancestor
-`Directory.Build.props`/`targets` `<Using>` directives per project, and injects
-minimal MediatR, FluentValidation and EF Core contracts only when the source does
-not define them. It still does not build or restore the target solution. Text
-mode remains the default and fallback. Parity with text mode is enforced on
-`samples/SampleShop` by the test suite.
+| Request | Type | Response | Handler | Validators | Project |
+| --- | --- | --- | --- | --- | --- |
+| CreateOrderCommand | Command | Guid | CreateOrderCommandHandler | CreateOrderCommandValidator | SampleShop.Application |
+| DeleteOrderCommand | Command | — | DeleteOrderCommandHandler | DeleteOrderCommandValidator | SampleShop.Application |
+| GetOrderDetailsQuery | Query | OrderDetailsDto | GetOrderDetailsQueryHandler | — | SampleShop.Application |
+| GetProductListQuery | Query | List&lt;ProductDto&gt; | GetProductListQueryHandler | — | SampleShop.Application |
 
-Reports record the scanner, a single generation timestamp, source locations and a
-diagnostics section for skipped files, unresolved contracts and ambiguous links.
-`--strict` only exits with code 4 when the scan is complete enough to trust its
-architecture errors; on an incomplete scan it reports the diagnostics instead.
+### EF Core ER diagram
 
-### Profiling and benchmarks
+![ShopDbContext ER diagram (Customer, Order, OrderLine, Product)](docs/images/readme/er-shopdbcontext.svg)
 
-Every analysis records wall time and allocated bytes for each stage. Add `--profile`
-to print the breakdown to stderr without changing the report:
+Reports also include **System at a Glance** (C4 Landscape, service inventory, cross-service flows, entrypoints catalog), **Direct Flows & Operation Sequences**, **CQRS Flow**, **Notifications Fan-Out**, **Pipeline Behaviors**, **Per-Request Sequences**, and **Architecture Checks** — exportable standalone via `--export-svg <dir>` or `--export-mermaid <dir>`.
 
-```bash
-cqrslens samples/SampleShop --profile -o ARCHITECTURE.md
-```
+---
 
-```text
-Profile (text): 11 ms, 0.7 MB allocated
-  Read sources                           ...
-  Parse sources                          ...
-  Scan shapes                            ...
-  Scan: ApplyScan                        ...
-  Scan: EF model                         ...
-  Deep: handler slices                   ...
-  Deep: api entrypoints                  ...
-```
+## Architecture Checks & CI
 
-`Scan:` and `Deep:` rows break their parent phase down further; they are not
-additive with the parent. `--generated-at` intentionally reports `0 ms` for
-reproducible golden files, but the allocation numbers remain available.
-
-For repeatable warm and cold-process measurements, use the benchmark script:
-
-```powershell
-# SampleShop, both scanners
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/benchmark.ps1
-
-# More stable warm numbers, plus five cold processes
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/benchmark.ps1 `
-  -Mode both -Warmup 3 -Iterations 20 -Cold 5
-
-# Deterministic 400-slice synthetic solution
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/benchmark.ps1 `
-  -Generate 400 -Mode text -Iterations 10 -Cold 3
-```
-
-The script builds the harness once, writes a timestamped JSON result under
-`artifacts/bench/results/`, and reports:
-
-- **warm**: one process, JIT and caches warmed, then `-Iterations` measurements;
-- **cold process**: a fresh process per sample with no warmup, so first-call JIT is
-  included (host startup is not).
-
-`-Generate N` creates a deterministic four-project solution under
-`artifacts/bench/synth-N` with requests, handlers, validators, notifications,
-endpoints, entities and one `DbContext`. `-Force` regenerates it. The harness also
-validates that repeated runs produce the same shape counts.
-
-The harness can be run directly when scripting CI or a profiler:
-
-```bash
-dotnet run --project benchmarks/CqrsLens.Benchmarks -c Release -- \
-  samples/SampleShop --mode both --warmup 3 --iterations 10
-
-dotnet run --project benchmarks/CqrsLens.Benchmarks -c Release -- \
-  --generate 400 --mode text --json
-```
-
-Representative Release results from one Windows machine (.NET SDK 10.0.400):
-
-| Fixture | Mode | Warm median | Warm allocation | Cold process |
-| --- | --- | ---: | ---: | ---: |
-| SampleShop | text | 10.4 ms | 0.65 MB | 148 ms |
-| SampleShop | roslyn | 28.9 ms | 1.56 MB | 805 ms |
-| Synthetic 200 slices | text | 222.7 ms | 37.0 MB | 353 ms |
-| Synthetic 400 slices | text | 319.3 ms | 74.1 MB | 559 ms |
-
-For the 400-slice fixture used during this optimization pass, repeated warm runs
-improved from roughly 610 ms / 190 MB to about 270–400 ms / 74–77 MB (best observed
-median 272 ms). Absolute numbers vary with hardware, GC state and concurrent load;
-use the script rather than comparing single ad-hoc runs. Roslyn remains the heavier
-opt-in backend because it parses syntax trees and builds an in-memory compilation.
-
-### Configuration
-
-For larger or noisy repositories, put settings in `.cqrslens.json` at the scan
-root (`--config FILE` selects another file):
-
-```json
-{
-  "$schema": "https://raw.githubusercontent.com/AbdullahHakima/cqrslens/main/cqrslens.schema.json",
-  "analysis": "text",
-  "render": "mermaid",
-  "cqrsMapSplit": "count",
-  "watermark": "CONTOSO ARCHITECTURE",
-  "markers": ["ICommand", "IQuery"],
-  "include": ["src/**"],
-  "exclude": ["**/Migrations/**", "**/Generated/**"],
-  "layers": { "Contoso.Domain": "Domain" },
-  "rules": { "AmbiguousProjectName": "off", "CommandWithoutValidator": "warning" }
-}
-```
-
-`include`/`exclude` are case-insensitive root-relative globs (`**`, `*`, `?`).
-`layers` overrides project classification, and `rules` accepts `off`, `warning`
-or `error` for any architecture rule. Unknown keys and invalid values are usage
-errors. Explicit `--analysis`, `--render`, `--markers` and `--handler-markers`
-flags override the config values. See [`docs/configuration.md`](docs/configuration.md)
-for the full reference.
-
-### Console ASCII artwork, TrueColor gradients & watermarks
-
-Interactive terminal runs render a 24-bit ANSI TrueColor gradient **CqrsLens** ASCII art banner, a live progress bar while scanning, and a Unicode box-drawing summary card (`--banner` / `--no-banner` and `--color` / `--no-color` control this explicitly, and `NO_COLOR` or redirected CI pipes automatically fall back to clean plain text).
-
-Pass `--watermark "ACME CORP"` (or `"watermark": "ACME CORP"` in `.cqrslens.json`) to render a custom 5-row block ASCII art watermark stamp in the console and embed the watermark across Markdown (`ARCHITECTURE.md`), HTML (`ARCHITECTURE.html` with both a floating watermark overlay and an ASCII art header card), and JSON (`ARCHITECTURE.json`) reports:
-
-```bash
-cqrslens <path> --watermark "ACME CORP" -o ARCHITECTURE.html --render svg
-```
-
-### Custom marker interfaces
-
-Many codebases wrap MediatR in their own abstractions. CqrsLens follows interface
-inheritance automatically: a class implementing `ICommand<T>` is a request when
-`ICommand<T>` (transitively) derives from `IRequest<T>`. It also follows
-source-declared base classes such as `CommandBase` / `QueryBase<T>`, substituting
-concrete generic response types along the chain. For marker hierarchies that do
-**not** derive from `IRequest`, name the roots explicitly:
-
-```bash
-cqrslens <path> --markers ICommand,IQuery,IMessage
-```
-
-Configured markers count as request roots, and interfaces inheriting them count too.
-Requests are classified by name suffix first (`…Command` / `…Query`), then by the
-marker they were reached through, and are marked with their marker in the analysis.
-
-### External handler wrappers
-
-Handler wrappers declared in the scanned source are followed automatically. If the
-wrapper comes from a package — for example
-`Ardalis.SharedKernel.ICommandHandler<TCommand, TResult>` — name it as a handler
-root so handlers can link back to their requests:
-
-```bash
-cqrslens <path> --handler-markers ICommandHandler,IQueryHandler
-```
-
-```json
-{
-  "markers": ["ICommand", "IQuery"],
-  "handlerMarkers": ["ICommandHandler", "IQueryHandler"]
-}
-```
-
-The first generic argument is treated as the request type, matching MediatR's
-`IRequestHandler<TRequest, TResponse>` convention. This is opt-in: without the
-option, an external wrapper remains opaque and is surfaced as an informational
-scan diagnostic instead of being guessed.
-
-### Mediator and Wolverine
-
-CqrsLens is not limited to MediatR. Two other libraries are detected
-automatically from package references or `using` directives — no flags needed:
-
-| Library | Detected by | What is recognised |
-| --- | --- | --- |
-| [Mediator](https://github.com/martinothamar/Mediator) | `Mediator.Abstractions` / `Mediator.SourceGenerator`, `using Mediator;` | `ICommand`, `IQuery`, `IStream*` requests and `ICommandHandler`, `IQueryHandler`, `IStream*Handler` handlers |
-| [Wolverine](https://wolverinefx.net) | `WolverineFx*` packages, `using Wolverine;` | `*Handler` / `*Consumer` classes whose `Handle`, `HandleAsync`, `Consume` or `ConsumeAsync` method takes a message declared in the scanned source |
-
-Detected conventions are listed in the report header and in the JSON report.
-
-### Architecture checks
-
-Every report ends with an **Architecture Checks** section:
+Every scan runs static architecture rules (configurable in `.cqrslens.json`) and supports `--strict` (exit code `4` on trusted errors):
 
 | Check | Severity | Meaning |
 | --- | --- | --- |
@@ -322,105 +105,45 @@ Every report ends with an **Architecture Checks** section:
 | `LayerViolation` | error | A Domain project references an Application / Infrastructure / Api / Web / UI project |
 | `ApplicationLayerViolation` | error | An Application project references an Infrastructure / Api / Web / UI project |
 | `CircularProjectDependency` | error | A cycle exists in the resolved `.csproj` dependency graph |
-| `CircularServiceDependency` | warning | An unambiguous circular dependency exists between scanned production DI services (`ServiceCallEdges` + `ServiceResolutions`, excluding tests) |
+| `CircularServiceDependency` | warning | Two or more production DI services form a constructor dependency cycle |
 | `CommandWithoutValidator` | warning | A command has no FluentValidation / FastEndpoints validator |
-| `OrphanValidator` | warning | A validator targets a type that does not match any discovered CQRS request |
+| `OrphanValidator` | warning | A validator targets a type matching no discovered CQRS request |
 | `OrphanNotification` | warning | A notification / domain event (`INotification` / `IDomainEvent`) has no handler |
 | `UnreachableRequest` | warning | A request has a handler but no production call site sends it |
-| `UnpublishedNotification` | warning | A notification / domain event has handlers but no production call site publishes it |
+| `UnpublishedNotification` | warning | A notification / domain event has handlers but no production publisher |
 | `AmbiguousProjectName` | warning | Duplicate project names make reference resolution ambiguous |
 
-
-Add `--strict` to fail (exit code `4`) when any **error** is found and the scan
-is complete enough to trust its architecture errors — built for CI gates. An
-incomplete or ambiguous scan reports diagnostics instead of failing on
-low-confidence data. The report is still written.
-
-### Existing codebases: baselines
-
-Adopt `--strict` incrementally by recording current findings once:
+Adopt `--strict` incrementally on legacy codebases with a baseline ([`docs/baseline.md`](docs/baseline.md)):
 
 ```bash
 cqrslens . --write-baseline cqrslens-baseline.json
 cqrslens . --baseline cqrslens-baseline.json --strict
 ```
 
-Findings are matched by rule + target + relative file, not line number, so
-unrelated edits and moved lines stay known. With a baseline, `--strict` fails
-only on **new** errors, and the report separates new from known findings. See
-[`docs/baseline.md`](docs/baseline.md) for the workflow and file format.
-
-### Comparing two scans (`--diff`)
-
-Compare a scan against a saved `ARCHITECTURE.json` snapshot or a base checkout
-directory to see what changed in projects, layers, CQRS requests/handlers/validators,
-pipeline behaviors, EF Core `DbContext`s, and architecture checks:
-
-```bash
-# Compare against a base JSON report or base checkout directory
-cqrslens src --diff base-architecture.json --diff-output cqrslens-diff.md
-cqrslens src --diff ../base-checkout/src --diff-output cqrslens-diff.json
-```
-
-When `--diff-output` ends with `.md`, CqrsLens writes a pull-request-ready
-Markdown diff (including the `<!-- cqrslens-architecture-diff -->` sticky-comment
-marker and a Mermaid CQRS delta diagram of added, modified, and removed requests).
-When it ends with `.json`, CqrsLens writes a deterministic, schema-versioned
-JSON diff.
-
-## Use in CI
-
-CqrsLens ships as a GitHub Action (this repo's `action.yml`):
+Use the GitHub Action (`action.yml`) to gate PRs, upload SARIF, post sticky PR architecture diffs, and annotate files ([`docs/ci.md`](docs/ci.md)):
 
 ```yaml
 permissions:
   contents: read
-  pull-requests: write     # only needed when comment-pr is true
-  security-events: write   # only needed when upload-sarif is true
+  pull-requests: write     # needed when comment-pr is true
+  security-events: write   # needed when upload-sarif is true
 
 - uses: AbdullahHakima/cqrslens@v1.1.0
   with:
-    path: src                    # folder to scan (default: .)
-    output: ARCHITECTURE.md
-    format: md                   # md, html, or json
-    render: ''                   # mermaid, svg, or empty to use config/default
-    watermark: ''                # optional custom watermark stamp for console & reports
-    strict: 'true'               # fail on errors (new-only with a baseline)
-    config: .cqrslens.json       # optional, or auto-discovered at path
+    path: src
+    strict: 'true'
     baseline: cqrslens-baseline.json
-    diff-base: ''                # optional base JSON/folder; auto-scanned on PRs when comment-pr is true
-    diff-output: ''              # defaults to cqrslens-diff.md when diffing
-    comment-pr: 'true'           # post/update sticky architecture diff comment on PRs
+    comment-pr: 'true'
     sarif-output: cqrslens-results.sarif
-    upload-sarif: 'false'        # true requires security-events: write
-    annotations: 'true'          # file/line annotations for new findings
-    markers: ''                  # optional: ICommand,IQuery,IMessage
-    handler-markers: ''          # optional external wrapper roots
-    analysis: ''                 # text, roslyn, or empty to use config/default
-    version: '1.1.0'             # tool version installed by the action
+    annotations: 'true'
+    version: '1.1.0'
 ```
 
-The report, diff, and SARIF files are uploaded as `cqrslens-architecture-report`,
-`cqrslens-architecture-diff`, and `cqrslens-sarif` artifacts. When
-`comment-pr: 'true'` runs on a `pull_request`, the Action automatically scans the
-PR base branch and posts or updates a sticky pull request comment with the
-architecture diff. See [`docs/ci.md`](docs/ci.md) for permissions and CLI
-equivalents.
+---
 
-### Real-world validation
+## MCP Server
 
-A nightly, non-blocking [validation workflow](.github/workflows/real-world-validation.yml)
-scans a pinned public MediatR / Clean Architecture corpus and publishes counts,
-diagnostics, reports and SARIF. The current snapshot and known static-analysis
-limitations are in [`docs/validation.md`](docs/validation.md); run the same
-corpus locally with `bash scripts/validate-real-world.sh` after a Release build.
-A separate non-gating workflow parses and renders the generated Mermaid with
-Mermaid `12.2.0` in Chromium; see [`docs/validation.md`](docs/validation.md#render-check).
-
-## MCP server
-
-`cqrslens --mcp` starts a Model Context Protocol server over stdio
-(JSON-RPC 2.0). Point any MCP client at the installed tool:
+`cqrslens --mcp` starts a read-only Model Context Protocol server over JSON-RPC 2.0 stdio (confined to the startup workspace root via `McpPathGuard`; pass repeatable `--allow-root DIR` for sibling folders):
 
 ```json
 {
@@ -430,150 +153,32 @@ Mermaid `12.2.0` in Chromium; see [`docs/validation.md`](docs/validation.md#rend
 }
 ```
 
-The server scans on demand and caches per solution path. Its 14 read-only tools
-return evidence, map full-system entrypoints and cross-service flows, evaluate
-hypothetical changes, trace change impact, and verify the closed-loop TDD cycle. By default, MCP `path`, `base`, and `testResultsPath`
-arguments are confined to the server's startup workspace root (blocking traversal,
-control characters, and symlink escapes); pass repeatable `--allow-root DIR` or
-`--allow-external-paths` when launching `cqrslens --mcp` if an agent needs
-access to sibling folders. Start with the `model_feature`, `plan_refactor`, or
-`review_architecture_change` MCP prompts or follow the
-[SampleShop modeling and TDD walkthrough](docs/modeling.md).
+It provides 14 read-only tools and 3 workflow prompts (`model_feature`, `plan_refactor`, `review_architecture_change`) — see [`docs/modeling.md`](docs/modeling.md) for the full walkthrough:
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `get_architecture_dna` | Compact orientation summary for any .NET codebase: detected `Architecture Styles`, layer and project topology, direct entrypoint and integration flow counts, DbContexts plus non-EF `Data Stores`, and CQRS conventions when present. |
-| `get_system_overview` | Big-picture solution overview: runtime service roles (`Api`, `Worker`, `Ui`, `Orchestrator`, `Library`), detected stack, cross-service integration flows, CQRS + direct/gRPC/Blazor/Razor/worker/consumer entrypoints, and uncovered blind spots. Optional `service` filter and `includeTests` toggle. |
-| `trace_slice` | End-to-end vertical slices and `Direct Operations & Non-CQRS Entrypoints` for a keyword (endpoint, gRPC/worker/consumer, service, request, route, entity, event) with File:Line locations; `format: "json"` returns structured slices plus `directEntrypoints` when present. |
-| `trace_entity_impact` | An entity's schema plus every CQRS request/handler, non-EF data store, and `Direct Entrypoints & Workers` (Minimal API, MVC, gRPC, workers, consumers) that touches it. |
-| `trace_request_impact` | What one request touches and what touches it: handler, validators, behaviors in registered order, dispatching endpoints, published notifications, DbContext edges, reverse references. |
-| `check_architecture` | The architecture checks with File:Line locations; filter by rule (including `CircularServiceDependency`), severity or target, or group the counts by project. |
-| `verify_claim` | Checks one structured claim (`subject` / `relation` / `object`, including `has handler`, `calls service`, `references project`, `communicates with` across `IntegrationFlows`, `touches entity`, `uses DbContext`, `uses data store`, `publishes`, `has test reference`, and absence forms across CQRS and direct entrypoint subjects) against the scan and answers `supported`, `not supported` or `not determinable`, with evidence. Fails closed. |
-| `diff_architecture` | Diffs the current scan against a saved report JSON or a second folder, with the same semantics as `--diff`. |
-| `evaluate_architecture_proposal` | Evaluates proposed projects and reference additions or removals against the scanned topology, reporting findings (including transitive layer violations and conditional MSBuild warnings), coupling `metrics`, and `blastRadius`. CLI equivalent: `--proposal <file>`. |
-| `draft_slice_design` | Drafts a schema-valid v1 `SliceDesign` JSON from static scan facts for a CQRS request, direct entrypoint (`Endpoint`, `Grpc`, `Worker`, `Consumer`), or `Service`, surfacing missing links, inferred-only endpoint gaps, and open questions. CLI equivalent: `--draft-slice <request-or-target>`. |
-| `analyze_change_impact` | Traces bounded bidirectional dependency impact across projects, direct entrypoints, integration events/flows, CQRS slices, DI services, notifications, DbContexts, non-EF data stores, entities, and static test references (`targetKind`: `project`, `entity`, `dbcontext`, `datastore`, `service`, `notification`, `handler`, `request`, `entrypoint`, `event`), reporting `affectedProjects`, `uncoveredHotspots`, and `blindSpots`. CLI equivalent: `--impact <target> [--impact-kind <kind>]`. |
-| `plan_slice_tests` | Uses Given/When/Then scenarios and the scanned CQRS slice, direct entrypoint, or service to return payload fields, collaborators with recommended test doubles, active behaviors, discovered test projects and test references, heuristic scenario mappings, open questions, and red/green/refactor steps. |
-| `verify_slice_design` | Compares a versioned slice design across CQRS (`Command`, `Query`, `Request`) or universal (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`) kinds (including optional `properties`, `publishes`, `dispatches`, `persistence`, `dependencies`, and `forbiddenDependencies`) with a fresh scan. CLI equivalent: `--slice-design <file-or-dir> [--strict]`. |
-| `verify_tdd_cycle` | Evaluates the fail-closed TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) across CQRS and universal non-MediatR designs, combining fresh design checks, slice-scoped architecture checks, static test discovery, and optional `.trx` runtime results (`testResultsPath`). CLI equivalent: `--tdd-check <file> [--test-results <trx>] [--strict]`. |
+| `get_architecture_dna` | Compact topology, `architectureStyles`, direct entrypoints, data stores, and CQRS index |
+| `get_system_overview` | Solution-wide service roles, detected stack, integration flows, entrypoints, and blind spots |
+| `trace_slice` | Vertical CQRS slices and `Direct Operations & Non-CQRS Entrypoints` matching a keyword |
+| `trace_entity_impact` | Entity schema plus every CQRS handler, data store, and direct entrypoint touching it |
+| `trace_request_impact` | Request handler, validators, pipeline behaviors, endpoints, DbContext edges, and callers |
+| `check_architecture` | Filterable and groupable architecture check findings (including `CircularServiceDependency`) |
+| `verify_claim` | Fail-closed verification (`supported` / `not supported` / `not determinable`) of structural claims |
+| `diff_architecture` | Diff against a saved `ARCHITECTURE.json` snapshot or base checkout |
+| `evaluate_architecture_proposal` | Evaluates proposed projects/references for layer/cycle errors, coupling metrics, and blast radius |
+| `analyze_change_impact` | Bounded bidirectional impact graph across projects, entrypoints, events, services, stores, and tests |
+| `draft_slice_design` | Seeds a v1 `SliceDesign` JSON from scanned CQRS or universal (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`) targets |
+| `plan_slice_tests` | Turns Given/When/Then scenarios into payload, collaborator doubles, test boundaries, and Red/Green/Refactor steps |
+| `verify_slice_design` | Compares a `*.slice.json` contract against a fresh static scan |
+| `verify_tdd_cycle` | Computes fail-closed TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) with `.trx` results |
 
-### Bespoke diagrams for RFCs and slide decks
+---
 
-CqrsLens includes a built-in, zero-dependency editorial SVG and HTML renderer out of the box. When you want handcrafted diagrams for RFCs or presentation decks while keeping CqrsLens as the verified architectural source of truth, export deterministic Mermaid sources with `--export-mermaid` (or query MCP tools such as `trace_slice` / `get_system_overview`) and pass those verified graph facts into an editorial HTML/SVG agent skill such as [`diagram-design`](https://github.com/cathrynlavery/diagram-design).
+## Real-World Validation
 
-## What you get
+Noctua is validated continuously with **100% shape and check parity between `--analysis text` and `--analysis roslyn`** across:
 
-Everything below is **actual output** generated from [`samples/SampleShop`](samples/SampleShop),
-a small Clean Architecture solution (full report: [`docs/sample-output/ARCHITECTURE.md`](docs/sample-output/ARCHITECTURE.md)).
-
-### Project dependency graph
-
-Parsed from every `.csproj`'s `ProjectReference`s:
-
-![Project dependency graph for SampleShop (4 projects, 5 references)](docs/images/readme/project-dependency-graph.svg)
-
-### Layers
-
-Projects grouped by Clean Architecture naming convention (Domain / Application /
-Infrastructure / Api / Web / UI) — projects matching no convention fall back to
-their top-level folder:
-
-![Layer diagram for SampleShop (4 projects in Api, Application, Infrastructure and Domain layers)](docs/images/readme/layers.svg)
-
-### CQRS map
-
-Every request, the handler that answers it, and the validators guarding it.
-The dashed boundary contains only the requests declared in that project; handlers
-and validators stay outside and are shown where linked:
-
-![CQRS map for SampleShop (4 requests, 4 handlers, 2 validators)](docs/images/readme/cqrs-map.svg)
-
-Red dashed request borders mark `MissingHandler` findings; amber dashed borders
-mark `CommandWithoutValidator` findings. Both styles are added only when the
-corresponding check is enabled and has a finding. Large solutions are split by
-project and balanced into parts of at most 15 requests, so each diagram stays
-readable and every request appears exactly once.
-
-…plus the same information as a table:
-
-| Request | Type | Response | Handler | Validators | Project |
-| --- | --- | --- | --- | --- | --- |
-| CreateOrderCommand | Command | Guid | CreateOrderCommandHandler | CreateOrderCommandValidator | SampleShop.Application |
-| DeleteOrderCommand | Command | — | DeleteOrderCommandHandler | DeleteOrderCommandValidator | SampleShop.Application |
-| GetOrderDetailsQuery | Query | OrderDetailsDto | GetOrderDetailsQueryHandler | — | SampleShop.Application |
-| GetProductListQuery | Query | List&lt;ProductDto&gt; | GetProductListQueryHandler | — | SampleShop.Application |
-
-### Data access and EF Core ER diagram
-
-A class counts as a context when it derives from a data-context base - `DbContext`
-for EF Core, or the provider equivalent for MongoDB and in-memory contexts - through
-any number of intermediate base classes. Only concrete classes are listed: abstract
-base contexts are not counted on their own.
-
-Every `DbContext` is listed with its `DbSet<T>` properties, followed by a Mermaid
-`erDiagram` built from root `DbSet<T>` entities, transitive keyed entities reached
-through navigation properties, primary/foreign keys, data annotations (`[Key]`,
-`[ForeignKey]`, `[InverseProperty]`, `[Required]`, `[NotMapped]`), and common
-Fluent API calls (`HasKey`, `HasOne`/`HasMany`, `WithOne`/`WithMany`,
-`HasForeignKey`, `IsRequired`) in `OnModelCreating` or `IEntityTypeConfiguration<T>`:
-
-![ShopDbContext ER diagram (Customer, Order, OrderLine, Product)](docs/images/readme/er-shopdbcontext.svg)
-
-### …and the rest of the report
-
-- **System at a Glance** — detected `Architecture styles` (`Layered / N-Tier`, `MVC / Controllers`, `Minimal API`, `gRPC Services`, `Event-Driven`, `Microservices / Distributed`, `Modular Monolith`, `Clean Architecture`, `Blazor / Razor UI`, `Background Workers`, and `CQRS / Mediator`), a C4-style **System Landscape** (`flowchart LR` grouping UI, APIs, Workers, Orchestrators, and inferred data stores / message brokers), a **Services & Capabilities** inventory (runtime role, detected technologies, CQRS vs Direct vs gRPC counts, workers/consumers, `Start Here` entry files), **Cross-Service Integration Flows**, and the full **System Entrypoints Catalog** covering both CQRS and direct non-MediatR codebases.
-- **Direct Flows & Operation Sequences** — bounded per-project `Direct Flows` (`flowchart LR` from HTTP/gRPC/Worker/Consumer entrypoints through injected DI services to DbContexts and published integration events) and clean `Operation Sequences` (`sequenceDiagram` without any synthetic `Mediator` box), adapting zero-CQRS reports cleanly to omit empty CQRS sections.
-- **Flow diagram** — the CQRS dispatch flow drawn from the call sites the scan found: endpoint → request → handler → DbContext. Dispatches it cannot resolve are counted in the caption, never drawn as edges.
-- **Notifications** — a fan-out map from each publisher to the notification
-  and its handlers.
-- **Request sequences** — one sequence diagram per request with a resolved
-  handler: endpoint → mediator → pipeline behaviors (registered order) →
-  handler → DbContext → published notifications.
-- **Pipeline behaviors** — every `IPipelineBehavior<...>` implementation, listed by project.
-- **Data access** — every `DbContext` with its `DbSet<T>` properties mapped to their entities
-  (e.g. `ShopDbContext`: Orders → Order, Products → Product, Customers → Customer) and its
-  ER diagram. Several contexts in one file are attributed per class.
-- **Architecture checks** — missing handlers, layer violations, and commands without
-  validators (see below), plus a timing footer with the scan duration and file count.
-
-## On a real codebase
-
-Sample projects are tidy. Real ones are not, so I run CqrsLens on my own
-production backend (the API behind my blog, El-Hakim: 8 projects, 295 files).
-Full report: [`docs/elhakim-output/ARCHITECTURE.md`](docs/elhakim-output/ARCHITECTURE.md).
-
-| Metric | Count |
-| --- | ---: |
-| Projects | 8 |
-| Requests (commands + queries) | 63 |
-| Handlers | 63 |
-| Validators | 9 |
-| Pipeline behaviors | 1 |
-| DbContexts | 1 (21 DbSets) |
-
-The scan caught a case I cared about: two different features each define a
-`TogglePostLikeCommand` (Likes and Posts). They are separate requests with
-separate handlers, and the report keeps them separate:
-
-| Request | Type | Response | Handler | Project |
-| --- | --- | --- | --- | --- |
-| TogglePostLikeCommand | Command | LikeStatusDto | TogglePostLikeCommandHandler | ElHakim.Application |
-| TogglePostLikeCommand | Command | bool | TogglePostLikeCommandHandler | ElHakim.Application |
-
-And the checks section told me the truth about my own code: **0 errors,
-38 warnings** — 33 of them commands without a validator, plus an orphan
-validator and 4 requests nothing in the codebase dispatches:
-
-```text
-- ⚠️ Warning **CommandWithoutValidator** — Command `ElHakim.Application.Features.Likes.Commands.TogglePostLike.TogglePostLikeCommand` has no validator.
-- ⚠️ Warning **CommandWithoutValidator** — Command `ElHakim.Application.Features.Auth.Commands.RefreshToken.RefreshTokenCommand` has no validator.
-```
-
-The whole scan took 508 ms.
-
-### Public open-source benchmark gallery
-
-CqrsLens is also tested against 4 well-known open-source .NET repositories (**105 projects**, **154 requests**, **154 handlers**) with **100% shape and check parity between `--analysis text` and `--analysis roslyn`**:
+1. **Pinned 4-repository public benchmark gallery** (**105 projects, 154 requests, 154 handlers** — [`docs/validation.md`](docs/validation.md)):
 
 | Repository | Projects | Requests | Handlers | Validators | Behaviors | DbContexts | Checks (E/W) | Generated Report |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -582,81 +187,31 @@ CqrsLens is also tested against 4 well-known open-source .NET repositories (**10
 | [kgrzybek/modular-monolith-with-ddd](https://github.com/kgrzybek/modular-monolith-with-ddd) | 46 | 105 | 105 | 5 | 0 | 4 | `0 / 205` | [`kgrzybek-ddd-ARCHITECTURE.md`](docs/sample-output/real-world/kgrzybek-ddd-ARCHITECTURE.md) |
 | [martinothamar/Mediator](https://github.com/martinothamar/Mediator) (`samples`) | 24 | 15 | 15 | 1 | 9 | 0 | `0 / 12` | [`mediator-ARCHITECTURE.md`](docs/sample-output/real-world/mediator-ARCHITECTURE.md) |
 
-#### Example: `jasontaylordev/CleanArchitecture` CQRS Map (11 Requests, 11 Handlers, 6 Validators)
-
 ![CQRS map of jasontaylordev/CleanArchitecture (11 requests, 11 handlers, 6 validators)](docs/images/readme/cqrs-map-jasontaylor.svg)
-
-#### Example: `kgrzybek/modular-monolith-with-ddd` `MeetingsContext` ER Diagram (10 Entities, 3 Backing-Field Relationships)
 
 ![MeetingsContext ER diagram from kgrzybek/modular-monolith-with-ddd (10 entities)](docs/images/readme/er-meetingscontext.svg)
 
-## What it detects
+2. **10-repository legacy & enterprise gauntlet** (`152` projects, `1,289` system entrypoints, `177` integration flows, `34` data stores across `.NET Framework 4.x`, `nopCommerce`, `dotnet/eShop`, `eShopOnContainers`, `Wolverine`, Blazor, and gRPC): [`docs/hardcore-legacy-validation.md`](docs/hardcore-legacy-validation.md).
+3. **Production backend & performance benchmarks** (`El-Hakim` API, `295` files in `508 ms`, plus synthetic 400-slice benchmarks): [`docs/benchmarks.md`](docs/benchmarks.md).
 
-| Shape | How |
+---
+
+## Documentation
+
+Browse the full documentation index at [`docs/README.md`](docs/README.md):
+
+| Guide | Covers |
 | --- | --- |
-| Projects & references | `.csproj` XML (`ProjectReference` Include/Update) |
-| Requests | classes/records/structs implementing `IRequest` or `IRequest<T>` — directly, through custom interfaces deriving from it, through source-declared base classes, or through `--markers` roots |
-| Handlers | `IRequestHandler<TRequest>` / `IRequestHandler<TRequest, TResponse>`, including source-declared wrappers and external wrappers named with `--handler-markers`; generic and non-generic overloads are resolved by arity |
-| Validators | `AbstractValidator<T>` or `IValidator<T>` (FluentValidation) and `Validator<T>` (FastEndpoints), including source-declared wrappers |
-| Pipeline behaviors | `IPipelineBehavior<...>` implementations |
-| Notifications & domain events | classes/records/structs implementing `INotification` or `IDomainEvent` (directly or through source-declared base classes/interfaces), their 1-to-many `INotificationHandler<T>` / `IDomainEventHandler<T>` handlers, and DDD entity publishers (`AddDomainEvent` / `RaiseDomainEvent` / `QueueDomainEvent`) |
-| DbContexts & data stores | concrete classes deriving from `DbContext` (incl. `IdentityDbContext`) with `DbSet<T>`s, entity properties/keys/relationships (`[ForeignKey]`, `[InverseProperty]`, Fluent API), plus universal `DataStores` discovery across `EF Core`, `EF6`, `Linq2Db` (incl. `IRepository<T>`), `Dapper`, `MongoDB`, `NHibernate`, `ADO.NET`, `Redis`, `Cosmos DB`, and `Marten` / `RavenDB` |
-| System entrypoints | HTTP Minimal APIs, MVC controllers (with inherited `[Area]` / `[ActionName]` routing and method-scoped action + helper slicing), FastEndpoints, gRPC `*Base` services, Blazor `@page` / `[Route]` components, Razor Pages, `BackgroundService` / `IHostedService` / `IJob` workers, and message consumers (`IIntegrationEventHandler<T>`, `IConsumer<T>`, `IHandleMessages<T>`, `IEventHandler<T>`, `[CapSubscribe]`) across both CQRS and direct non-MediatR paths |
-| Architecture styles & direct flows | `ArchitectureStyleDetector` (`architectureStyles` across Layered/N-Tier, MVC, Minimal API, gRPC, Event-Driven, Microservices, Modular Monolith, Clean Architecture, Blazor/Razor, Workers, and CQRS/Mediator), `DirectFlowDiagramBuilder` (`flowchart LR`), and `DirectSequenceBuilder` (`sequenceDiagram` without Mediator) |
-| DI service cycles | `ServiceCycleChecks` (`CircularServiceDependency` warning across `ServiceCallEdges` + `ServiceResolutions`, excluding tests and acyclic graphs) |
-| Integration flows & service profiles | cross-service `IntegrationEvent` pub/sub, `.NET Aspire` `AddProject` / `AddDotnetProject` / `.WithReference`, typed HTTP & gRPC clients, shared `DbContext`s, plus per-project runtime roles (`Api`, `Worker`, `Ui`, `Orchestrator`, `Library`, `Tests`), tech stack, and `Start Here` entry files |
+| [`docs/cli-reference.md`](docs/cli-reference.md) | All CLI options, exit codes, HTML/JSON modes, custom markers/wrappers, detectors & limits |
+| [`docs/configuration.md`](docs/configuration.md) | `.cqrslens.json` schema, globs, layer overrides, and per-rule severities |
+| [`docs/modeling.md`](docs/modeling.md) | Architecture proposals, change impact, slice contracts, and closed-loop TDD via CLI & MCP |
+| [`docs/ci.md`](docs/ci.md) & [`docs/baseline.md`](docs/baseline.md) | GitHub Action, SARIF 2.1.0, PR architecture diffs, and incremental `--strict` baselines |
+| [`docs/analysis-backends.md`](docs/analysis-backends.md) | Default `text` scanner vs. opt-in `--analysis roslyn` |
+| [`docs/benchmarks.md`](docs/benchmarks.md) | `--profile`, warm/cold benchmark harness, and El-Hakim production case study |
+| [`docs/architecture.md`](docs/architecture.md) & [`docs/INVARIANTS_AND_PROOFS.md`](docs/INVARIANTS_AND_PROOFS.md) | Four-project codebase layout, formal invariants, and counterexample suites |
+| [`ROADMAP.md`](ROADMAP.md) & [`CHANGELOG.md`](CHANGELOG.md) | Shipped milestones and release history |
 
-## How it works / limitations
-
-CqrsLens defaults to targeted source-text matching with no build or package
-restore. That makes text mode fast and able to map solutions that do not compile,
-at the cost of some precision. Opt-in `--analysis roslyn` uses Roslyn symbols for
-source-shape discovery while keeping the same no-build workflow. It shims known
-MediatR/FluentValidation/FastEndpoints/EF Core contracts that are not present in
-the source:
-
-- Requests are followed through custom marker interfaces (anything deriving from
-  `IRequest`, plus `--markers` roots) and through base *classes* declared in the
-  scanned source, including generic response substitution. A chain that leaves
-  the scanned source cannot be continued; that gap is reported as an
-  informational diagnostic instead of being guessed.
-- Same-named contracts are resolved from the declaration's namespace and using
-  directives, including project-level MSBuild `<Using>` items, `.cs` global
-  usings, and namespace aliases. Generic and non-generic overloads are
-  distinguished by arity. Handlers/validators link by fully-qualified name first,
-  then an imported namespace, then a unique simple name. Genuinely ambiguous or
-  unresolved CQRS contracts are reported as informational diagnostics instead of
-  being guessed.
-- External handler wrappers are opaque by default unless their inheritance is
-  present in the scanned source. Name them with `--handler-markers` /
-  `handlerMarkers` to link handlers through them. Source-declared wrappers such
-  as `ICommandHandler<T> : IRequestHandler<T>` are followed automatically.
-- FastEndpoints `Validator<T>` is recognized by name. Other external validator
-  wrappers and manual validation are not modeled.
-- Declarations written in unusual formatting can be missed. When in doubt, the
-  report errs toward showing less, not inventing more.
-
-## Roadmap
-
-Short version (full list in [ROADMAP.md](ROADMAP.md)):
-
-- ✅ Console ASCII artwork, 24-bit TrueColor gradients, live progress bar & custom watermarks (`v0.6.0`)
-- ✅ Built-in Mediator (`martinothamar/Mediator`) and Wolverine (`WolverineFx`) conventions (`v0.7.0`)
-- ✅ Architecture diff CLI (`--diff` / `--diff-output`) and GitHub Action PR comment mode (`comment-pr: 'true'`) (`v0.7.0`)
-- ✅ Interactive HTML explorer (click a request, see its handler, validators, source files, and findings)
-- ✅ Domain events & notifications (`INotification`, `IDomainEvent`, 1-to-many `INotificationHandler<T>` fan-out diagrams)
-- ✅ Expanded architecture rules (`MultipleHandlers`, `ApplicationLayerViolation`, `CircularProjectDependency`, `OrphanValidator`, `OrphanNotification`)
-- ✅ Dispatch call-site tracking & flow graph (`Send`/`Publish` sites across MediatR, Mediator and Wolverine; `flowEdges`, `dispatchCallSites` and `unresolvedDispatches` in JSON output) (`v0.8.0`)
-- ✅ Reachability checks (`UnreachableRequest`, `UnpublishedNotification`) (`v0.8.0`)
-- ✅ Flow diagrams in Markdown and HTML reports (endpoint → request → handler → DbContext, Mermaid and inline SVG) (`v0.9.0`)
-- ✅ Behavior chain visual for the request pipeline (`v0.9.0`)
-- ✅ CQRS map splitting by feature (`--cqrs-map-split count|feature|unsplit`) (`v0.9.0`)
-- ✅ Standalone SVG export (`--export-svg <directory>`): every report diagram as its own .svg file (`v0.9.0`)
-- ✅ Per-request sequence diagrams (endpoint → mediator → behaviors → handler → DbContext → notifications) (`v1.0.0`)
-- ✅ MCP tools for agents (`verify_claim`, `diff_architecture`, filtered and grouped `check_architecture`, `trace_request_impact`) — read-only (`v1.0.0`)
-- ✅ Standalone Mermaid export (`--export-mermaid <directory>`); sequence diagrams included in `--export-svg` (`v1.0.0`)
-- ✅ Big-picture system intelligence (`SystemEntrypoints` across HTTP/gRPC/Blazor/Razor/Workers/Consumers, `IntegrationFlows`, `ServiceProfiles`, C4 `SystemLandscape`, `--view overview`, `--focus`, `--exclude-tests`, progressive-disclosure zero-JS HTML portal, and 14th MCP tool `get_system_overview`) (`Unreleased`)
-- ✅ Universal Architecture (Mediator-independent): automatic `architectureStyles` detection, adaptive zero-CQRS Console/Markdown/SVG HTML/JSON reports, `Direct Flows` & `Operation Sequences` (zero-JS SVG without Mediator), method-scoped controller action slicing with inherited MVC `[Area]` / `[ActionName]` routes, universal `DataStores` discovery (`Linq2Db`, `Dapper`, `MongoDB`, `NHibernate`, `ADO.NET`, `Redis`, `Cosmos DB`, `Marten`/`RavenDB`), `CircularServiceDependency` DI cycle warning, universal `SliceDesign` / `plan_slice_tests` / `--tdd-check` (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`), universal `--impact-kind entrypoint|event|datastore`, and `verify_claim` `communicates with` / `uses data store` + direct entrypoint claims (`Unreleased`)
+---
 
 ## Development
 
@@ -664,15 +219,9 @@ Short version (full list in [ROADMAP.md](ROADMAP.md)):
 dotnet build CqrsLens.sln -c Release
 dotnet test  CqrsLens.sln -c Release
 dotnet pack  src/CqrsLens.Cli/CqrsLens.Cli.csproj -c Release
-
-# warm/cold benchmarks and synthetic solutions
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/benchmark.ps1 -Generate 400
 ```
 
-Production code is split into `Core`, `Analysis`, `Reporting` and `Cli`; the
-dependency direction, scan pipeline and correctness policy are documented in
-[`docs/architecture.md`](docs/architecture.md). Architecture boundaries and the
-golden corpus are enforced by the test suite.
+Production code is split into `CqrsLens.Core`, `CqrsLens.Analysis`, `CqrsLens.Reporting`, and `CqrsLens.Cli` (with inward-only boundaries enforced by tests). See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 
 ## License
 

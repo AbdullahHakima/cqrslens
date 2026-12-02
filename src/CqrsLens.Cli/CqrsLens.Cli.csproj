@@ -20,8 +20,8 @@
     <ToolCommandName>cqrslens</ToolCommandName>
     <PackageId>CqrsLens</PackageId>
     <Authors>Abdullah Hakim</Authors>
-    <Description>Model and verify .NET CQRS architecture. CqrsLens maps project boundaries and vertical slices, checks proposed designs, and guides test-first development through its CLI and MCP server.</Description>
-    <PackageTags>mediatr;cqrs;clean-architecture;mermaid;dotnet-tool;architecture;mcp;tdd</PackageTags>
+    <Description>Noctua (codename CqrsLens) — Architectural intelligence for any .NET codebase without building. Maps project boundaries, system entrypoints, data stores, and CQRS vertical slices; evaluates proposed designs, traces change impact, and verifies closed-loop TDD via CLI and MCP server.</Description>
+    <PackageTags>noctua;cqrslens;mediatr;cqrs;clean-architecture;mermaid;dotnet-tool;architecture;mcp;tdd</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/AbdullahHakima/cqrslens</PackageProjectUrl>
     <RepositoryUrl>https://github.com/AbdullahHakima/cqrslens</RepositoryUrl>

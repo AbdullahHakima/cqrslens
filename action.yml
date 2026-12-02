@@ -1,10 +1,9 @@
-name: CqrsLens
+name: Noctua (CqrsLens)
 description: >-
-  Statically scan a .NET solution (no build required) and generate an
-  architecture report — project graph, Clean Architecture layers, CQRS map
-  (requests, handlers, validators), pipeline behaviors, DbContexts,
-  architecture checks, and pull request architecture diffs — as Markdown,
-  HTML (Mermaid or pre-rendered SVG), or JSON.
+  Noctua (codename cqrslens) — statically scan any .NET solution (no build
+  required) and generate an architecture report across universal .NET
+  architectures, system entrypoints, data stores, CQRS maps, architecture
+  checks, SARIF, and pull request architecture diffs as Markdown, HTML, or JSON.
 author: Abdullah Hakim
 branding:
   icon: search

@@ -1,4 +1,6 @@
-# Contributing to CqrsLens
+# Contributing to Noctua (`cqrslens`)
+
+> **Naming:** **Noctua** is the product and tool name; **`cqrslens`** is the codename, repository, NuGet package ID (`CqrsLens`), and CLI executable (`cqrslens`).
 
 This guide gets you from clone to a mergeable pull request.
 
