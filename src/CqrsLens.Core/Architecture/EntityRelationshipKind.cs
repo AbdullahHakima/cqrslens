@@ -1,8 +1,3 @@
 namespace CqrsLens;
 
-public enum EntityRelationshipKind
-{
-    OneToOne,
-    OneToMany,
-    ManyToMany,
-}
+public enum EntityRelationshipKind { OneToOne, OneToMany, ManyToMany, }

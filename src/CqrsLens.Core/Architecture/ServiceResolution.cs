@@ -5,8 +5,7 @@ namespace CqrsLens;
 /// these lives on <see cref="AnalysisResult.ServiceResolutions"/> and is additive
 /// model data: nothing here changes an existing count, finding or report field.
 /// </summary>
-public sealed class ServiceResolution
-{
+public sealed class ServiceResolution {
     /// <summary>
     /// Canonical signature key. A non-generic interface is its full name
     /// (<c>Northwind.Infrastructure.INorthwindDbContext</c>); an open generic keeps the
@@ -33,19 +32,13 @@ public sealed class ServiceResolution
     /// <summary>Every declaration/registration candidate seen for this interface.</summary>
     public List<ServiceCandidate> Candidates { get; } = new();
 
-    /// <summary>
-    /// The chosen implementation full name, or null when the interface has no candidate
-    /// or the candidate set is ambiguous.
-    /// </summary>
+    /// <summary>The chosen implementation full name, or null when the interface has no candidate or the candidate set is ambiguous.</summary>
     public string? Implementation { get; set; }
 
     /// <summary>Where <see cref="Implementation"/> came from.</summary>
     public ServiceResolutionSource Source { get; set; }
 
-    /// <summary>
-    /// True when two or more candidates were seen with no registration (or conflicting
-    /// registrations) to disambiguate. Fail-closed: no implementation is chosen.
-    /// </summary>
+    /// <summary>True when two or more candidates were seen with no registration (or conflicting registrations) to disambiguate. Fail-closed: no implementation is chosen.</summary>
     public bool IsAmbiguous { get; set; }
 
     /// <summary>Location of the interface declaration, when it is in the scanned source.</summary>

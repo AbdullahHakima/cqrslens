@@ -1,12 +1,7 @@
 namespace CqrsLens;
 
-/// <summary>
-/// One implementation candidate for a service interface. A candidate is either a
-/// concrete class that declares the interface (declaration index) or the
-/// implementation named by an explicit DI registration, or both.
-/// </summary>
-public sealed class ServiceCandidate
-{
+/// <summary>One implementation candidate for a service interface. A candidate is either a concrete class that declares the interface (declaration index) or the implementation named by an explicit DI registration, or both.</summary>
+public sealed class ServiceCandidate {
     /// <summary>Implementation type: full name when declared in the scan, otherwise as written.</summary>
     public required string Type { get; init; }
 

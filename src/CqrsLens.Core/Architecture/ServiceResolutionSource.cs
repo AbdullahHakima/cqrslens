@@ -1,12 +1,7 @@
 namespace CqrsLens;
 
-/// <summary>
-/// Where a <see cref="ServiceResolution"/> got its chosen implementation from.
-/// The value is additive data: it explains the edge without changing any existing
-/// count or finding.
-/// </summary>
-public enum ServiceResolutionSource
-{
+/// <summary>Where a <see cref="ServiceResolution"/> got its chosen implementation from. The value is additive data: it explains the edge without changing any existing count or finding.</summary>
+public enum ServiceResolutionSource {
     /// <summary>No implementation could be chosen (no candidate, or ambiguous).</summary>
     None,
 

@@ -1,7 +1,3 @@
 namespace CqrsLens;
 
-public enum AnalysisMode
-{
-    Text,
-    Roslyn,
-}
+public enum AnalysisMode { Text, Roslyn, }

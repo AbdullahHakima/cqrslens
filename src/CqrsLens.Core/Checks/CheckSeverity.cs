@@ -1,7 +1,3 @@
 namespace CqrsLens;
 
-public enum CheckSeverity
-{
-    Warning,
-    Error,
-}
+public enum CheckSeverity { Warning, Error, }

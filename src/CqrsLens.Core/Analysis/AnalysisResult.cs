@@ -1,11 +1,8 @@
 namespace CqrsLens;
 
-public sealed class AnalysisResult
-{
-    public required string RootPath { get; init; }
-    public List<ProjectInfo> Projects { get; } = new();
-    public List<CqrsRequest> Requests { get; } = new();
-    public List<HandlerInfo> Handlers { get; } = new();
+public sealed class AnalysisResult {
+    public required string RootPath { get; init; } public List<ProjectInfo> Projects { get; } = new();
+    public List<CqrsRequest> Requests { get; } = new(); public List<HandlerInfo> Handlers { get; } = new();
 
     /// <summary>
     /// Simple names of request declarations discovered as open generics. An open
@@ -14,15 +11,10 @@ public sealed class AnalysisResult
     /// <see cref="Requests"/>. The identity is still recorded so a validator that
     /// targets such a wrapper is not misreported as an orphan.
     /// </summary>
-    internal HashSet<string> NonConcreteRequestNames { get; } = new(StringComparer.Ordinal);
-    public List<ValidatorInfo> Validators { get; } = new();
-    public List<BehaviorInfo> Behaviors { get; } = new();
-    public List<DbContextInfo> DbContexts { get; } = new();
+    internal HashSet<string> NonConcreteRequestNames { get; } = new(StringComparer.Ordinal); public List<ValidatorInfo> Validators { get; } = new();
+    public List<BehaviorInfo> Behaviors { get; } = new(); public List<DbContextInfo> DbContexts { get; } = new();
 
-    /// <summary>
-    /// Universal persistence stores discovered across EF Core, EF6, Dapper, Linq2Db,
-    /// MongoDB, NHibernate, ADO.NET, Redis, Cosmos DB, and Document DBs.
-    /// </summary>
+    /// <summary>Universal persistence stores discovered across EF Core, EF6, Dapper, Linq2Db, MongoDB, NHibernate, ADO.NET, Redis, Cosmos DB, and Document DBs.</summary>
     public List<DataStoreInfo> DataStores { get; } = new();
 
     /// <summary>
@@ -32,27 +24,16 @@ public sealed class AnalysisResult
     /// changes an existing count, finding or report field on its own.
     /// </summary>
     public List<ServiceResolution> ServiceResolutions { get; } = new();
-
-    public List<CqrsNotification> Notifications { get; } = new();
-    public List<NotificationHandlerInfo> NotificationHandlers { get; } = new();
+    public List<CqrsNotification> Notifications { get; } = new(); public List<NotificationHandlerInfo> NotificationHandlers { get; } = new();
     public List<EndpointInfo> Endpoints { get; } = new();
 
-    /// <summary>
-    /// System-wide entrypoints discovered across HTTP, gRPC, Blazor, Razor Pages,
-    /// background workers, and message consumers. Additive model data kept separate from
-    /// <see cref="Endpoints"/>.
-    /// </summary>
+    /// <summary>System-wide entrypoints discovered across HTTP, gRPC, Blazor, Razor Pages, background workers, and message consumers. Additive model data kept separate from <see cref="Endpoints"/>.</summary>
     public List<SystemEntrypointInfo> SystemEntrypoints { get; } = new();
 
-    /// <summary>
-    /// Cross-project integration flows (integration events, Aspire references, typed
-    /// HTTP/gRPC clients, and shared DbContexts).
-    /// </summary>
+    /// <summary>Cross-project integration flows (integration events, Aspire references, typed HTTP/gRPC clients, and shared DbContexts).</summary>
     public List<IntegrationFlowEdge> IntegrationFlows { get; } = new();
 
-    /// <summary>
-    /// Runtime role, technology stack, and capability counts for every scanned project.
-    /// </summary>
+    /// <summary>Runtime role, technology stack, and capability counts for every scanned project.</summary>
     public List<ServiceProfileInfo> ServiceProfiles { get; } = new();
 
     /// <summary>
@@ -86,10 +67,7 @@ public sealed class AnalysisResult
     /// </summary>
     public List<DispatchCallSite> DispatchCallSites { get; } = new();
 
-    /// <summary>
-    /// Dispatch-looking call sites whose target type could not be resolved. Reported
-    /// as the population that could reach shapes with no resolved call site.
-    /// </summary>
+    /// <summary>Dispatch-looking call sites whose target type could not be resolved. Reported as the population that could reach shapes with no resolved call site.</summary>
     public List<UnresolvedDispatch> UnresolvedDispatches { get; } = new();
 
     /// <summary>
@@ -98,7 +76,6 @@ public sealed class AnalysisResult
     /// no flow data is not treated as a solution where nothing is ever dispatched.
     /// </summary>
     internal bool FlowAnalyzed { get; set; }
-
     public List<CheckFinding> Checks { get; } = new();
 
     /// <summary>True when checks were compared with a baseline file.</summary>
@@ -106,7 +83,6 @@ public sealed class AnalysisResult
 
     /// <summary>Baseline file used for this analysis, when any.</summary>
     public string? BaselinePath { get; set; }
-
     public List<AnalysisDiagnostic> Diagnostics { get; } = new();
 
     /// <summary>Scanner implementation that produced the shape model.</summary>
@@ -121,60 +97,35 @@ public sealed class AnalysisResult
     /// <summary>Architecture styles inferred across the scanned system.</summary>
     public List<string> ArchitectureStyles { get; } = new();
 
-    /// <summary>
-    /// Internal per-service dependency and persistence summary populated during system
-    /// scanning for universal change-impact traversal. Kept internal so JSON contracts stay unchanged.
-    /// </summary>
+    /// <summary>Internal per-service dependency and persistence summary populated during system scanning for universal change-impact traversal. Kept internal so JSON contracts stay unchanged.</summary>
     internal Dictionary<string, ServiceClassEffect> ServiceClassEffects { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// True when the caller supplied explicit project layer overrides, so the layer
-    /// model is configured rather than name-guessed and must not be second-guessed
-    /// by the confidence heuristic.
-    /// </summary>
+    /// <summary>True when the caller supplied explicit project layer overrides, so the layer model is configured rather than name-guessed and must not be second-guessed by the confidence heuristic.</summary>
     internal bool HasConfiguredLayers { get; set; }
 
     /// <summary>True when the scan was restricted by include or exclude patterns.</summary>
     internal bool HasSourceFilters { get; init; }
 
     /// <summary>Resolved overrides for layer checks, reused when evaluating project proposals.</summary>
-    internal IReadOnlyDictionary<string, CheckSeverity?> LayerRuleOverrides { get; set; } =
-        new Dictionary<string, CheckSeverity?>(StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, CheckSeverity?> LayerRuleOverrides { get; set; } = new Dictionary<string, CheckSeverity?>(StringComparer.Ordinal);
 
-    /// <summary>
-    /// The resolved configuration this scan ran under, for the reports' declared-vs-actual
-    /// view. Populated from the CLI scan path; it never feeds detection and is not
-    /// part of the JSON contract.
-    /// </summary>
+    /// <summary>The resolved configuration this scan ran under, for the reports' declared-vs-actual view. Populated from the CLI scan path; it never feeds detection and is not part of the JSON contract.</summary>
     public ConfigurationProvenance Configuration { get; set; } = ConfigurationProvenance.Empty;
 
     /// <summary>Optional custom watermark stamp rendered in console and generated reports.</summary>
     public string? Watermark { get; set; }
 
-    /// <summary>
-    /// Strict architecture errors are trustworthy only when scanning completed and
-    /// linking was unambiguous. Incomplete scans are reported as diagnostics.
-    /// </summary>
-    public bool CanRunStrictChecks => !Diagnostics.Any(d =>
-        d.Severity == AnalysisDiagnosticSeverity.Error ||
+    /// <summary>Strict architecture errors are trustworthy only when scanning completed and linking was unambiguous. Incomplete scans are reported as diagnostics.</summary>
+    public bool CanRunStrictChecks => !Diagnostics.Any(d => d.Severity == AnalysisDiagnosticSeverity.Error ||
         d.Code is SourceFileSkippedCode or RoslynScanFailureCode or
             RoslynUnresolvedContractsCode or AmbiguousLinkCode);
+    public const string SourceFileSkippedCode = "SourceFileSkipped"; public const string RoslynScanFailureCode = "RoslynScanFailure";
+    public const string RoslynUnresolvedContractsCode = "RoslynUnresolvedContracts"; public const string AmbiguousLinkCode = "AmbiguousLink";
 
-    public const string SourceFileSkippedCode = "SourceFileSkipped";
-    public const string RoslynScanFailureCode = "RoslynScanFailure";
-    public const string RoslynUnresolvedContractsCode = "RoslynUnresolvedContracts";
-    public const string AmbiguousLinkCode = "AmbiguousLink";
-
-    /// <summary>
-    /// A shape contract has multiple source candidates and no local/using match.
-    /// Informational only: it explains a gap without changing check severity.
-    /// </summary>
+    /// <summary>A shape contract has multiple source candidates and no local/using match. Informational only: it explains a gap without changing check severity.</summary>
     public const string AmbiguousContractCode = "AmbiguousContract";
 
-    /// <summary>
-    /// A CQRS-looking wrapper/base type is not declared in the scanned source.
-    /// Informational only; external handler wrappers are tracked by #54.
-    /// </summary>
+    /// <summary>A CQRS-looking wrapper/base type is not declared in the scanned source. Informational only; external handler wrappers are tracked by #54.</summary>
     public const string UnresolvedContractCode = "UnresolvedContract";
 
     /// <summary>A DbSet entity type could not be resolved to scanned source.</summary>
@@ -191,32 +142,21 @@ public sealed class AnalysisResult
 
     /// <summary>Source files successfully read and scanned.</summary>
     public int FileCount { get; set; }
+    private readonly HashSet<string> _skippedFileSet = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<AnalysisDiagnostic> _diagnosticSet = new();
 
     /// <summary>Root-relative paths that could not be read or scanned.</summary>
     public List<string> SkippedFiles { get; } = new();
-
     public long ElapsedMilliseconds { get; set; }
 
     /// <summary>Managed bytes allocated by the whole analysis (process-wide counter).</summary>
     public long AllocatedBytes { get; set; }
 
-    /// <summary>
-    /// Wall-clock and allocation cost of each analysis stage. Populated on every run;
-    /// surfaced by <c>--profile</c> and the benchmark harness.
-    /// </summary>
+    /// <summary>Wall-clock and allocation cost of each analysis stage. Populated on every run; surfaced by <c>--profile</c> and the benchmark harness.</summary>
     public List<AnalysisPhaseTiming> PhaseTimings { get; } = new();
-
-    internal void RecordSkippedFile(string path)
-    {
-        var relative = Path.GetRelativePath(RootPath, path)
-            .Replace(Path.DirectorySeparatorChar, '/');
-        if (!SkippedFiles.Contains(relative, StringComparer.OrdinalIgnoreCase))
-            SkippedFiles.Add(relative);
+    internal void RecordSkippedFile(string path) {
+        var relative = Path.GetRelativePath(RootPath, path).Replace(Path.DirectorySeparatorChar, '/');
+        if (_skippedFileSet.Add(relative)) SkippedFiles.Add(relative);
     }
-
-    internal void RecordDiagnostic(AnalysisDiagnostic diagnostic)
-    {
-        if (!Diagnostics.Contains(diagnostic))
-            Diagnostics.Add(diagnostic);
-    }
+    internal void RecordDiagnostic(AnalysisDiagnostic diagnostic) { if (_diagnosticSet.Add(diagnostic)) Diagnostics.Add(diagnostic); }
 }

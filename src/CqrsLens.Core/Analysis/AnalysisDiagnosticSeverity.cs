@@ -1,8 +1,3 @@
 namespace CqrsLens;
 
-public enum AnalysisDiagnosticSeverity
-{
-    Info,
-    Warning,
-    Error,
-}
+public enum AnalysisDiagnosticSeverity { Info, Warning, Error, }

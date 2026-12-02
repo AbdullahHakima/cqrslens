@@ -12,24 +12,17 @@ namespace CqrsLens;
 /// <see cref="AnalysisResult.FlowEdges"/>: Stage 2 call edges are a different fact from the
 /// Stage 1 dependency edges. The additive JSON section exposes them.
 /// </summary>
-public sealed class ServiceCallEdge
-{
+public sealed class ServiceCallEdge {
     /// <summary>Full name of the source class making the call.</summary>
     public required string From { get; init; }
 
-    /// <summary>
-    /// Full name of the injected member's declared type: the interface when it is one,
-    /// otherwise the concrete class.
-    /// </summary>
+    /// <summary>Full name of the injected member's declared type: the interface when it is one, otherwise the concrete class.</summary>
     public required string Via { get; init; }
 
     /// <summary>The invoked method's name (no arguments, no signature).</summary>
     public required string Method { get; init; }
 
-    /// <summary>
-    /// The resolved target: the service-resolution index's chosen implementation when
-    /// <see cref="Via"/> is an interface, otherwise the concrete class itself.
-    /// </summary>
+    /// <summary>The resolved target: the service-resolution index's chosen implementation when <see cref="Via"/> is an interface, otherwise the concrete class itself.</summary>
     public required string To { get; init; }
 
     /// <summary>Project that declares the source class, when known.</summary>

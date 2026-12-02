@@ -1,8 +1,7 @@
 namespace CqrsLens;
 
 /// <summary>The direction of one solution-wide flow edge.</summary>
-public enum FlowEdgeKind
-{
+public enum FlowEdgeKind {
     /// <summary>An endpoint action dispatches a request.</summary>
     EndpointToRequest,
 
