@@ -1,171 +1,153 @@
 namespace CqrsLens;
 
-/// <summary>
-/// Reports Clean Architecture layer violations and circular project dependencies.
-/// </summary>
-internal static class ProjectLayerChecks
-{
+/// <summary>Reports Clean Architecture layer violations and circular project dependencies, and provides the shared Tarjan SCC + bounded Johnson elementary-cycle engine.</summary>
+internal static class ProjectLayerChecks {
     private static readonly string[] OuterLayers = { "Infrastructure", "Api", "Web", "UI" };
-
-    internal static string? GetLayerViolationCode(string fromLayer, string toLayer)
-    {
-        var toOuterLayer = OuterLayers.Contains(toLayer, StringComparer.OrdinalIgnoreCase);
-        if (string.Equals(fromLayer, "Domain", StringComparison.OrdinalIgnoreCase))
-            return toOuterLayer || string.Equals(toLayer, "Application", StringComparison.OrdinalIgnoreCase)
-                ? ArchitectureChecker.LayerViolationCode
-                : null;
-
-        return toOuterLayer && string.Equals(fromLayer, "Application", StringComparison.OrdinalIgnoreCase)
-            ? ArchitectureChecker.ApplicationLayerViolationCode
-            : null;
-    }
-
-    internal static IReadOnlyDictionary<string, CheckSeverity?> CaptureLayerRuleOverrides(
-        IReadOnlyDictionary<string, CheckSeverity?> overrides)
-    {
+    private const int MaxCyclesPerScc = 50, MaxCycleLength = 50;
+    internal static string? GetLayerViolationCode(string fromLayer, string toLayer) => string.Equals(fromLayer, "Domain", StringComparison.OrdinalIgnoreCase)
+            ? (OuterLayers.Contains(toLayer, StringComparer.OrdinalIgnoreCase) || string.Equals(toLayer, "Application", StringComparison.OrdinalIgnoreCase) ? ArchitectureChecker.LayerViolationCode : null)
+            : (string.Equals(fromLayer, "Application", StringComparison.OrdinalIgnoreCase) && OuterLayers.Contains(toLayer, StringComparer.OrdinalIgnoreCase) ? ArchitectureChecker.ApplicationLayerViolationCode : null);
+    internal static IReadOnlyDictionary<string, CheckSeverity?> CaptureLayerRuleOverrides(IReadOnlyDictionary<string, CheckSeverity?> overrides) {
         var snapshot = new Dictionary<string, CheckSeverity?>(StringComparer.Ordinal);
         foreach (var code in new[] { ArchitectureChecker.LayerViolationCode, ArchitectureChecker.ApplicationLayerViolationCode })
-        {
-            if (overrides.TryGetValue(code, out var severity))
-                snapshot.Add(code, severity);
-        }
-
+            if (overrides.TryGetValue(code, out var severity)) snapshot.Add(code, severity);
         return snapshot;
     }
-
-    internal static void Run(
-        AnalysisResult result,
-        IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName,
-        List<CheckFinding> findings)
-    {
+    internal static void Run(AnalysisResult result, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName, List<CheckFinding> findings) {
         ReportLayerViolations(result, projectsByName, findings);
         ReportCircularDependencies(result, projectsByName, findings);
     }
-
-    private static void ReportLayerViolations(
-        AnalysisResult result,
-        IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName,
-        List<CheckFinding> findings)
+    private static void ReportLayerViolations(AnalysisResult result, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName, List<CheckFinding> findings)
     {
-        // Layer labels are always name-inferred. On a framework-scale solution the
-        // handful of layer-named projects are coincidental, e.g. a
-        // navigation-contracts library whose name contains "UI" or a framework
-        // target project whose name contains "Application", and the intended
-        // reference between them is not a violation. When convention classification
-        // does not describe the solution, an outward reference is still reported but
-        // as a warning: uncertainty in the layer model must not fail --strict. A
-        // conventionally-layered solution keeps error severity.
-        var layerModelAsserted =
-            result.HasConfiguredLayers || LayerModelConfidence.IsAsserted(result.Projects);
-        var violationSeverity = layerModelAsserted ? CheckSeverity.Error : CheckSeverity.Warning;
-
-        // Tests are not production layers and may legitimately reference anything.
-        foreach (var project in result.Projects)
-        {
-            if (!string.Equals(project.Layer, "Domain", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(project.Layer, "Application", StringComparison.OrdinalIgnoreCase))
-                continue;
-
+        var violationSeverity = (result.HasConfiguredLayers || LayerModelConfidence.IsAsserted(result.Projects)) ? CheckSeverity.Error : CheckSeverity.Warning;
+        foreach (var project in result.Projects) {
+            if (!string.Equals(project.Layer, "Domain", StringComparison.OrdinalIgnoreCase) && !string.Equals(project.Layer, "Application", StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var reference in project.ReferenceNames)
-            {
-                // A duplicate project name makes the reference target ambiguous; do not
-                // guess and report a false layer violation.
-                if (projectsByName.TryGetValue(reference, out var targets) &&
-                    targets.Count == 1 &&
-                    GetLayerViolationCode(project.Layer, targets[0].Layer) is { } code)
-                {
-                    var layerLabel = code == ArchitectureChecker.LayerViolationCode ? "Domain" : "Application";
-                    findings.Add(new CheckFinding(
-                        violationSeverity,
-                        code,
-                        $"{layerLabel} project `{project.Name}` references {targets[0].Layer} project `{targets[0].Name}`.",
-                        Target: $"{project.Name} -> {targets[0].Name}",
-                        Location: SourceLocation.FromLine(project.FilePath, result.RootPath, 1, 1),
-                        ProjectName: project.Name));
-                }
-            }
+                if (projectsByName.TryGetValue(reference, out var targets) && targets.Count == 1 && GetLayerViolationCode(project.Layer, targets[0].Layer) is { } code)
+                    findings.Add(new CheckFinding(violationSeverity, code,
+                        $"{(code == ArchitectureChecker.LayerViolationCode ? "Domain" : "Application")} project `{project.Name}` references {targets[0].Layer} project `{targets[0].Name}`.",
+                        Target: $"{project.Name} -> {targets[0].Name}", Location: SourceLocation.FromLine(project.FilePath, result.RootPath, 1, 1), ProjectName: project.Name));
         }
     }
-
-    private static void ReportCircularDependencies(
-        AnalysisResult result,
-        IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName,
-        List<CheckFinding> findings)
+    private static void ReportCircularDependencies(AnalysisResult result, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName, List<CheckFinding> findings)
     {
-        var uniqueProjects = projectsByName
-            .Where(kv => kv.Value.Count == 1)
-            .ToDictionary(kv => kv.Key, kv => kv.Value[0], StringComparer.OrdinalIgnoreCase);
-
+        var uniqueProjects = projectsByName.Where(kv => kv.Value.Count == 1).ToDictionary(kv => kv.Key, kv => kv.Value[0], StringComparer.OrdinalIgnoreCase);
+        if (uniqueProjects.Count == 0) return;
+        var vertices = uniqueProjects.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ThenBy(k => k, StringComparer.Ordinal).ToArray();
+        var adjacency = new Dictionary<string, List<string>>(vertices.Length, StringComparer.OrdinalIgnoreCase);
         var reportedCycles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in vertices) {
+            var project = uniqueProjects[v];
+            List<string> neighbors = new();
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var dep in project.ReferenceNames.OrderBy(r => r, StringComparer.OrdinalIgnoreCase)) {
+                if (!uniqueProjects.TryGetValue(dep, out var target)) continue;
+                if (string.Equals(target.Name, project.Name, StringComparison.OrdinalIgnoreCase)) { EmitProjectCycle([project.Name], result, uniqueProjects, reportedCycles, findings); continue; }
+                if (seen.Add(target.Name)) neighbors.Add(target.Name);
+            }
+            adjacency[v] = neighbors;
+        }
+        foreach (var scc in FindStronglyConnectedComponents(vertices, adjacency, StringComparer.OrdinalIgnoreCase)) {
+            if (scc.Count < 2) continue;
+            scc.Sort(StringComparer.OrdinalIgnoreCase);
+            EnumerateElementaryCycles(scc, adjacency, StringComparer.OrdinalIgnoreCase, MaxCyclesPerScc, MaxCycleLength,
+                ring => EmitProjectCycle(ring, result, uniqueProjects, reportedCycles, findings));
+        }
+    }
+    private static void EmitProjectCycle(IReadOnlyList<string> ring, AnalysisResult result, IReadOnlyDictionary<string, ProjectInfo> uniqueProjects,
+        HashSet<string> reportedCycles, List<CheckFinding> findings) {
+        if (ring.Count == 0) return;
+        var (canonical, cycleKey) = CanonicalizeCycle(ring, StringComparer.OrdinalIgnoreCase);
+        if (!reportedCycles.Add(cycleKey)) return;
+        var owner = uniqueProjects[canonical[0]];
+        findings.Add(new CheckFinding(CheckSeverity.Error, ArchitectureChecker.CircularProjectDependencyCode,
+            $"Circular project dependency detected: {cycleKey}.", Target: cycleKey,
+            Location: SourceLocation.FromLine(owner.FilePath, result.RootPath, 1, 1), ProjectName: owner.Name));
+    }
+    internal static (List<string> Canonical, string Key) CanonicalizeCycle(IReadOnlyList<string> ring, StringComparer comparer) {
+        var minIndex = 0;
+        for (var i = 1; i < ring.Count; i++) if (comparer.Compare(ring[i], ring[minIndex]) < 0) minIndex = i;
+        var canonical = new List<string>(ring.Count + 1);
+        for (var i = 0; i < ring.Count; i++) canonical.Add(ring[(minIndex + i) % ring.Count]);
+        canonical.Add(canonical[0]);
+        return (canonical, string.Join(" -> ", canonical));
+    }
+    internal static List<List<string>> FindStronglyConnectedComponents(string[] vertices, Dictionary<string, List<string>> adjacency, StringComparer comparer) {
+        var nextIndex = 0;
+        Dictionary<string, int> indices = new(vertices.Length, comparer), lowLink = new(vertices.Length, comparer);
+        HashSet<string> onStack = new(comparer);
+        Stack<string> tarjanStack = new();
+        Stack<(string Node, int EdgeIndex)> callStack = new();
+        List<List<string>> result = new();
+        foreach (var root in vertices) {
+            if (indices.ContainsKey(root)) continue;
+            indices[root] = lowLink[root] = nextIndex++;
+            tarjanStack.Push(root); onStack.Add(root); callStack.Push((root, 0));
+            while (callStack.Count > 0) {
+                var (v, edgeIdx) = callStack.Pop();
+                var neighbors = adjacency[v];
+                if (edgeIdx < neighbors.Count) {
+                    callStack.Push((v, edgeIdx + 1));
+                    var w = neighbors[edgeIdx];
+                    if (!indices.TryGetValue(w, out var wIndex)) {
+                        indices[w] = lowLink[w] = nextIndex++;
+                        tarjanStack.Push(w); onStack.Add(w); callStack.Push((w, 0));
+                    } else if (onStack.Contains(w) && wIndex < lowLink[v]) lowLink[v] = wIndex;
+                    continue;
+                }
+                if (lowLink[v] == indices[v]) {
+                    var component = new List<string>();
+                    string w;
+                    do { w = tarjanStack.Pop(); onStack.Remove(w); component.Add(w); } while (!comparer.Equals(w, v));
+                    result.Add(component);
+                }
+                if (callStack.Count > 0 && lowLink[v] < lowLink[callStack.Peek().Node]) lowLink[callStack.Peek().Node] = lowLink[v];
+            }
+        }
+        return result;
+    }
+    internal static void EnumerateElementaryCycles(List<string> scc, Dictionary<string, List<string>> adjacency, StringComparer comparer,
+        int maxCyclesPerScc, int maxCycleLength, Action<IReadOnlyList<string>> onCycle) {
+        var rank = new Dictionary<string, int>(scc.Count, comparer);
+        for (var i = 0; i < scc.Count; i++) rank[scc[i]] = i;
+        var sccCycles = 0;
         var path = new List<string>();
-        var onStack = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        void Dfs(string current)
-        {
-            path.Add(current);
-            onStack.Add(current);
-
-            if (uniqueProjects.TryGetValue(current, out var project))
-            {
-                foreach (var dep in project.ReferenceNames.OrderBy(r => r, StringComparer.OrdinalIgnoreCase))
-                {
-                    if (!uniqueProjects.TryGetValue(dep, out var target))
-                        continue;
-
-                    if (onStack.Contains(target.Name))
-                    {
-                        RecordCycle(result, path, target, uniqueProjects, reportedCycles, findings);
-                    }
-                    else if (!path.Contains(target.Name, StringComparer.OrdinalIgnoreCase))
-                    {
-                        Dfs(target.Name);
-                    }
+        var blocked = new HashSet<string>(comparer);
+        var blockedMap = new Dictionary<string, HashSet<string>>(comparer);
+        void Unblock(string u) {
+            blocked.Remove(u);
+            if (!blockedMap.TryGetValue(u, out var dependents) || dependents.Count == 0) return;
+            var copy = dependents.ToArray();
+            dependents.Clear();
+            foreach (var dep in copy) if (blocked.Contains(dep)) Unblock(dep);
+        }
+        (bool FoundCycle, bool HitDepthLimit) Circuit(string v, string start, int startRank) {
+            bool foundCycle = false, hitDepthLimit = false;
+            path.Add(v); blocked.Add(v);
+            foreach (var w in adjacency[v]) {
+                if (sccCycles >= maxCyclesPerScc) break;
+                if (!rank.TryGetValue(w, out var wRank) || wRank < startRank) continue;
+                if (comparer.Equals(w, start)) { onCycle(path); sccCycles++; foundCycle = true; }
+                else if (!blocked.Contains(w)) {
+                    if (path.Count < maxCycleLength) { var (cc, cl) = Circuit(w, start, startRank); foundCycle |= cc; hitDepthLimit |= cl; }
+                    else hitDepthLimit = true;
                 }
             }
-
-            onStack.Remove(current);
+            // CE-3.9 fix: unblock when a depth-limited branch aborts without cycling so shorter alternate paths through w remain discoverable.
+            if (foundCycle || hitDepthLimit) Unblock(v);
+            else {
+                foreach (var w in adjacency[v]) {
+                    if (!rank.TryGetValue(w, out var wRank) || wRank < startRank) continue;
+                    if (!blockedMap.TryGetValue(w, out var deps)) blockedMap[w] = deps = new HashSet<string>(comparer);
+                    deps.Add(v);
+                }
+            }
             path.RemoveAt(path.Count - 1);
+            return (foundCycle, hitDepthLimit);
         }
-
-        foreach (var name in uniqueProjects.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
-            Dfs(name);
-    }
-
-    private static void RecordCycle(
-        AnalysisResult result,
-        List<string> path,
-        ProjectInfo target,
-        IReadOnlyDictionary<string, ProjectInfo> uniqueProjects,
-        HashSet<string> reportedCycles,
-        List<CheckFinding> findings)
-    {
-        var idx = path.FindIndex(p => string.Equals(p, target.Name, StringComparison.OrdinalIgnoreCase));
-        if (idx < 0)
-            return;
-
-        var ring = path.Skip(idx).ToList();
-        var minIndex = 0;
-        for (var i = 1; i < ring.Count; i++)
-        {
-            if (string.Compare(ring[i], ring[minIndex], StringComparison.OrdinalIgnoreCase) < 0)
-                minIndex = i;
+        for (var startIndex = 0; startIndex < scc.Count && sccCycles < maxCyclesPerScc; startIndex++) {
+            path.Clear(); blocked.Clear(); blockedMap.Clear();
+            Circuit(scc[startIndex], scc[startIndex], startIndex);
         }
-
-        var canonical = ring.Skip(minIndex)
-            .Concat(ring.Take(minIndex))
-            .ToList();
-        canonical.Add(canonical[0]);
-        var cycleKey = string.Join(" -> ", canonical);
-        if (!reportedCycles.Add(cycleKey))
-            return;
-
-        var owner = uniqueProjects[canonical[0]];
-        findings.Add(new CheckFinding(
-            CheckSeverity.Error,
-            ArchitectureChecker.CircularProjectDependencyCode,
-            $"Circular project dependency detected: {cycleKey}.",
-            Target: cycleKey,
-            Location: SourceLocation.FromLine(owner.FilePath, result.RootPath, 1, 1),
-            ProjectName: owner.Name));
     }
 }

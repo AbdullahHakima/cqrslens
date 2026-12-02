@@ -2,307 +2,104 @@ using System.Text.RegularExpressions;
 
 namespace CqrsLens;
 
-/// <summary>
-/// Stage 2 of the service-resolution work: method-body call edges between scanned classes.
-///
-/// A <em>source</em> is a request/notification handler, or a service — a concrete class that is
-/// the chosen implementation of at least one interface in the Stage 1 index and is injected as
-/// a constructor dependency into at least one scanned class. An <em>injected member</em> is a
-/// field, property or constructor parameter whose declared type comes from the source's
-/// constructor signature. A <em>call edge</em> is an invocation whose target expression is
-/// exactly such a member; the target resolves through the Stage 1 index when the member is an
-/// interface, or is the concrete class itself when the member is a scanned class.
-///
-/// Fail closed: property chains, locals, parameters, <c>new</c>-constructed targets, property
-/// access, statics, <c>base</c>/<c>this</c>, DbContext targets, self-calls and
-/// unresolved/ambiguous interfaces produce no edge.
-/// </summary>
-internal static partial class ServiceCallEdgeResolver
-{
-    // A member-access invocation: an identifier receiver (not preceded by `.`, so a property
-    // chain's tail like `UnitOfWork.SaveEntitiesAsync` is rejected), then the member access and
-    // the invoked method name. The target expression is the receiver; the method name is
-    // captured without arguments or signature.
-    [GeneratedRegex(
-        @"(?<![\w.@])(?<receiver>@?[A-Za-z_]\w*)\s*[!?]?\s*\.\s*(?<method>[A-Za-z_]\w*)\s*(?:<[^;{}()]*>)?\s*\(",
-        RegexOptions.None,
-        matchTimeoutMilliseconds: 2000)]
+/// <summary>Stage 2 service resolution: method-body call edges between handlers/services and injected members.</summary>
+internal static partial class ServiceCallEdgeResolver {
+    [GeneratedRegex(@"(?<![\w.@])(?:this\s*\.\s*)?(?<receiver>@?[A-Za-z_]\w*)\s*[!?]?\s*\.\s*(?<method>[A-Za-z_]\w*)\s*(?:<[^;{}()]*>)?\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex InvocationRegex();
 
-    public static void Build(
-        IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
-        AnalysisResult result,
-        TypeHierarchy? hierarchy = null)
+    [GeneratedRegex(@"\s+", RegexOptions.None, matchTimeoutMilliseconds: 2000)] private static partial Regex WsRegex();
+    public static void Build(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result, TypeHierarchy? hierarchy = null)
     {
         if (parsedFiles.Count == 0) return;
-
-        var ordered = parsedFiles
-            .OrderBy(f => f.File.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var classes = new List<CSharpScanner.ClassDecl>();
-        var interfaces = new List<CSharpScanner.InterfaceDecl>();
-        var classByFullName = new Dictionary<string, CSharpScanner.ClassDecl>(StringComparer.Ordinal);
-        foreach (var (_, scan, _) in ordered)
-        {
-            foreach (var declaration in scan.Classes)
-            {
-                classes.Add(declaration);
-                classByFullName.TryAdd(declaration.FullName, declaration);
-            }
-            interfaces.AddRange(scan.InterfaceDecls);
-        }
+        var (classes, interfaces, classByFull, _) = HandlerDbContextResolver.IndexParsedTypes(parsedFiles);
         if (classes.Count == 0) return;
-
-        // Reuse the shared hierarchy and its warmed resolver cache when the caller provides one.
         hierarchy ??= new TypeHierarchy(classes, interfaces);
-
-        var resolutionBySignature = new Dictionary<string, ServiceResolution>(StringComparer.Ordinal);
-        foreach (var resolution in result.ServiceResolutions)
-            resolutionBySignature.TryAdd(resolution.Interface, resolution);
-
-        var contexts = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var context in result.DbContexts)
-            contexts.Add(context.FullName);
-
-        // Source classes: the handler inventory plus services (chosen implementations injected
-        // into at least one scanned class).
-        var sourceFullNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var handler in result.Handlers)
-            sourceFullNames.Add(handler.FullName);
-        foreach (var handler in result.NotificationHandlers)
-            sourceFullNames.Add(handler.FullName);
-
-        AddServices(ordered, hierarchy, resolutionBySignature, classByFullName, sourceFullNames);
-
-        // A handler that is not a scanned class produces no body to scan.
-        sourceFullNames.RemoveWhere(name => !classByFullName.ContainsKey(name));
-        if (sourceFullNames.Count == 0) return;
-
-        var edges = new Dictionary<(string From, string Via, string Method, string To), ServiceCallEdge>();
-        foreach (var parsed in ordered)
-        {
-            // Only classes that are sources need their bodies scanned.
-            foreach (var declaration in parsed.Scan.Classes)
-            {
-                if (!sourceFullNames.Contains(declaration.FullName)) continue;
-                ScanClass(parsed, declaration, classes, hierarchy, resolutionBySignature, contexts, result, edges);
-            }
-        }
-
-        result.ServiceCallEdges.AddRange(edges.Values
-            .OrderBy(edge => edge.From, StringComparer.Ordinal)
-            .ThenBy(edge => edge.Via, StringComparer.Ordinal)
-            .ThenBy(edge => edge.Method, StringComparer.Ordinal)
-            .ThenBy(edge => edge.To, StringComparer.Ordinal));
-    }
-
-    /// <summary>
-    /// A service is a concrete class that is the chosen implementation of an interface in the
-    /// index and is injected as a constructor dependency into at least one scanned class.
-    /// </summary>
-    private static void AddServices(
-        IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
-        TypeHierarchy hierarchy,
-        IReadOnlyDictionary<string, ServiceResolution> resolutionBySignature,
-        IReadOnlyDictionary<string, CSharpScanner.ClassDecl> classByFullName,
-        HashSet<string> sourceFullNames)
-    {
-        if (resolutionBySignature.Count == 0) return;
-
-        var injected = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (file, scan, mask) in parsedFiles)
-        {
-            foreach (var declaration in scan.Classes)
-            {
-                var dependencies = new List<string>();
-                DependencyExtractor.Extract(declaration, file.Code, mask, scan.Classes, dependencies);
-                foreach (var dependency in dependencies)
-                {
-                    var signature = SignatureFor(hierarchy, dependency, declaration, resolveFallback: true);
-                    if (signature is not null) injected.Add(signature);
+        var (resBySig, openById) = HandlerDbContextResolver.IndexResolutions(result.ServiceResolutions);
+        var contexts = result.DbContexts.Select(c => c.FullName).ToHashSet(StringComparer.Ordinal);
+        var sources = new HashSet<string>(result.Handlers.Select(h => h.FullName).Concat(result.NotificationHandlers.Select(h => h.FullName)), StringComparer.Ordinal);
+        if (resBySig.Count > 0 || openById.Count > 0) {
+            HashSet<string> injectedSigs = new(StringComparer.Ordinal), injectedIds = new(StringComparer.Ordinal);
+            var deps = new List<string>();
+            foreach (var (file, scan, mask) in parsedFiles) {
+                foreach (var decl in scan.Classes) {
+                    deps.Clear();
+                    ReceiverTypeMapBuilder.Extract(decl, file.Code, mask, scan.Classes, deps);
+                    foreach (var dep in deps) {
+                        var (id, sig, _) = ResolveIfaceKey(dep, decl, hierarchy);
+                        if (id.Length > 0) { injectedIds.Add(id); injectedSigs.Add(sig); }
+                    }
                 }
             }
+            foreach (var res in resBySig.Values)
+                if (res.Implementation is not null && classByFull.ContainsKey(res.Implementation) &&
+                    (res.IsOpenGeneric ? injectedIds.Contains(res.Identity) : injectedSigs.Contains(res.Interface)))
+                    sources.Add(res.Implementation);
         }
-
-        if (injected.Count == 0) return;
-
-        foreach (var resolution in resolutionBySignature.Values)
-        {
-            if (resolution.Implementation is null) continue;
-            if (!injected.Contains(resolution.Interface)) continue;
-            if (!classByFullName.ContainsKey(resolution.Implementation)) continue;
-            sourceFullNames.Add(resolution.Implementation);
-        }
+        sources.RemoveWhere(n => !classByFull.ContainsKey(n));
+        if (sources.Count == 0) return;
+        var edges = new Dictionary<(string From, string Via, string Method, string To), ServiceCallEdge>();
+        foreach (var parsed in parsedFiles)
+            foreach (var decl in parsed.Scan.Classes)
+                if (sources.Contains(decl.FullName)) ScanClass(parsed, hierarchy, resBySig, openById, contexts, result, edges, decl);
+        result.ServiceCallEdges.AddRange(edges.Values.OrderBy(e => e.From, StringComparer.Ordinal).ThenBy(e => e.Via, StringComparer.Ordinal)
+            .ThenBy(e => e.Method, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal));
     }
-
-    private static void ScanClass(
-        (SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask) parsed,
-        CSharpScanner.ClassDecl declaration,
-        IReadOnlyList<CSharpScanner.ClassDecl> classes,
-        TypeHierarchy hierarchy,
-        IReadOnlyDictionary<string, ServiceResolution> resolutionBySignature,
-        IReadOnlySet<string> contexts,
-        AnalysisResult result,
-        Dictionary<(string From, string Via, string Method, string To), ServiceCallEdge> edges)
+    private static (string Id, string Sig, List<string> Args) ResolveIfaceKey(string dep, CSharpScanner.ClassDecl decl, TypeHierarchy hierarchy) {
+        var (name, args) = CSharpScanner.ParseTypeReference(dep);
+        if (name.Length == 0) return ("", "", args);
+        var id = hierarchy.ResolveInterfaceReference(name, decl.Namespace, decl.Usings, decl.ContainingTypes, args.Count, out _)
+                 ?? (args.Count > 0 ? CSharpScanner.TypeIdentity(CSharpScanner.SimpleName(name), args.Count) : CSharpScanner.SimpleName(name));
+        return (id, ServiceResolutionIndexBuilder.Signature(id, args.Count, args, false), args);
+    }
+    private static void ScanClass((SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask) parsed, TypeHierarchy hierarchy,
+        IReadOnlyDictionary<string, ServiceResolution> resBySig, IReadOnlyDictionary<string, ServiceResolution> openById,
+        IReadOnlySet<string> contexts, AnalysisResult result, Dictionary<(string From, string Via, string Method, string To), ServiceCallEdge> edges, CSharpScanner.ClassDecl decl)
     {
         var members = new List<(string Type, string Name)>();
-        DependencyExtractor.ExtractParameters(declaration, parsed.File.Code, parsed.Mask, parsed.Scan.Classes, members);
+        ReceiverTypeMapBuilder.ExtractParameters(decl, parsed.File.Code, parsed.Mask, parsed.Scan.Classes, members);
         if (members.Count == 0) return;
-
-        var constructorTypes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (type, _) in members)
-            constructorTypes.Add(Normalize(type));
-
-        ReceiverTypeMapBuilder.CollectClassLevelDeclarations(
-            declaration, parsed.File.Code, parsed.Mask, parsed.Scan.Classes, members);
-        foreach (var property in declaration.Properties)
-        {
-            if (property.Name.Length == 0) continue;
-            if (!members.Contains((Normalize(property.Type), property.Name)))
-                members.Add((Normalize(property.Type), property.Name));
+        var ctorTypes = members.Select(m => WsRegex().Replace(m.Type, "")).ToHashSet(StringComparer.Ordinal);
+        ReceiverTypeMapBuilder.CollectClassLevelDeclarations(decl, parsed.File.Code, parsed.Mask, parsed.Scan.Classes, members);
+        foreach (var p in decl.Properties) {
+            var nt = WsRegex().Replace(p.Type, "");
+            if (p.Name.Length > 0 && !members.Contains((nt, p.Name))) members.Add((nt, p.Name));
         }
-
-        // Keep only members whose declared type comes from the constructor signature.
         var typeByMember = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (type, name) in members)
-        {
-            if (name.Length == 0 || type.Length == 0) continue;
-            if (!constructorTypes.Contains(type)) continue;
-            typeByMember.TryAdd(name, type);
+        foreach (var (t, n) in members) {
+            var nt = WsRegex().Replace(t, "");
+            if (n.Length > 0 && t.Length > 0 && ctorTypes.Contains(nt)) typeByMember.TryAdd(n, nt);
         }
         if (typeByMember.Count == 0) return;
-
         var code = parsed.File.Code;
-        var bodyEnd = Math.Min(code.Length, declaration.BodySpan.End);
-        try
-        {
-            foreach (Match match in InvocationRegex().Matches(code, declaration.BodySpan.Start))
-            {
-                if (match.Index >= bodyEnd) break;
-                if (!parsed.Mask.IsCode(match.Index)) continue;
-                if (!ReferenceEquals(DeepSliceSyntax.InnermostClass(parsed.Scan.Classes, match.Index), declaration))
-                    continue;
-
-                var receiver = match.Groups["receiver"].Value.TrimStart('@');
-                if (!typeByMember.TryGetValue(receiver, out var memberType)) continue;
-
-                var method = match.Groups["method"].Value;
-                if (method.Length == 0) continue;
-
-                if (!TryResolveTarget(memberType, declaration, hierarchy, resolutionBySignature, contexts,
-                        out var via, out var to))
-                    continue;
-                if (to == declaration.FullName) continue;
-
-                var key = (declaration.FullName, via, method, to);
-                if (edges.ContainsKey(key)) continue;
-
-                edges[key] = new ServiceCallEdge
-                {
-                    From = declaration.FullName,
-                    Via = via,
-                    Method = method,
-                    To = to,
-                    ProjectName = parsed.File.ProjectName,
-                    Location = SourceLocation.Create(parsed.File.Path, result.RootPath, code, match.Index),
-                };
-            }
-        }
-        catch (RegexMatchTimeoutException)
-        {
+        var (bodyStart, bodyEnd) = (Math.Clamp(decl.BodySpan.Start, 0, code.Length), Math.Clamp(decl.BodySpan.End, Math.Clamp(decl.BodySpan.Start, 0, code.Length), code.Length));
+        if (bodyEnd <= bodyStart) return;
+        foreach (var m in DeepSliceSyntax.SafeMatches(InvocationRegex(), parsed.Mask.CodeOnly(bodyStart, bodyEnd - bodyStart))) {
+            var abs = bodyStart + m.Index;
+            if (!ReferenceEquals(DeepSliceSyntax.InnermostClass(parsed.Scan.Classes, abs), decl)) continue;
+            if (!typeByMember.TryGetValue(m.Groups["receiver"].Value.TrimStart('@'), out var memberType)) continue;
+            var method = m.Groups["method"].Value;
+            if (method.Length == 0 || !TryResolveTarget(memberType, decl, hierarchy, resBySig, openById, contexts, out var via, out var to) || to == decl.FullName) continue;
+            edges.TryAdd((decl.FullName, via, method, to), new ServiceCallEdge {
+                From = decl.FullName, Via = via, Method = method, To = to,
+                ProjectName = parsed.File.ProjectName, Location = SourceLocation.Create(parsed.File.Path, result.RootPath, code, abs),
+            });
         }
     }
-
-    private static bool TryResolveTarget(
-        string memberType,
-        CSharpScanner.ClassDecl declaring,
-        TypeHierarchy hierarchy,
-        IReadOnlyDictionary<string, ServiceResolution> resolutionBySignature,
-        IReadOnlySet<string> contexts,
-        out string via,
-        out string to)
-    {
-        via = "";
-        to = "";
-
-        var (name, arguments) = CSharpScanner.ParseTypeReference(memberType);
+    private static bool TryResolveTarget(string memberType, CSharpScanner.ClassDecl decl, TypeHierarchy hierarchy,
+        IReadOnlyDictionary<string, ServiceResolution> resBySig, IReadOnlyDictionary<string, ServiceResolution> openById,
+        IReadOnlySet<string> contexts, out string via, out string to) {
+        via = to = "";
+        var (name, args) = CSharpScanner.ParseTypeReference(memberType);
         if (name.Length == 0) return false;
-
-        var identity = hierarchy.ResolveInterfaceReference(
-            name, declaring.Namespace, declaring.Usings, declaring.ContainingTypes, arguments.Count, out _);
-        if (identity is null)
-        {
-            // An interface declared outside the scan keeps its simple name, exactly as the
-            // Stage 1 index records a registration for an external interface.
-            identity = CSharpScanner.SimpleName(name);
-            if (arguments.Count > 0 && !identity.EndsWith("`" + arguments.Count, StringComparison.Ordinal))
-                identity = CSharpScanner.TypeIdentity(identity, arguments.Count);
-        }
-
-        var signature = arguments.Count == 0
-            ? identity
-            : identity + "<" + string.Join(", ", arguments) + ">";
-
-        if (resolutionBySignature.TryGetValue(signature, out var resolution))
-        {
-            // Resolved through the index: ambiguous or unresolved yields no edge, and a
-            // DbContext implementation is already represented by the Stage 1 dependency edges.
-            if (resolution.Implementation is null) return false;
-            if (contexts.Contains(resolution.Implementation)) return false;
-            via = resolution.InterfaceName;
-            to = resolution.Implementation;
+        var (id, sig, _) = ResolveIfaceKey(memberType, decl, hierarchy);
+        if (resBySig.TryGetValue(sig, out var res) || openById.TryGetValue(id, out res)) {
+            if (res.Implementation is null || contexts.Contains(res.Implementation)) return false;
+            (via, to) = (res.InterfaceName, res.Implementation);
             return true;
         }
-
-        // Not an index interface: a concrete class declared in the scan is a direct edge.
-        var classDecl = hierarchy.TryResolveClass(
-            name, declaring.Namespace, declaring.Usings, declaring.ContainingTypes, arguments.Count, out _);
-        if (classDecl is null) return false;
-        if (contexts.Contains(classDecl.FullName)) return false;
-        via = classDecl.FullName;
-        to = classDecl.FullName;
+        var classDecl = hierarchy.TryResolveClass(name, decl.Namespace, decl.Usings, decl.ContainingTypes, args.Count, out _);
+        if (classDecl is null || contexts.Contains(classDecl.FullName)) return false;
+        via = to = classDecl.FullName;
         return true;
-    }
-
-    /// <summary>
-    /// The interface signature a written type resolves to, mirroring the Stage 1 index keying:
-    /// resolved identity when the interface is in the scan, otherwise the simple name (with an
-    /// arity suffix when generic).
-    /// </summary>
-    private static string? SignatureFor(
-        TypeHierarchy hierarchy,
-        string writtenType,
-        CSharpScanner.ClassDecl declaring,
-        bool resolveFallback)
-    {
-        var (name, arguments) = CSharpScanner.ParseTypeReference(writtenType);
-        if (name.Length == 0) return null;
-
-        var identity = hierarchy.ResolveInterfaceReference(
-            name, declaring.Namespace, declaring.Usings, declaring.ContainingTypes, arguments.Count, out _);
-        if (identity is null)
-        {
-            if (!resolveFallback) return null;
-            identity = CSharpScanner.SimpleName(name);
-            if (arguments.Count > 0 && !identity.EndsWith("`" + arguments.Count, StringComparison.Ordinal))
-                identity = CSharpScanner.TypeIdentity(identity, arguments.Count);
-        }
-
-        return arguments.Count == 0
-            ? identity
-            : identity + "<" + string.Join(", ", arguments) + ">";
-    }
-
-    private static string Normalize(string type)
-    {
-        try
-        {
-            return Regex.Replace(type, @"\s+", "", RegexOptions.None, TimeSpan.FromSeconds(2));
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return type;
-        }
     }
 }

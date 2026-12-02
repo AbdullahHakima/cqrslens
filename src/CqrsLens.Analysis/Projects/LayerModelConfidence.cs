@@ -15,27 +15,16 @@ namespace CqrsLens;
 /// handful of layer-named projects are coincidence, not a layer model.
 /// </para>
 /// </summary>
-internal static class LayerModelConfidence
-{
-    /// <summary>
-    /// True when convention classification describes the majority of the
-    /// solution's non-test projects, so layer rules can be asserted as errors.
-    /// </summary>
-    public static bool IsAsserted(IReadOnlyList<ProjectInfo> projects)
-    {
+internal static class LayerModelConfidence {
+    /// <summary>True when convention classification describes the majority of the solution's non-test projects, so layer rules can be asserted as errors.</summary>
+    public static bool IsAsserted(IReadOnlyList<ProjectInfo> projects) {
         var convention = 0;
         var nonTest = 0;
-
-        foreach (var project in projects)
-        {
-            if (string.Equals(project.Layer, "Tests", StringComparison.OrdinalIgnoreCase))
-                continue;
-
+        foreach (var project in projects) {
+            if (string.Equals(project.Layer, "Tests", StringComparison.OrdinalIgnoreCase)) continue;
             nonTest++;
-            if (LayerClassifier.IsConventionLayer(project.Layer))
-                convention++;
+            if (LayerClassifier.IsConventionLayer(project.Layer)) convention++;
         }
-
         return nonTest > 0 && convention * 2 >= nonTest;
     }
 }
