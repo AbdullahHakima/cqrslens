@@ -30,7 +30,7 @@ public static class CliRunner {
             if (command.Options.ProposalPath is not null) return ArchitectureProposalCommand.Run(command.Options, stdout);
             if (command.Options.SliceDesignPath is not null) return SliceDesignCommand.Run(command.Options, stdout);
             if (command.Options.DraftSliceRequest is not null) return DraftSliceCommand.Run(command.Options, stdout);
-            if (command.Options.ImpactTarget is not null) return ChangeImpactCommand.Run(command.Options, stdout);
+            if (command.Options.ImpactTarget is not null) return ChangeImpactCommand.Run(command.Options, stdout, stderr);
             if (command.Options.TddCheckPath is not null) return TddCycleCommand.Run(command.Options, stdout);
             return ScanCommand.Run(command.Options!, stdout, stderr);
         } catch (CliFailureException ex) {
@@ -125,13 +125,21 @@ public static class CliRunner {
 
     internal static class ChangeImpactCommand {
         private static readonly JsonSerializerOptions OutputOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-        public static int Run(CliOptions options, TextWriter stdout) {
+        public static int Run(CliOptions options, TextWriter stdout, TextWriter stderr) {
             var scan = ScanPreparer.Prepare(options, requireProjects: false);
             var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
             ChangeImpactReport report;
             try {
                 report = ChangeImpactAnalyzer.Analyze(current, options.ImpactTarget!, options.ImpactKind);
             } catch (ArgumentException ex) { throw new CliFailureException(ex.Message, ExitCodes.Usage); }
+            if (report.Status == "not_found") {
+                // The report stays a successful, machine-readable answer; the hint is for the person at the terminal.
+                var suggestions = NameSuggester.Suggest(options.ImpactTarget!, current.Requests.Select(r => r.FullName)
+                    .Concat(current.Notifications.Select(n => n.FullName)).Concat(current.DbContexts.Select(c => c.FullName))
+                    .Concat(current.Projects.Select(p => p.Name)));
+                var hint = suggestions.Count == 0 ? "" : $" Did you mean: {string.Join(", ", suggestions)}?";
+                stderr.WriteLine($"warning: impact target '{options.ImpactTarget!.Trim()}' was not found.{hint}");
+            }
             var output = ModelingOutputWriter.ResolveFormat(options) switch {
                 "md" => ImpactReportGenerator.GenerateMarkdown(report), "html" => ImpactReportGenerator.GenerateHtml(report, scan.RenderMode),
                 _ => JsonSerializer.Serialize(report, OutputOptions),
@@ -330,6 +338,12 @@ public static class CliRunner {
     }
 
     internal static class ScanCommand {
+        private static void WarnWhenFocusMatchesNothing(string? focus, AnalysisResult result, TextWriter stderr) {
+            if (string.IsNullOrWhiteSpace(focus) || SystemViewFilter.ResolveFocus(result, focus).Count > 0) return;
+            var suggestions = NameSuggester.Suggest(focus, SystemViewFilter.KnownProjectNames(result));
+            var hint = suggestions.Count == 0 ? "" : $" Did you mean: {string.Join(", ", suggestions)}?";
+            stderr.WriteLine($"warning: --focus '{focus.Trim()}' matches no project or service, so views are not focused.{hint}");
+        }
         public static int Run(CliOptions options, TextWriter stdout, TextWriter stderr) {
             var scan = ScanPreparer.Prepare(options);
             var console = new ScanConsole(options, stdout);
@@ -348,6 +362,7 @@ public static class CliRunner {
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
             };
             if (options.Profile) ProfileWriter.Write(result, stderr);
+            WarnWhenFocusMatchesNothing(options.FocusService, result, stderr);
             if (console.StreamsSlice) {
                 stdout.Write(AgentReportGenerator.Generate(result, options.SliceFilter));
                 if (options.ExportSvgDirectory is not null)

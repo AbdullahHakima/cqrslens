@@ -49,7 +49,7 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--format FORMAT` | `md` | Output format: `md`, `html`, `json`, or `agent`. |
 | `--render MODE` | `mermaid` | HTML diagram mode: `mermaid` (Mermaid `12.2.0` via jsDelivr with SHA-384 SRI), `interactive` (offline interactive SVG), or `svg` (ahead-of-time zero-JS inline `<svg>` with strict `Content-Security-Policy` `<meta>` and zero `<script>` tags). |
 | `--view MODE` | `full` | `full` emits every section; `overview` emits an executive brief (**Overview**, **System at a Glance** with C4 System Landscape, service capabilities, integration flows, and entrypoints catalog, plus **Architecture Checks**). |
-| `--focus NAME` | — | Zooms reports and system/project graphs to a matching project or service and its direct neighbors. |
+| `--focus NAME` | — | Zooms reports and system/project graphs to a matching project or service and its direct neighbors. A name that matches nothing prints a stderr warning with the closest project names. |
 | `--exclude-tests` | `false` | Excludes test projects from system overview and architecture graphs. |
 | `--cqrs-map-split MODE` | `count` | Controls CQRS map diagram splitting: `count` (group by project, balanced into bounded parts of at most 15 requests), `feature` (one diagram per feature namespace segment), or `unsplit` (one diagram per project unless safety limits require splitting). Overrides `cqrsMapSplit` in `.cqrslens.json`. JSON output is unaffected. |
 | `--export-svg DIR` | — | Writes every report diagram (system landscape when present, project graph, layers, CQRS map, flow, notifications, behavior chain, ER diagrams, and per-request sequences) as standalone `.svg` files into `DIR`. |
@@ -65,8 +65,8 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--slice FILTER` | Traces CQRS vertical slices or direct operations (Minimal API/MVC, gRPC, workers, consumers, services) matching `FILTER`. Streams to stdout when `-o` is omitted. |
 | `--proposal FILE` | Evaluates proposed projects and reference additions/removals against the scanned topology (`--strict`, `--format json\|md\|html`). |
 | `--slice-design PATH` | Verifies a `*.slice.json` file or directory of slice contracts across CQRS (`Command`, `Query`, `Request`) and universal (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`) kinds (`--strict`). |
-| `--draft-slice REQUEST` | Drafts a schema-valid v1 `SliceDesign` JSON to stdout from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. |
-| `--impact TARGET` | Traces bounded bidirectional impact across projects, slices, entrypoints, integration flows, services, data stores, entities, and static test references. |
+| `--draft-slice REQUEST` | Drafts a schema-valid v1 `SliceDesign` JSON to stdout from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. A `not_found` draft lists the closest real targets in `candidates`. |
+| `--impact TARGET` | Traces bounded bidirectional impact across projects, slices, entrypoints, integration flows, services, data stores, entities, and static test references. A `not_found` target prints a stderr warning with suggestions; the exit code stays 0. |
 | `--impact-kind KIND` | Disambiguates `--impact`: `project`, `entity`, `dbcontext`, `datastore`, `service`, `notification`, `handler`, `request`, `entrypoint`, or `event`. |
 | `--tdd-check FILE\|DIR` | Evaluates closed-loop TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) for one spec or a directory (`--strict`). |
 | `--test-results FILE` | Visual Studio `.trx` runtime test results passed to `--tdd-check`. |
