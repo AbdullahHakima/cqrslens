@@ -31,6 +31,7 @@ internal static class McpScanProvider {
         var analysisOptions = new AnalysisOptions {
             Markers = markers, HandlerMarkers = handlerMarkers, Include = settings.Include, Exclude = settings.Exclude,
             LayerOverrides = settings.LayerOverrides, RuleSeverities = settings.RuleSeverities,
+            ArchitectureRules = settings.ArchitectureRules,
         };
         return (mode, analysisOptions);
     }

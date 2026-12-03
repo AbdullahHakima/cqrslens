@@ -31,4 +31,7 @@ public sealed class AnalysisOptions {
 
     /// <summary>Rule code to severity. A null value turns the rule off. Rules omitted from the dictionary keep their built-in severity.</summary>
     public IReadOnlyDictionary<string, CheckSeverity?> RuleSeverities { get; init; } = new Dictionary<string, CheckSeverity?>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>User-defined dependency and convention rules from .cqrslens.json.</summary>
+    public IReadOnlyList<ArchitectureRule> ArchitectureRules { get; init; } = [];
 }

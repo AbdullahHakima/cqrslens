@@ -70,6 +70,13 @@
         "minLength": 1
       }
     },
+    "architectureRules": {
+      "type": "array",
+      "description": "User-defined dependency and convention rules. Each finding uses the rule id as its check code (SARIF ruleId, baselines, --strict).",
+      "items": {
+        "$ref": "#/$defs/architectureRule"
+      }
+    },
     "rules": {
       "type": "object",
       "description": "Per-rule severity overrides.",
@@ -91,6 +98,113 @@
     }
   },
   "$defs": {
+    "architectureRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,100}$",
+          "description": "Unique rule id; must not equal a built-in rule code."
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "error"
+          ],
+          "default": "warning"
+        },
+        "because": {
+          "type": "string",
+          "description": "Why the rule exists; shown with each finding."
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(layer|project|namespace|package):.+$",
+            "description": "kind:pattern. * matches any characters (dots included), ? one character."
+          },
+          "description": "Dependency rule: code the rule constrains (layer, project or namespace)."
+        },
+        "mustNotDependOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(layer|project|namespace|package):.+$",
+            "description": "kind:pattern. * matches any characters (dots included), ? one character."
+          },
+          "description": "Dependency rule: forbidden targets (layer, project, namespace or package)."
+        },
+        "transitive": {
+          "type": "boolean",
+          "default": true,
+          "description": "Dependency rule: follow project references transitively."
+        },
+        "types": {
+          "type": "string",
+          "enum": [
+            "requests",
+            "commands",
+            "queries",
+            "handlers",
+            "notifications",
+            "notificationHandlers",
+            "validators",
+            "dbContexts"
+          ],
+          "description": "Convention rule: which shapes are checked."
+        },
+        "in": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(layer|project|namespace|package):.+$",
+            "description": "kind:pattern. * matches any characters (dots included), ? one character."
+          },
+          "description": "Convention rule: optional scope (layer, project or namespace)."
+        },
+        "nameMatches": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Convention rule: required type-name pattern, e.g. *Handler."
+        },
+        "namespaceMatches": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Convention rule: required namespace pattern, e.g. *.Commands."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "from",
+            "mustNotDependOn"
+          ]
+        },
+        {
+          "required": [
+            "types"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "nameMatches"
+              ]
+            },
+            {
+              "required": [
+                "namespaceMatches"
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "severity": {
       "type": "string",
       "enum": ["off", "warning", "error"]
