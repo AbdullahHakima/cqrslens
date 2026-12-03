@@ -201,3 +201,25 @@ Still out of scope for P2.1:
 - `RespondAsync` pairing
 - MassTransit `Init<T>` inside state-machine `PublishAsync` lambdas, which is not yet a dispatch site
 - CAP, Dapr and Kafka riders, which remain system entrypoints only
+
+## P2.2 Custom dependency and naming rules: done
+
+| Commit | Change |
+| --- | --- |
+| `4bdac3f` | `architectureRules` model, strict validation and JSON schema; plumbed into the CLI, MCP and diff analysis options |
+| `393fdfa` | Dependency rules: layer/project graph (transitive, shortest path), packages of reached projects, `using` directives and project `<Using>` items; namespace sources; scan cache key includes the rule set |
+| `28d8973` | Convention rules: name and namespace patterns for requests, commands, queries, handlers, notifications, notification handlers, validators and DbContexts, optionally scoped |
+| `7284561` | SARIF descriptors for custom rules (configured level + reason), `--strict`/SARIF/MCP integration tests, docs in `docs/configuration.md` |
+
+SARIF output already existed (`--sarif`); only the descriptor for unknown codes changed.
+
+Verified on jason-taylor/CleanArchitecture with six probe rules, identical in text and Roslyn mode: `Application` references EF Core directly and imports `Microsoft.EntityFrameworkCore` (true: the template's `IApplicationDbContext` exposes `DbSet<T>`), and `Web` references `Infrastructure` (true: composition root). No naming or namespace findings, which matches the template's conventions.
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| D14 | Rules are a new `architectureRules` array, with the rule kind inferred from its fields (`from`/`mustNotDependOn` vs `types`) rather than a `kind` property | One less field to get wrong; a rule that mixes both shapes is rejected with a specific message. |
+| D15 | Rule ids become check codes and may not clash with built-in codes; ids are case-insensitively unique | Findings then flow through baselines, SARIF, `--strict` and MCP filters without new plumbing, and a typo cannot shadow a built-in rule. |
+| D16 | Dependency evidence is project references, evaluated PackageReferences and written `using` directives; fully qualified names in code are not scanned | These are exact in both scanner modes; textual FQN matching would be noisy. The limit is documented. |
+| D17 | Project and package targets are transitive by default, and only unique project names are followed | Matches how NuGet and MSBuild flow references; follows the same ambiguity rule as the built-in layer checks. `"transitive": false` opts out. |
+| D18 | A trailing `.*` in a pattern also matches the bare prefix | Same meaning as ArchUnit's "reside in namespace or below"; avoids having to write two selectors. |
+| D19 | Custom rules are kept on `AnalysisResult` as an internal property | SARIF can describe them while the JSON report contract stays unchanged. |
