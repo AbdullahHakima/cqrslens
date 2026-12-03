@@ -1,0 +1,164 @@
+# Hardening pass — December 2026
+
+Branch `hardening/2026-12`, based on `02ab452` (main). Local commits only; nothing pushed.
+All times are Africa/Cairo (UTC+2). Written 2026-12-03.
+
+## 1. Baseline (before any change)
+
+| Item | Result |
+| --- | --- |
+| Build | `dotnet build -c Release -warnaserror`: 0 warnings, 0 errors (SDK 10.0.404) |
+| Tests | 1004 passed, 68 skipped, 0 failed (1072 total) |
+| Runtime note | The projects target `net8.0`. The CLI rolls forward to .NET 10, but the test host needs the .NET 8 runtime; on a machine with only .NET 10 the suite does not start. Installed 8.0.34 to run it. |
+
+After this pass: **1059 passed, 68 skipped, 0 failed (1127 total), 0 build warnings.** Each fix commit was checked twice: its new test fails without the fix, and the whole suite passes with it.
+
+## 2. Testbed
+
+The testbed is at `/workspace/cqrslens-testbed`. It is not committed. Each repo is a shallow clone, scanned with `--analysis text` and `--analysis roslyn` by `_harness/run.py`, which records exit code, time, peak memory and counts.
+
+| Repo | Commit | Why it is in the set |
+| --- | --- | --- |
+| jasontaylordev/CleanArchitecture (`jt-clean`) | cee5565745f8 | Reference Clean Architecture + MediatR |
+| ardalis/CleanArchitecture (`ardalis-clean`) | 72ff83b87816 | Template + sample, Aspire, several solutions in one repo |
+| dotnet/eShop (`eshop`) | f75cb1d7f56b | Microservices, gRPC, Aspire, `.slnx` / `.slnf` |
+| amantinband/clean-architecture (`amantin-clean`) | 582281115489 | Domain events through an event buffer |
+| kgrzybek/modular-monolith-with-ddd (`modmono`) | 91c8ef24b4cb | Large modular monolith, about 1,000 files |
+| evolutionary-architecture-by-example (`evo-arch`) | 441a7cd94d3a | Staged architecture evolution |
+| MassTransit sample (`masstransit-twitch`) | bc1e1a5240ce | Message consumers, no mediator |
+| oskardudycz/EventSourcing.NetCore (`eventsourcing`) | 41dbe2802ad6 | Event sourcing, 2,000 files |
+| Todo API (`todoapi`) | 307a1eadbbd7 | Minimal API, no CQRS |
+| dotnet-architecture/eShopOnWeb (`eshoponweb`) | 4da8212117e8 | Classic layered app |
+| eShopModernizing (`eshop-modernizing`) | 63bc9ec4414d | **Legacy non-SDK csproj**, WCF, WinForms, .NET Framework |
+| jbogard/MediatR (`mediatr-lib`) | 1fad4c7a35c8 | The library itself, plus test fixtures |
+| martinothamar/Mediator (`mediator-sg`) | 8b87a0ed7474 | Source generator, linked `common/*.cs`, `#if` |
+| OrchardCMS/OrchardCore (`orchardcore`) | 2050870ca0f6 | Scale: 267 projects, 6,739 files |
+| abpframework/abp (`abp`) | 7658b3b3b3a5 | Scale: 712 projects, 8,569 files |
+| `edge/` (hand-made) | — | empty folder; folder with no csproj; broken csproj; UTF-16 file; old-style csproj with explicit/linked/excluded Compile items; multi-target project with conditional reference; path with Arabic characters and spaces; CRLF; Central Package Management; Directory.Build.props; global usings; partial classes; block and nested namespaces; record struct; generic and multi-interface handlers; `#if NEVER`; primary constructor; `Shop.slnx` |
+
+Every CLI command was run against the testbed, with outputs kept in `_cmd/`. The MCP server was checked over stdio with `_harness/mcp_probe.py`, covering initialize, all 14 tools, 3 prompts, error codes and path-traversal rejection.
+
+### Final numbers (run5, all fixes applied)
+
+Every scan exited 0. The table shows text mode, then Roslyn mode.
+
+| Repo | Time (s) | Peak RSS (MB) | Requests | Errors | Warnings | Unresolved dispatches |
+| --- | --- | --- | --- | --- | --- | --- |
+| abp | 6.3 / 18.5 | 307 / 681 | 0 / 0 | 0 / 0 | 4 / 4 | 0 / 0 |
+| orchardcore | 4.2 / 12.6 | 306 / 623 | 0 / 0 | 0 / 0 | 1 / 1 | 0 / 0 |
+| modmono | 1.4 / 3.0 | 150 / 286 | 105 / 105 | 0 / 0 | 204 / 204 | 26 / 26 |
+| mediator-sg | 3.7 / 15.4 | 225 / 670 | 82 / 82 | 6 / 6 | 14 / 14 | 36 / 36 |
+| mediatr-lib | 0.9 / 2.3 | 92 / 248 | 64 / 64 | 0 / 0 | 6 / 6 | 12 / 12 |
+| ardalis-clean | 0.8 / 2.3 | 100 / 261 | 23 / 23 | 0 / 0 | 34 / 34 | 0 / 0 |
+| amantin-clean | 0.7 / 1.5 | 74 / 210 | 12 / 12 | 0 / 0 | 3 / 3 | 4 / 4 |
+| jt-clean | 0.7 / 1.4 | 71 / 195 | 11 / 11 | 0 / 0 | 5 / 5 | 3 / 3 |
+| eventsourcing | 2.0 / 6.0 | 176 / 366 | 9 / 9 | 0 / 0 | 7 / 7 | 240 / 240 |
+| eshop | 1.2 / 2.7 | 134 / 278 | 8 / 8 | 0 / 0 | 5 / 5 | 11 / 11 |
+| evo-arch | 0.9 / 2.4 | 145 / 276 | 6 / 6 | 0 / 0 | 32 / **33** | 9 / 9 |
+
+Text/Roslyn deltas that remain (see R6): evo-arch warnings 32 vs 33; mediator-sg handlers 78 vs 76; mediatr-lib diagnostics 6 vs 0; jt-clean diagnostics 0 vs 1.
+
+## 3. Bugs
+
+The testbed column gives the measured effect.
+
+| ID | Severity | Bug and repro | Status |
+| --- | --- | --- | --- |
+| B1 | High | Request/notification hygiene checks counted test-project doubles. A fake handler in a test project raised **MultipleHandlers errors**, and a production request handled only by a test double looked handled. Seen in mediatr-lib, mediator-sg and amantin-clean (`--strict` failed on test fixtures). | **Fixed** `3ade680`. Test handlers are ignored for MultipleHandlers. A production request with only test handlers gets MissingHandler with "no production handler". amantin errors went from 3 to 0. |
+| B2 | High | Domain events raised through an event buffer (`_domainEvents.Add(e)`, `RegisterDomainEvent(e)`) were not treated as publishes. That produced false **UnpublishedNotification** warnings, and evo-arch text mode found 9 notifications where Roslyn found 14. | **Fixed** `6b2c699`. evo-arch is now 14 = 14, and its diagnostics fell from 42 to 2. |
+| B3 | Medium | In text mode, a relative `using Foo.Bar;` inside `namespace Company.App` was not resolved against ancestor namespaces (the C# lookup rule). The result was unresolved contracts and dispatches. | **Fixed** `f197bdc`. jt-clean unresolved dispatches went from 8 to 3. |
+| B4 | Low | "Ambiguous request base" infos were raised for every ambiguous base type, not just request-shaped ones, and the message said the literal word "base" instead of naming the type. | **Fixed** `95f0234` |
+| B5 | Medium | Class libraries that contain an `IHostedService` were profiled as **Worker hosts**. That inflated the service count and labelled single apps "Microservices" (amantin-clean). | **Fixed** `263b4f3`. A Worker must be an executable host (OutputType Exe, Web/Worker SDK, Functions, or a host builder in Program). |
+| B6 | High (usability) | `cqrslens MyApp.sln` failed with "path not found", although passing a solution file is the natural .NET invocation. Repos with several solutions (ardalis, eShop `.slnx` / `.slnf`) could not be scanned one solution at a time. | **Fixed** `f2620ae`. `.sln`, `.slnx`, `.slnf` and `.csproj` are accepted and the scan is limited to the listed projects. Missing projects raise a `ProjectNotFound` diagnostic, and strict checks fail closed on it. |
+| B7 | Medium | `#if` handling. Text mode scanned every branch of `#if SYMBOL`, so `#if NEVER` types gave **false MissingHandler errors**. mediator-sg showed **682 text vs 82 Roslyn requests** because of one `#if Mediator_Large_Project` file. Roslyn mode had the opposite problem: it defined no symbols, so code under `#if DEBUG` or `#if NET8_0_OR_GREATER` was silently dropped. | **Fixed** `e142f72`. Both modes now see the default Debug build (see D5). mediator-sg is now 82 = 82, and abp DbContexts went from 85 / 83 to 84 = 84. |
+| B8 | Medium | A legacy non-SDK csproj compiles only its `<Compile Include>` items, but every `.cs` file under the folder was scanned. Stale excluded files gave false findings. eshop-modernizing has 9 such files: 7 in eShopWinForms and 1 in each WCF service. Linked files outside every project folder (`..\Shared\X.cs`) got no project. | **Fixed** `ad66e9c`. This also covers `EnableDefaultCompileItems=false`. Skipped files are summarised in an info `SourceNotCompiled` diagnostic. |
+| B10 | Medium | A dispatch argument was resolved against a class-wide variable map, which drops names declared in two methods. `var cmd = …; Send(cmd)` in two methods became unresolved. | **Fixed** `8ff3590`. The enclosing member's scope is checked first. |
+| B11 | Low (usability) | `--focus DoesNotExist` gave an unfocused report with no warning. `--impact` and `--draft-slice` with a typo gave a bare `not_found`. | **Fixed** `ddb6dc7`. A stderr warning lists the closest names (role suffixes such as Command/Query are ignored), and draft `candidates` are filled in. Exit codes are unchanged (D7). |
+| B9 | Gap | MassTransit / NServiceBus consumers and request clients are not modelled as CQRS handlers. masstransit-twitch shows 0 requests, although its consumers do appear as system entrypoints and as broker tech. | Remaining → R1 |
+| B12 | Low | MCP tools accept only folder paths, not solution files, so the CLI and MCP differ. | Remaining → R4 |
+| B13 | Low | Style detection still reports "Microservices" for an Aspire AppHost plus one web app (ardalis), and for repos that contain several independent solutions. | Remaining → R5. Partly mitigated by scanning a single `.sln` (B6). |
+| B14 | Low | The existing competitive doc says "13 MCP tools" and "zero text/Roslyn parity deltas". The server exposes 14 tools, and the testbed found deltas: large before this pass, small now (R6). | Remaining → R7 (docs) |
+
+No crashes, hangs or unhandled exceptions were seen on any repo or edge fixture. All of these were handled correctly: spaces, Arabic paths, CRLF, UTF-16, broken csproj, CPM, global usings, partial classes, primary-constructor dispatch, record struct and multi-interface handlers.
+
+## 4. Decisions made without the owner (and why)
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| D1 | Test-project handlers do not count for MultipleHandlers, but a production request whose only handlers are in tests is still MissingHandler. | Test doubles are not production wiring. Hiding the finding entirely would mask a real gap. |
+| D2 | Event-buffer publish detection uses receivers ending in `Events` (`Add` / `Enqueue` / `Push`) plus `Register/Publish/EnqueueDomainEvent`. | Covers the common DDD base-entity patterns seen in 3 repos. Narrow enough to avoid matching arbitrary lists. |
+| D3 | A solution-file scan roots at the common directory of the solution and its projects, and reads `.cqrslens.json` from the solution's folder. Projects listed but missing on disk raise `ProjectNotFound`, which disables strict checks. | Fail-closed is a project value: a partial model must never look clean. |
+| D4 | Legacy or explicit-items projects: unlisted files are skipped (with an info diagnostic). A linked file is attributed to its linking project only when no project folder already contains it. With several linkers, the first project by name wins. | Matches what MSBuild compiles, keeps the result deterministic, and avoids double counting. The info diagnostic keeps it transparent. |
+| D5 | Conditional compilation models the **default `dotnet build` (Debug)**. Defined symbols are DEBUG, TRACE, the implicit TFM symbols of **all** declared TFMs (a union for multi-targeting), literal `DefineConstants` outside Release-only groups, and file-level `#define` / `#undef`. `$(Var)` references are ignored (empty by default, as in MSBuild). A group whose deciding condition is unknown is left as written. Framework symbols are unknown when no TFM was read, and files outside any project are not touched. Unbalanced directives leave the file untouched. Inactive text is blanked in place. | This is what a developer gets from a plain build. It fixes both modes, and blanking keeps line and column positions exact for every report link. The union for multi-targeting can keep both arms of `#if NET8_0 … #else`, which matches the old behaviour and does not lose code. |
+| D6 | Unknown-condition groups keep the old behaviour: text scans all branches, while Roslyn treats undefined symbols as false. | Blanking an unknown group could leave unbalanced braces and break the Roslyn parse. This is rare after D5, and the deltas are recorded. |
+| D7 | `not_found` for `--impact` / `--draft-slice` keeps exit code 0 and gains stderr hints and candidates. | Changing exit codes breaks existing scripts and CI. The JSON already carries the status. |
+| D8 | MassTransit consumer modelling (R1) was not started in this pass. | It is a feature with a new data model and rules, not a bug fix, and it needs a design. Starting it at the end of a hardening pass risks a half-done model. |
+
+## 5. Competitive gap matrix
+
+This builds on `docs/competitive-analysis-and-security-audit.md`. Web facts were checked on 2026-12-03:
+
+- **NDepend** 2027.1 (Nov 2026): AI fix issues, test code analysed, SARIF/JSON export, .NET 11. The open-source NDepend.MCP.Server was released on 2026-02-26, so "NDepend has no MCP" is **no longer true**.
+- **ArchUnitNET**: 0.13.5 (2026-10-26).
+- **NetArchTest.Rules**: 1.3.2, unchanged since 2021. The eNhancedEdition fork is at 1.4.5 (2025-06).
+- **DependenSee**: project and package graph only.
+- **Pretty Good UML** (VS Code): Roslyn-based MediatR/Mediator endpoint sequence diagrams with failure paths, plus git-change diagrams.
+
+Key: ✅ yes · ◐ partial · ❌ no. "CqrsLens" means this branch.
+
+| Need of a .NET developer | CqrsLens | NDepend | ArchUnitNET / NetArchTest | SonarQube / Roslyn analyzers | Structurizr / C4 | DependenSee | Pretty Good UML |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Works without building | ✅ | ❌ (assemblies) | ❌ (assemblies) | ❌ (MSBuild) | n/a | ✅ | ❌ (compiler load) |
+| Scan by `.sln` / `.slnx` / `.slnf` / `.csproj` | ✅ (B6) | ✅ | n/a | ✅ | n/a | ❌ (folder) | ✅ |
+| Legacy csproj and `#if` correctness | ✅ (B7, B8) | ✅ | ✅ | ✅ | n/a | ◐ | ✅ |
+| CQRS slice map (entrypoint → request → validator → behaviours → handler → DbContext/events) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ◐ (sequence per endpoint) |
+| Message-bus consumers (MassTransit, NServiceBus, Wolverine, Brighter) as slices | ◐ (Wolverine; others are entrypoints only) **gap R1** | ❌ | ❌ | ❌ | manual | ❌ | ❌ |
+| Layer and project dependency rules, cycles | ✅ | ✅ | ✅ | ◐ | manual | ◐ (graph only) | ◐ |
+| Custom type-level rules (naming, attributes, "X must not use Y") | ◐ (layer rules plus config) **gap R2** | ✅ (CQLinq) | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Code metrics (complexity, maintainability, coupling per type) | ◐ (project Ca/Ce/I in proposals) **gap R3** | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| Exception / failure paths per endpoint | ❌ **gap R8** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Git-change view ("what did this PR change in the architecture") | ✅ (`--diff` snapshot, PR markdown) | ✅ (baseline trend) | ❌ | ✅ (new code) | ❌ | ❌ | ✅ |
+| Hotspots (git churn × complexity, CodeMaat style) | ❌ **gap R9** | ◐ | ❌ | ◐ | ❌ | ❌ | ❌ |
+| SARIF / CI gate | ✅ (SARIF, `--strict`, baseline, action.yml) | ✅ | ✅ (test failures) | ✅ | ❌ | ❌ | ❌ |
+| MCP server for AI agents | ✅ (14 tools, 3 prompts, fail-closed claims) | ✅ (since 2026-02) | ❌ | ◐ | ◐ | ❌ | ❌ |
+| Pre-implementation modelling (proposal overlay, slice-design spec, TDD phase gate) | ✅ | ❌ | ❌ | ❌ | ◐ (diagrams only) | ❌ | ❌ |
+| C4 / system view of a distributed solution | ✅ (system map, Aspire/compose) | ◐ | ❌ | ❌ | ✅ (authored) | ❌ | ◐ (component) |
+| IDE integration | ❌ **gap R10** | ✅ (VS) | via tests | ✅ | ❌ | ❌ | ✅ (VS Code) |
+| Cost | Free | Commercial | Free | Free / commercial | Free / commercial | Free | Free |
+
+**Honest position.** No other tool combines a build-free CQRS slice model, pre-implementation modelling and fail-closed MCP answers. The biggest gaps are:
+
+- message-bus consumers as slices (R1)
+- custom type-level rules (R2)
+- type-level metrics (R3)
+- failure paths per endpoint (R8)
+- IDE presence (R10)
+
+NDepend having an MCP server removes the "only MCP tool" argument. The argument that remains is CQRS-specific, build-free and fail-closed.
+
+## 6. Roadmap (small tasks, highest impact first)
+
+| ID | Task | Status / reason |
+| --- | --- | --- |
+| — | B1–B8, B10, B11 | **Done** (commits above) |
+| R1 | Model MassTransit `IConsumer<T>`, NServiceBus `IHandleMessages<T>` and Brighter `RequestHandler<T>` as handlers. `IRequestClient<T>` / `Send` / `Publish` become dispatch edges. Add MissingConsumer / UnpublishedMessage checks. Split into 4 commits: shapes, flow edges, checks, report wiring. | **Proposed.** Feature work that needs a data-model design (D8). Highest-impact remaining item for distributed .NET teams. |
+| R2 | Rules in `.cqrslens.json`: `forbid` / `require` dependencies by namespace or type glob, naming rules for requests/handlers, and "handlers must be internal/sealed". | **Proposed.** Closes the ArchUnitNET/NetArchTest gap without needing a build. |
+| R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Proposed.** Roslyn syntax only, no build. |
+| R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Proposed.** Touches the security path guard, so it should be reviewed on its own (not rushed into this pass). Workaround: pass the folder. |
+| R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Proposed.** A heuristic change that needs labelled samples to avoid swinging the other way. |
+| R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Proposed.** Each needs a root-cause investigation; all are small. |
+| R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
+| R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Proposed** |
+| R9 | `--hotspots`: git churn × handler size per slice. | **Proposed** |
+| R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
+| R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Proposed.** Changes the supported test matrix; owner's call. |
+| R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Proposed.** Rare (linked files only); fix by routing through `CompileItemOwnership`. |
+
+## 7. How to reproduce
+
+```bash
+cd /workspace/cqrslens-testbed
+bash _harness/fullcheck.sh            # Release build with -warnaserror plus the full test suite
+python3 _harness/run.py eshop abp     # text and Roslyn scans, results in _out/, one JSON line per run
+python3 _harness/mcp_probe.py <root>  # MCP stdio smoke test
+```
