@@ -20,6 +20,19 @@ internal sealed class SourceWorkspace {
         var files = CsprojParser.FindSourceFiles(root).Where(file => pathFilter.IsIncluded(
                 Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/')) &&
                 (projectScopeFilter is null || projectScopeFilter(file))).ToList();
+        var ownership = new CompileItemOwnership(result.Projects);
+        var owners = new Dictionary<string, string?>(PathComparer.Ordinal);
+        var notCompiled = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        files = files.Where(file => {
+            if (ownership.TryResolve(file, out var owner)) { owners[file] = owner?.Name; return true; }
+            var dirOwner = ProjectLocator.FindOwningProject(result.Projects, file)?.Name ?? "";
+            notCompiled[dirOwner] = notCompiled.GetValueOrDefault(dirOwner) + 1;
+            return false;
+        }).ToList();
+        foreach (var (project, count) in notCompiled.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+            result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.SourceNotCompiledCode, AnalysisDiagnosticSeverity.Info,
+                $"{count} source file(s) under `{project}` are not listed in its <Compile> items, so the project does not build them; they were not scanned.",
+                null, project));
         result.DiscoveredFileCount = files.Count;
         // `files` is already sorted OrdinalIgnoreCase by FindSourceFiles; indexed arrays
         // preserve that exact order across Parallel.For without ConcurrentBag or re-sorting.
@@ -29,7 +42,7 @@ internal sealed class SourceWorkspace {
         Parallel.For(0, files.Count, i => {
             var path = files[i];
             try {
-                var project = ProjectLocator.FindOwningProject(result.Projects, path)?.Name;
+                var project = owners[path];
                 if (reusedSlots is not null && tryReuse!(path, project) is { } cached) {
                     reusedSlots[i] = cached;
                     return;

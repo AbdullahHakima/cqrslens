@@ -78,7 +78,11 @@ internal static class MsBuildProjectLoader {
             var doc = LoadDocumentCached(xmlPath, docCache);
             if (doc is null) return;
             var xmlDir = Path.GetDirectoryName(xmlPath) ?? info.DirectoryPath;
-            if (isCsproj && doc.Root is { } rootEl) AppendSdk(info, rootEl.Attribute("Sdk")?.Value?.Trim());
+            if (isCsproj && doc.Root is { } rootEl) {
+                AppendSdk(info, rootEl.Attribute("Sdk")?.Value?.Trim());
+                info.IsLegacyFormat = rootEl.Name.NamespaceName.EndsWith("/developer/msbuild/2003", StringComparison.OrdinalIgnoreCase) &&
+                                      rootEl.Attribute("Sdk") is null;
+            }
             foreach (var el in doc.Descendants()) {
                 switch (el.Name.LocalName) {
                     case "Sdk": {
@@ -128,6 +132,22 @@ internal static class MsBuildProjectLoader {
                                 var conditional = new ConditionalProjectReference(effectiveInclude, condition);
                                 if (!info.ConditionalReferences.Contains(conditional)) info.ConditionalReferences.Add(conditional);
                             } else { info.ReferenceIncludes.Add(effectiveInclude); }
+                        }
+                        break;
+                    }
+                    case "EnableDefaultCompileItems": {
+                        if (string.Equals(el.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase)) info.EnableDefaultCompileItems = false;
+                        else if (string.Equals(el.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)) info.EnableDefaultCompileItems = true;
+                        break;
+                    }
+                    case "Compile": {
+                        // Relative item paths resolve against the project directory, also when written in Directory.Build.props.
+                        var rawCompile = el.Attribute("Include")?.Value;
+                        if (string.IsNullOrWhiteSpace(rawCompile) || rawCompile.Contains('$', StringComparison.Ordinal)) break;
+                        foreach (var raw in rawCompile.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+                            if (!raw.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !raw.EndsWith('*')) continue;
+                            var absolute = CompileItemOwnership.NormalizeAbsolute(info.DirectoryPath, raw);
+                            if (absolute is not null && !info.CompileIncludes.Contains(absolute, StringComparer.OrdinalIgnoreCase)) info.CompileIncludes.Add(absolute);
                         }
                         break;
                     }

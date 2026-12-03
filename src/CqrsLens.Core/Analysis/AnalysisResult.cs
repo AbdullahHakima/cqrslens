@@ -120,6 +120,9 @@ public sealed class AnalysisResult {
         d.Code is SourceFileSkippedCode or RoslynScanFailureCode or
             RoslynUnresolvedContractsCode or AmbiguousLinkCode or ProjectNotFoundCode);
 
+    /// <summary>Source files that sit in a project folder but are not compiled by it (legacy explicit &lt;Compile&gt; lists). Informational.</summary>
+    public const string SourceNotCompiledCode = "SourceNotCompiled";
+
     /// <summary>A project listed by the scanned solution does not exist on disk, so its shapes are missing from the model.</summary>
     public const string ProjectNotFoundCode = "ProjectNotFound";
     public const string SourceFileSkippedCode = "SourceFileSkipped"; public const string RoslynScanFailureCode = "RoslynScanFailure";

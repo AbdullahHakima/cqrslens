@@ -138,8 +138,8 @@ public static class Analyzer {
     /// under the root, so files of an unlisted nested project are not credited to a listed parent) is in scope.</summary>
     private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options) {
         if (options.ProjectScope is not { } scope) return null;
-        var allProjects = CsprojParser.LoadProjects(root);
-        return file => ProjectLocator.FindOwningProject(allProjects, file) is { } owner && scope.Contains(Path.GetFullPath(owner.FilePath));
+        var ownership = new CompileItemOwnership(CsprojParser.LoadProjects(root));
+        return file => ownership.TryResolve(file, out var owner) && owner is not null && scope.Contains(Path.GetFullPath(owner.FilePath));
     }
     private static void RecordSkippedSourceDiagnostics(string root, AnalysisResult result) {
         foreach (var skipped in result.SkippedFiles) {

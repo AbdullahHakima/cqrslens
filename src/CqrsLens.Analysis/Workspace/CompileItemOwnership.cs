@@ -1,0 +1,67 @@
+namespace CqrsLens;
+
+/// <summary>
+/// Decides which project compiles a source file. Directory containment is the default (SDK-style projects compile
+/// every <c>*.cs</c> below them), refined by explicit <c>&lt;Compile Include&gt;</c> items: a legacy (MSBuild 2003)
+/// project, or one with <c>EnableDefaultCompileItems=false</c>, compiles only the files it lists, and a linked item (<c>..\Shared\X.cs</c>) gives an otherwise
+/// unowned file to the project that links it.
+/// </summary>
+internal sealed class CompileItemOwnership {
+    private readonly IReadOnlyList<ProjectInfo> _projects;
+    private readonly List<(ProjectInfo Project, string[] Exact, GlobPattern[] Globs)> _withItems;
+
+    public CompileItemOwnership(IReadOnlyList<ProjectInfo> projects) {
+        _projects = projects;
+        _withItems = projects.Where(p => p.CompileIncludes.Count > 0)
+            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.FilePath, StringComparer.OrdinalIgnoreCase)
+            .Select(p => (p, p.CompileIncludes.Where(i => !IsGlob(i)).ToArray(), p.CompileIncludes.Where(IsGlob).Select(TryGlob).OfType<GlobPattern>().ToArray()))
+            .ToList();
+    }
+
+    /// <summary>Returns false when the file is not compiled by any project (it sits in a legacy project that does not list it).</summary>
+    public bool TryResolve(string file, out ProjectInfo? owner) {
+        owner = ProjectLocator.FindOwningProject(_projects, file);
+        if (_withItems.Count == 0) return true;
+        var normalized = GlobPattern.Normalize(Path.GetFullPath(file));
+        if (owner is { } explicitOwner && CompilesOnlyListedItems(explicitOwner)) {
+            if (Lists(explicitOwner, normalized)) return true;
+            owner = FirstLinking(normalized);
+            return owner is not null;
+        }
+        owner ??= FirstLinking(normalized);
+        return true;
+    }
+
+    private static bool CompilesOnlyListedItems(ProjectInfo project)
+        => project.CompileIncludes.Count > 0 && (project.IsLegacyFormat || !project.EnableDefaultCompileItems);
+
+    internal static string? NormalizeAbsolute(string projectDirectory, string include) {
+        try {
+            var native = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+            if (!IsGlob(native)) return GlobPattern.Normalize(Path.GetFullPath(Path.Combine(projectDirectory, native)));
+            // Resolve the fixed prefix only; keep wildcard segments for matching.
+            var firstWildcard = native.IndexOfAny(['*', '?']);
+            var cut = native.LastIndexOf(Path.DirectorySeparatorChar, Math.Max(0, firstWildcard));
+            var prefix = cut < 0 ? projectDirectory : Path.GetFullPath(Path.Combine(projectDirectory, native[..cut]));
+            var rest = cut < 0 ? native : native[(cut + 1)..];
+            return GlobPattern.Normalize(prefix) + "/" + rest.Replace(Path.DirectorySeparatorChar, '/');
+        } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    private bool Lists(ProjectInfo project, string normalized) {
+        foreach (var (p, exact, globs) in _withItems) {
+            if (!ReferenceEquals(p, project)) continue;
+            return exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || globs.Any(g => g.IsMatch(normalized));
+        }
+        return false;
+    }
+
+    private ProjectInfo? FirstLinking(string normalized) {
+        foreach (var (p, exact, globs) in _withItems)
+            if (exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || globs.Any(g => g.IsMatch(normalized))) return p;
+        return null;
+    }
+
+    private static bool IsGlob(string value) => value.IndexOfAny(['*', '?']) >= 0;
+    private static GlobPattern? TryGlob(string pattern) { try { return new GlobPattern(pattern); } catch (ArgumentException) { return null; } }
+}

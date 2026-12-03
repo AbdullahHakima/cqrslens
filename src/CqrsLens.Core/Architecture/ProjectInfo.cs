@@ -21,4 +21,10 @@ public sealed class ProjectInfo {
     public string? Sdk { get; set; }
     // Evaluated <OutputType> property (for example Exe, WinExe, Library).
     public string? OutputType { get; set; }
+    // True for a pre-SDK (MSBuild 2003 namespace) project, which compiles only the files its <Compile> items list.
+    public bool IsLegacyFormat { get; set; }
+    // False when <EnableDefaultCompileItems> is false, so an SDK-style project also compiles only its listed items.
+    public bool EnableDefaultCompileItems { get; set; } = true;
+    // <Compile Include> items as absolute '/'-separated paths or globs, resolved against the project directory.
+    public List<string> CompileIncludes { get; } = new();
 }
