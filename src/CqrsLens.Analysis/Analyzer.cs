@@ -99,6 +99,7 @@ public static class Analyzer {
         phases.Record("Service profiles");
         ServiceProfileBuilder.DetectArchitectureStyles(systemContext);
         phases.Record("Architecture styles");
+        result.ArchitectureRules = options.ArchitectureRules;
         result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
             ArchitectureChecker.RunChecks(result).Concat(CustomRuleChecker.Run(result, parsedFiles, options.ArchitectureRules)), options.RuleSeverities));
         phases.Record("Architecture checks");

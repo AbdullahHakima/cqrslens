@@ -55,6 +55,7 @@ unknown key or invalid value fails with exit code `1` instead of being ignored.
 | `exclude` | Root-relative globs removed after `include`. |
 | `layers` | Project-name to layer overrides; they replace the naming/folder classifier and feed the layer checks. |
 | `rules` | Per-rule severity: `off`, `warning`, or `error`. |
+| `architectureRules` | Your own dependency and naming rules; see [Custom architecture rules](#custom-architecture-rules). |
 
 Glob patterns use `/` separators and are matched case-insensitively:
 
@@ -82,6 +83,72 @@ For example, `**/Generated/**` excludes generated source in every folder, while
 Turning a rule `off` removes its findings from the report and from `--strict`
 evaluation. Promoting a rule to `error` makes `--strict` fail when that finding
 exists.
+
+## Custom architecture rules
+
+`architectureRules` adds project-specific rules on top of the built-in checks.
+Each finding uses the rule `id` as its check code, so it appears in the
+Markdown/HTML/JSON reports, SARIF (with the configured level and the `because`
+text as the rule description), baselines, MCP `check_architecture`, and
+`--strict` (only `"severity": "error"` rules fail it).
+
+```json
+{
+  "architectureRules": [
+    {
+      "id": "domain-is-pure",
+      "from": ["layer:Domain"],
+      "mustNotDependOn": ["layer:Infrastructure", "package:Microsoft.EntityFrameworkCore*"],
+      "severity": "error",
+      "because": "The domain model must not know about persistence."
+    },
+    { "id": "handlers-named", "types": "handlers", "nameMatches": "*Handler" },
+    { "id": "commands-home", "types": "commands", "namespaceMatches": "*.Commands", "in": ["project:*.Application"] }
+  ]
+}
+```
+
+Common fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Required. 1-100 letters, digits, `-`, `_` or `.`; unique; must not equal a built-in rule code. |
+| `severity` | `warning` (default) or `error`. |
+| `because` | Optional reason, appended to each finding as `Reason: ...`. |
+
+**Dependency rules** (`from` + `mustNotDependOn`) use selectors written
+`kind:pattern`:
+
+| Selector | In `from` | In `mustNotDependOn` | Evidence |
+| --- | --- | --- | --- |
+| `layer:Domain` | yes | yes | Project layer (classifier or `layers` overrides). |
+| `project:*.Infrastructure` | yes | yes | Project name. |
+| `package:Microsoft.EntityFrameworkCore*` | no | yes | Evaluated `PackageReference` items. |
+| `namespace:Shop.Infrastructure.*` | yes | yes | Written `using` directives and project `<Using>` items. |
+
+- Project and package targets follow project references transitively by
+  default; the finding names the shortest reference path. Set
+  `"transitive": false` to check direct references only. Projects whose name
+  is shared by several `.csproj` files are not followed (the same rule the
+  built-in layer checks use).
+- A `namespace:` source selects files by the namespaces they declare and can
+  only be checked against `namespace:` targets. Imports of the source
+  namespace itself are ignored.
+- Namespace evidence is the `using` directives as written (comments and
+  strings are ignored). Fully qualified names in code without a `using` are
+  not detected.
+
+**Convention rules** (`types` + `nameMatches` and/or `namespaceMatches`) check
+discovered shapes. `types` is one of `requests`, `commands`, `queries`,
+`handlers`, `notifications`, `notificationHandlers`, `validators` or
+`dbContexts`. `commands` and `queries` are requests whose kind is Command or
+Query (by name suffix or explicit marker). The optional `in` list limits the
+rule to `layer:`, `project:` or `namespace:` selectors.
+
+Patterns: `*` matches any characters (dots included) and `?` matches one.
+A trailing `.*` also matches the bare prefix, so `Shop.Domain.*` covers
+`Shop.Domain` and everything below it. Layer, project and package names match
+case-insensitively; type names and namespaces match case-sensitively.
 
 ## Projects and source filtering
 

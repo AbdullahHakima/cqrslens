@@ -78,6 +78,9 @@ public sealed class AnalysisResult {
     internal bool FlowAnalyzed { get; set; }
     public List<CheckFinding> Checks { get; } = new();
 
+    /// <summary>User-defined rules evaluated for <see cref="Checks"/>, so reports can describe their codes. Internal so JSON contracts stay unchanged.</summary>
+    internal IReadOnlyList<ArchitectureRule> ArchitectureRules { get; set; } = [];
+
     /// <summary>True when checks were compared with a baseline file.</summary>
     public bool BaselineApplied { get; set; }
 
