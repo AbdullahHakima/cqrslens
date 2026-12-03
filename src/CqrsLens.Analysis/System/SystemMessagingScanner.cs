@@ -383,7 +383,7 @@ internal static partial class SystemMessagingScanner {
         }
         return map;
     }
-    private static (int Start, int End) FindLocalScopeBounds(string code, SourceMask mask, CSharpScanner.ClassDecl? decl, int index) {
+    internal static (int Start, int End) FindLocalScopeBounds(string code, SourceMask mask, CSharpScanner.ClassDecl? decl, int index) {
         if (decl is null) return (0, code.Length);
         var bodyEnd = Math.Min(code.Length, decl.BodySpan.End);
         var openBrace = code.IndexOf('{', decl.BodySpan.Start);

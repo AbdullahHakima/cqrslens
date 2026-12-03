@@ -174,7 +174,15 @@ internal static partial class FlowAnalyzer {
         var isTest = file.ProjectName is not null && ctx.TestProjects.Contains(file.ProjectName);
         var locationIndex = isDomainEventCall ? match.Groups["method"].Index : match.Index;
         var location = SourceLocation.Create(file.Path, ctx.Result.RootPath, file.Code, locationIndex);
-        var argType = TypeFromArgument(ExtractFirstArgument(file.Code, mask, openParen + 1), receiverTypes);
+        // Locals and parameters shadow fields, and sibling members often reuse a name with different
+        // types (`command` in every controller action), so resolve against the enclosing member first.
+        Dictionary<string, string>? memberScope = null;
+        Dictionary<string, string> MemberScope() {
+            if (memberScope is not null) return memberScope;
+            var (start, end) = SystemMessagingScanner.FindLocalScopeBounds(file.Code, mask, decl, locationIndex);
+            return memberScope = SystemMessagingScanner.BuildScopeVariableMap(file.Code, mask, start, Math.Min(end, bodyEnd), baseMembers: null);
+        }
+        var argType = TypeFromArgument(ExtractFirstArgument(file.Code, mask, openParen + 1), receiverTypes, MemberScope);
         if (TryResolveAndRecord(ctx, genericType, decl, imports, file, isTest, location, publishLike)) return;
         if (TryResolveAndRecord(ctx, argType, decl, imports, file, isTest, location, publishLike)) return;
         if (isDomainEventCall) return;
@@ -212,12 +220,17 @@ internal static partial class FlowAnalyzer {
         }
         return true;
     }
-    private static string? TypeFromArgument(string argument, Dictionary<string, string> receiverTypes) {
+    private static string? TypeFromArgument(string argument, Dictionary<string, string> receiverTypes, Func<Dictionary<string, string>> memberScope) {
         var arg = argument.Trim();
         if (arg.Length == 0) return null;
         try {
             var created = LeadingObjectCreationRegex().Match(arg);
             if (created.Success) return created.Groups["type"].Value;
+            if (SimpleIdentifierRegex().IsMatch(arg) && !arg.Contains('.')) {
+                var name = arg.TrimStart('@');
+                if (memberScope().TryGetValue(name, out var local) && local.Length > 0) return local;
+                return receiverTypes.TryGetValue(name, out var declared) && declared.Length > 0 ? declared : null;
+            }
             if (SimpleIdentifierRegex().IsMatch(arg)) {
                 var name = arg.TrimStart('@');
                 return receiverTypes.TryGetValue(name, out var declared) && declared.Length > 0 ? declared : null;
