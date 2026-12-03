@@ -4,17 +4,26 @@ namespace CqrsLens;
 /// Decides which project compiles a source file. Directory containment is the default (SDK-style projects compile
 /// every <c>*.cs</c> below them), refined by explicit <c>&lt;Compile Include&gt;</c> items: a legacy (MSBuild 2003)
 /// project, or one with <c>EnableDefaultCompileItems=false</c>, compiles only the files it lists, and a linked item (<c>..\Shared\X.cs</c>) gives an otherwise
-/// unowned file to the project that links it.
+/// unowned file to the project that links it. A <c>&lt;Compile Remove&gt;</c> item that the project does not re-include takes the
+/// file away from its directory owner (test resources, snapshots, templates), so it is reported as not compiled.
 /// </summary>
 internal sealed class CompileItemOwnership {
     private readonly IReadOnlyList<ProjectInfo> _projects;
-    private readonly List<(ProjectInfo Project, string[] Exact, GlobPattern[] Globs)> _withItems;
+    private readonly List<(ProjectInfo Project, ItemSet Includes, ItemSet Removes)> _withItems;
+
+    private sealed record ItemSet(string[] Exact, GlobPattern[] Globs) {
+        public static ItemSet From(IEnumerable<string> items) {
+            var list = items.ToList();
+            return new ItemSet(list.Where(i => !IsGlob(i)).ToArray(), list.Where(IsGlob).Select(TryGlob).OfType<GlobPattern>().ToArray());
+        }
+        public bool Matches(string normalized) => Exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || Globs.Any(g => g.IsMatch(normalized));
+    }
 
     public CompileItemOwnership(IReadOnlyList<ProjectInfo> projects) {
         _projects = projects;
-        _withItems = projects.Where(p => p.CompileIncludes.Count > 0)
+        _withItems = projects.Where(p => p.CompileIncludes.Count > 0 || p.CompileRemoves.Count > 0)
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.FilePath, StringComparer.OrdinalIgnoreCase)
-            .Select(p => (p, p.CompileIncludes.Where(i => !IsGlob(i)).ToArray(), p.CompileIncludes.Where(IsGlob).Select(TryGlob).OfType<GlobPattern>().ToArray()))
+            .Select(p => (p, ItemSet.From(p.CompileIncludes), ItemSet.From(p.CompileRemoves)))
             .ToList();
     }
 
@@ -25,6 +34,10 @@ internal sealed class CompileItemOwnership {
         var normalized = GlobPattern.Normalize(Path.GetFullPath(file));
         if (owner is { } explicitOwner && CompilesOnlyListedItems(explicitOwner)) {
             if (Lists(explicitOwner, normalized)) return true;
+            owner = FirstLinking(normalized);
+            return owner is not null;
+        }
+        if (owner is { } directoryOwner && Removes(directoryOwner, normalized) && !Lists(directoryOwner, normalized)) {
             owner = FirstLinking(normalized);
             return owner is not null;
         }
@@ -49,16 +62,20 @@ internal sealed class CompileItemOwnership {
     }
 
     private bool Lists(ProjectInfo project, string normalized) {
-        foreach (var (p, exact, globs) in _withItems) {
-            if (!ReferenceEquals(p, project)) continue;
-            return exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || globs.Any(g => g.IsMatch(normalized));
-        }
+        foreach (var (p, includes, _) in _withItems)
+            if (ReferenceEquals(p, project)) return includes.Matches(normalized);
+        return false;
+    }
+
+    private bool Removes(ProjectInfo project, string normalized) {
+        foreach (var (p, _, removes) in _withItems)
+            if (ReferenceEquals(p, project)) return removes.Matches(normalized);
         return false;
     }
 
     private ProjectInfo? FirstLinking(string normalized) {
-        foreach (var (p, exact, globs) in _withItems)
-            if (exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || globs.Any(g => g.IsMatch(normalized))) return p;
+        foreach (var (p, includes, _) in _withItems)
+            if (includes.Matches(normalized)) return p;
         return null;
     }
 
