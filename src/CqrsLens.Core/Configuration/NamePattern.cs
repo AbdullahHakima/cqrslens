@@ -4,7 +4,8 @@ namespace CqrsLens;
 
 /// <summary>
 /// A wildcard pattern for type, namespace, project, layer and package names. <c>*</c> matches any run of characters
-/// (dots included) and <c>?</c> one character; everything else is literal. Layer, project and package matching is
+/// (dots included) and <c>?</c> one character; everything else is literal. A trailing <c>.*</c> also matches the bare prefix,
+/// so <c>Shop.Domain.*</c> covers <c>Shop.Domain</c> and every namespace below it. Layer, project and package matching is
 /// case-insensitive; type and namespace matching is case-sensitive, like C#.
 /// </summary>
 public sealed class NamePattern {
@@ -12,7 +13,10 @@ public sealed class NamePattern {
     private readonly Regex _caseInsensitive;
     private NamePattern(string text) {
         Text = text;
-        var regex = "^" + string.Concat(text.Select(c => c switch { '*' => ".*", '?' => ".", _ => Regex.Escape(c.ToString()) })) + "$";
+        // "Ns.*" means "Ns or anything below it" (ArchUnit's ResideInNamespaceOrBelow), so the bare prefix matches too.
+        var orBelow = text.Length > 2 && text.EndsWith(".*", StringComparison.Ordinal);
+        var body = orBelow ? text[..^2] : text;
+        var regex = "^" + string.Concat(body.Select(c => c switch { '*' => ".*", '?' => ".", _ => Regex.Escape(c.ToString()) })) + (orBelow ? @"(\..*)?$" : "$");
         _caseSensitive = new Regex(regex, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
         _caseInsensitive = new Regex(regex, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     }
