@@ -131,6 +131,7 @@ public static class Analyzer {
         var handlerMarkerSet = MediatorConventions.EffectiveHandlerMarkers(options.HandlerMarkers, result.Conventions);
         scanner.Scan(workspace, markerSet, handlerMarkerSet, result);
         if (result.Conventions.Contains(MediatorConventions.WolverineName)) MediatorConventions.ApplyWolverine(workspace, result);
+        MessageBusConventions.Apply(workspace, result);
         result.SkippedFiles.Sort(StringComparer.OrdinalIgnoreCase);
         result.FileCount = Math.Max(0, result.DiscoveredFileCount - result.SkippedFiles.Count);
     }
