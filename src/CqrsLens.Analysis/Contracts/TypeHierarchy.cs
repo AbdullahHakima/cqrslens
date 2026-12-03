@@ -15,7 +15,7 @@ internal sealed class TypeHierarchy {
     private readonly HashSet<string> _interfaceSimpleNames = new(StringComparer.Ordinal);
     private readonly Dictionary<ResolveKey, (CSharpScanner.InterfaceDecl? Value, IReadOnlyList<string> Ambiguous)> _interfaceCache = new();
     private readonly Dictionary<ResolveKey, (CSharpScanner.ClassDecl? Value, IReadOnlyList<string> Ambiguous)> _classCache = new();
-    private readonly ConditionalWeakTable<object, string[]> _usingNamespaces = new();
+    private readonly ConditionalWeakTable<object, string[][]> _usingNamespaces = new();
     private readonly ConditionalWeakTable<object, StrongBox<int>> _usingHashes = new();
     private IReadOnlyList<UsingDirective>? _lastUsings;
     private int _lastUsingsHash;
@@ -242,10 +242,15 @@ internal sealed class TypeHierarchy {
         foreach (var c in candidates)
             if (seen.Add(c) && findFull(CSharpScanner.TypeIdentity(c, arity)) is { } hit) return hit;
         var usingMatches = new List<string>();
-        foreach (var ns in GetUsingNamespaces(usings)) {
-            var candidate = $"{ns}.{name}";
-            if (findFull(CSharpScanner.TypeIdentity(candidate, arity)) is not null && !usingMatches.Contains(candidate, StringComparer.Ordinal))
-                usingMatches.Add(candidate);
+        // Each directive contributes at most its first hit: C# binds a relative directive to the innermost
+        // enclosing namespace that resolves, so outer fallbacks of the same directive are not ambiguities.
+        foreach (var directiveNamespaces in GetUsingNamespaces(usings)) {
+            foreach (var ns in directiveNamespaces) {
+                var candidate = $"{ns}.{name}";
+                if (findFull(CSharpScanner.TypeIdentity(candidate, arity)) is null) continue;
+                if (!usingMatches.Contains(candidate, StringComparer.Ordinal)) usingMatches.Add(candidate);
+                break;
+            }
         }
         if (usingMatches.Count == 1) return findFull(CSharpScanner.TypeIdentity(usingMatches[0], arity));
         if (usingMatches.Count > 1) { ambiguousCandidates = usingMatches.OrderBy(c => c, StringComparer.Ordinal).ToList(); return null; }
@@ -255,11 +260,9 @@ internal sealed class TypeHierarchy {
         ambiguousCandidates = simpleCandidates.Select(fullNameOf).Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal).ToList();
         return null;
     }
-    private string[] GetUsingNamespaces(IReadOnlyList<UsingDirective> usings) {
+    private string[][] GetUsingNamespaces(IReadOnlyList<UsingDirective> usings) {
         if (_usingNamespaces.TryGetValue(usings, out var cached)) return cached;
-        var namespaces = new List<string>();
-        foreach (var directive in usings) namespaces.AddRange(directive.NamespaceCandidates());
-        var result = namespaces.ToArray();
+        var result = usings.Select(d => d.NamespaceCandidates().ToArray()).Where(c => c.Length > 0).ToArray();
         _usingNamespaces.AddOrUpdate(usings, result);
         return result;
     }
