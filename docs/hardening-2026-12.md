@@ -24,12 +24,12 @@ The testbed is at `/workspace/cqrslens-testbed`. It is not committed. Each repo 
 | dotnet/eShop (`eshop`) | f75cb1d7f56b | Microservices, gRPC, Aspire, `.slnx` / `.slnf` |
 | amantinband/clean-architecture (`amantin-clean`) | 582281115489 | Domain events through an event buffer |
 | kgrzybek/modular-monolith-with-ddd (`modmono`) | 91c8ef24b4cb | Large modular monolith, about 1,000 files |
-| evolutionary-architecture-by-example (`evo-arch`) | 441a7cd94d3a | Staged architecture evolution |
-| MassTransit sample (`masstransit-twitch`) | bc1e1a5240ce | Message consumers, no mediator |
+| evolutionary-architecture/evolutionary-architecture-by-example (`evo-arch`) | 441a7cd94d3a | Staged architecture evolution |
+| MassTransit/Sample-Twitch (`masstransit-twitch`) | bc1e1a5240ce | Message consumers, no mediator |
 | oskardudycz/EventSourcing.NetCore (`eventsourcing`) | 41dbe2802ad6 | Event sourcing, 2,000 files |
-| Todo API (`todoapi`) | 307a1eadbbd7 | Minimal API, no CQRS |
+| davidfowl/TodoApi (`todoapi`) | 307a1eadbbd7 | Minimal API, no CQRS |
 | dotnet-architecture/eShopOnWeb (`eshoponweb`) | 4da8212117e8 | Classic layered app |
-| eShopModernizing (`eshop-modernizing`) | 63bc9ec4414d | **Legacy non-SDK csproj**, WCF, WinForms, .NET Framework |
+| dotnet-architecture/eShopModernizing (`eshop-modernizing`) | 63bc9ec4414d | **Legacy non-SDK csproj**, WCF, WinForms, .NET Framework |
 | jbogard/MediatR (`mediatr-lib`) | 1fad4c7a35c8 | The library itself, plus test fixtures |
 | martinothamar/Mediator (`mediator-sg`) | 8b87a0ed7474 | Source generator, linked `common/*.cs`, `#if` |
 | OrchardCMS/OrchardCore (`orchardcore`) | 2050870ca0f6 | Scale: 267 projects, 6,739 files |
