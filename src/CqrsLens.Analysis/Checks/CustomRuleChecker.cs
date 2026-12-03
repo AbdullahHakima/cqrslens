@@ -14,11 +14,48 @@ internal static class CustomRuleChecker {
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
         List<FileUsings>? usings = null;
         foreach (var rule in rules) {
-            if (rule.Kind != ArchitectureRuleKind.Dependency) continue;
+            if (rule.Kind == ArchitectureRuleKind.Convention) { CheckConvention(result, rule, projectsByName, findings); continue; }
             usings ??= CollectUsings(files);
             CheckDependencies(result, rule, projectsByName, usings, findings);
         }
         return findings;
+    }
+
+    private sealed record Shape(string Label, string Name, string Namespace, string FullName, string? ProjectName, SourceLocation? Location);
+
+    private static IEnumerable<Shape> Shapes(AnalysisResult result, RuleTypeSet types) => types switch {
+        RuleTypeSet.Requests => result.Requests.Select(r => new Shape("Request", r.Name, r.Namespace, r.FullName, r.ProjectName, r.Location)),
+        RuleTypeSet.Commands => result.Requests.Where(r => r.Kind == "Command").Select(r => new Shape("Command", r.Name, r.Namespace, r.FullName, r.ProjectName, r.Location)),
+        RuleTypeSet.Queries => result.Requests.Where(r => r.Kind == "Query").Select(r => new Shape("Query", r.Name, r.Namespace, r.FullName, r.ProjectName, r.Location)),
+        RuleTypeSet.Handlers => result.Handlers.Select(h => new Shape("Handler", h.Name, h.Namespace, h.FullName, h.ProjectName, h.Location)),
+        RuleTypeSet.Notifications => result.Notifications.Select(n => new Shape("Notification", n.Name, n.Namespace, n.FullName, n.ProjectName, n.Location)),
+        RuleTypeSet.NotificationHandlers => result.NotificationHandlers.Select(h => new Shape("Notification handler", h.Name, h.Namespace, h.FullName, h.ProjectName, h.Location)),
+        RuleTypeSet.Validators => result.Validators.Select(v => new Shape("Validator", v.Name, v.Namespace, v.FullName, v.ProjectName, v.Location)),
+        RuleTypeSet.DbContexts => result.DbContexts.Select(d => new Shape("DbContext", d.Name, d.Namespace, d.FullName, d.ProjectName, d.Location)),
+        _ => [],
+    };
+
+    private static void CheckConvention(AnalysisResult result, ArchitectureRule rule, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName,
+        List<CheckFinding> findings) {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var shape in Shapes(result, rule.Types!.Value).OrderBy(s => s.FullName, StringComparer.Ordinal)) {
+            if (!seen.Add(shape.FullName + "\u001f" + shape.Location?.File) || !InScope(shape, rule.In, projectsByName)) continue;
+            var problems = new List<string>(2);
+            if (rule.NameMatches is { } name && !name.IsMatch(shape.Name, ignoreCase: false)) problems.Add($"its name does not match `{name}`");
+            if (rule.NamespaceMatches is { } ns && !ns.IsMatch(shape.Namespace, ignoreCase: false))
+                problems.Add($"its namespace `{(shape.Namespace.Length == 0 ? "(global)" : shape.Namespace)}` does not match `{ns}`");
+            if (problems.Count == 0) continue;
+            findings.Add(new CheckFinding(rule.Severity, rule.Id, Describe(rule, $"{shape.Label} `{shape.FullName}`: {string.Join(" and ", problems)}."),
+                Target: shape.FullName, Location: shape.Location, ProjectName: shape.ProjectName));
+        }
+    }
+
+    private static bool InScope(Shape shape, IReadOnlyList<RuleSelector> scope, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName) {
+        if (scope.Count == 0) return true;
+        var projects = shape.ProjectName is not null && projectsByName.TryGetValue(shape.ProjectName, out var found) ? found : [];
+        return scope.Any(s => s.Kind == RuleSelectorKind.Namespace
+            ? s.Pattern.IsMatch(shape.Namespace, ignoreCase: false)
+            : projects.Count > 0 && projects.All(p => MatchesProject(p, s)));
     }
 
     private sealed record FileUsings(SourceFile File, IReadOnlyList<string> DeclaredNamespaces, IReadOnlyList<(string Target, int Index)> Usings);
