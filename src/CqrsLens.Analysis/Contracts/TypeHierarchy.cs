@@ -13,6 +13,7 @@ internal sealed class TypeHierarchy {
     private readonly Dictionary<string, CSharpScanner.InterfaceDecl> _interfacesByFull = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<CSharpScanner.InterfaceDecl>> _interfacesBySimple = new(StringComparer.Ordinal);
     private readonly HashSet<string> _interfaceSimpleNames = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _classSimpleNames = new(StringComparer.Ordinal);
     private readonly Dictionary<ResolveKey, (CSharpScanner.InterfaceDecl? Value, IReadOnlyList<string> Ambiguous)> _interfaceCache = new();
     private readonly Dictionary<ResolveKey, (CSharpScanner.ClassDecl? Value, IReadOnlyList<string> Ambiguous)> _classCache = new();
     private readonly ConditionalWeakTable<object, string[][]> _usingNamespaces = new();
@@ -25,6 +26,7 @@ internal sealed class TypeHierarchy {
         foreach (var decl in classes) {
             var identity = CSharpScanner.TypeIdentity(decl.FullName, decl.TypeParameters.Count);
             _classesByFull[identity] = _classesByFull.TryGetValue(identity, out var existing) ? MergeClasses(existing, decl) : decl;
+            _classSimpleNames.Add(CSharpScanner.SimpleName(decl.Name));
         }
         foreach (var decl in _classesByFull.Values)
             AddBySimple(_classesBySimple, CSharpScanner.TypeIdentity(CSharpScanner.SimpleName(decl.Name), decl.TypeParameters.Count), decl, static d => d.FullName);
@@ -37,6 +39,8 @@ internal sealed class TypeHierarchy {
             AddBySimple(_interfacesBySimple, CSharpScanner.TypeIdentity(CSharpScanner.SimpleName(decl.Name), decl.TypeParameters.Count), decl, static d => d.FullName);
     }
     public bool HasInterface(string name) => _interfaceSimpleNames.Contains(CSharpScanner.SimpleNameFromIdentity(name));
+    /// <summary>True when a class, record or struct with this simple name is declared in source.</summary>
+    public bool HasClass(string name) => _classSimpleNames.Contains(CSharpScanner.SimpleNameFromIdentity(name));
     public string? ResolveInterfaceReference(string name, string currentNamespace, IReadOnlyList<UsingDirective> usings,
         IReadOnlyList<string> containingTypes, int arity, out IReadOnlyList<string> ambiguousCandidates) {
         var decl = ResolveInterfaceDecl(name, currentNamespace, usings, containingTypes, arity, out ambiguousCandidates);
