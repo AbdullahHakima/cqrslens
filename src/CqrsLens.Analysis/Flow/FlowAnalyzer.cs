@@ -7,8 +7,12 @@ internal static partial class FlowAnalyzer {
     [GeneratedRegex(@"\.\s*(?<method>Send|SendAsync|Publish|PublishAsync|InvokeAsync)\s*(?<open>[<(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex DispatchCallRegex();
 
-    [GeneratedRegex(@"(?:(?<dot>\.)\s*|(?<![\w@.]))(?<method>AddDomainEvent|RaiseDomainEvent|QueueDomainEvent)\s*(?<open>[<(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    [GeneratedRegex(@"(?:(?<dot>\.)\s*|(?<![\w@.]))(?<method>AddDomainEvent|RaiseDomainEvent|QueueDomainEvent|RegisterDomainEvent|PublishDomainEvent|EnqueueDomainEvent)\s*(?<open>[<(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex DomainEventCallRegex();
+
+    /// <summary>Aggregate roots that buffer events directly: <c>_domainEvents.Add(new OrderPlaced(..))</c>, <c>DomainEvents.Enqueue(e)</c>.</summary>
+    [GeneratedRegex(@"(?<![\w@.])(?:this\s*\.\s*)?(?<recv>@?[A-Za-z_]\w*[Ee]vents)\s*(?<dot>\.)\s*(?<method>Add|Enqueue|Push)\s*(?<open>[(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex DomainEventCollectionAddRegex();
 
     [GeneratedRegex(@"^new\s+(?<type>(?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*[\(\{<]", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex LeadingObjectCreationRegex();
@@ -38,8 +42,8 @@ internal static partial class FlowAnalyzer {
     }
     private static bool ContainsDispatchName(string code, SourceMask mask) => ContainsMaskedToken(code, mask, ".Send") ||
            ContainsMaskedToken(code, mask, ".Publish") || ContainsMaskedToken(code, mask, ".InvokeAsync") ||
-           ContainsMaskedToken(code, mask, "AddDomainEvent") || ContainsMaskedToken(code, mask, "RaiseDomainEvent") ||
-           ContainsMaskedToken(code, mask, "QueueDomainEvent");
+           ContainsMaskedToken(code, mask, "DomainEvent") || ContainsMaskedToken(code, mask, "vents.Add") ||
+           ContainsMaskedToken(code, mask, "vents.Enqueue") || ContainsMaskedToken(code, mask, "vents.Push");
     private static bool ContainsMaskedToken(string code, SourceMask mask, string token) {
         var index = 0;
         while (index < code.Length) {
@@ -141,6 +145,7 @@ internal static partial class FlowAnalyzer {
             List<string>? imports = null;
             ScanRegexMatches(ctx, DispatchCallRegex(), file, scan, mask, decl, bodyEnd, isDomainEventCall: false, ref receiverTypes, ref imports);
             ScanRegexMatches(ctx, DomainEventCallRegex(), file, scan, mask, decl, bodyEnd, isDomainEventCall: true, ref receiverTypes, ref imports);
+            ScanRegexMatches(ctx, DomainEventCollectionAddRegex(), file, scan, mask, decl, bodyEnd, isDomainEventCall: true, ref receiverTypes, ref imports);
         }
     }
     private static void ScanRegexMatches(ScanContext ctx, Regex regex, SourceFile file, CSharpScanner.FileScan scan, SourceMask mask,
