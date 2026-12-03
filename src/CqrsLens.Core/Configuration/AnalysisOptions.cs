@@ -20,6 +20,12 @@ public sealed class AnalysisOptions {
     /// <summary>Root-relative exclude globs applied after includes.</summary>
     public IReadOnlyList<string> Exclude { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Full paths of the <c>.csproj</c> files to scan, typically read from a solution file. Null scans every project under
+    /// the root. Projects outside the set, and source files they own (or that no project owns), are left out.
+    /// </summary>
+    public IReadOnlySet<string>? ProjectScope { get; init; }
+
     /// <summary>Project name to layer overrides; names are matched case-insensitively.</summary>
     public IReadOnlyDictionary<string, string> LayerOverrides { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 

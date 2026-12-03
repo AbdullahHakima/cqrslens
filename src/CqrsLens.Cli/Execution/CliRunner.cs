@@ -232,7 +232,10 @@ public static class CliRunner {
     internal sealed record PreparedScan(string RootPath, string DisplayPath, string? CiRoot,
         CqrsLensSettings Settings, AnalysisMode AnalysisMode, DiagramRenderMode RenderMode, IReadOnlySet<string> Markers,
         IReadOnlySet<string> HandlerMarkers, string? Watermark, DateTimeOffset? GeneratedAt, CqrsMapSplitMode CqrsMapSplit) {
+        /// <summary>Projects listed by a solution/project file passed as the scan path; null scans the whole folder.</summary>
+        public IReadOnlySet<string>? ProjectScope { get; init; }
         public AnalysisOptions CreateAnalysisOptions(Action<ScanProgress>? progress = null) => new() {
+            ProjectScope = ProjectScope,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,
             RuleSeverities = Settings.RuleSeverities,

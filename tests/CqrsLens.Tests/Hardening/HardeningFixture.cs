@@ -19,7 +19,7 @@ internal sealed class HardeningFixture : IDisposable
         return this;
     }
 
-    public HardeningFixture Project(string name, string? extraItems = null, string sdk = "Microsoft.NET.Sdk") => File($"{name}/{name}.csproj", $"""
+    public HardeningFixture Project(string name, string? extraItems = null, string sdk = "Microsoft.NET.Sdk") => File($"{name}/{Path.GetFileName(name)}.csproj", $"""
         <Project Sdk="{sdk}">
           <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
           <ItemGroup><Using Include="MediatR" /></ItemGroup>

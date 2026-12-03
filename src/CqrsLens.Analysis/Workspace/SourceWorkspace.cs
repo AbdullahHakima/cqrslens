@@ -15,10 +15,11 @@ internal sealed class SourceWorkspace {
     public IEnumerable<ParsedSourceFile> SuccessfullyParsed => ParsedFiles.Where(f => f.Scan is not null && f.Mask is not null);
     internal static SourceWorkspace Build(string root, SourcePathFilter pathFilter, AnalysisResult result,
         Action<ScanProgress>? progress, Analyzer.PhaseRecorder phases,
-        Func<string, string?, ParsedSourceFile?>? tryReuse = null) {
+        Func<string, string?, ParsedSourceFile?>? tryReuse = null, Func<string, bool>? projectScopeFilter = null) {
         progress?.Invoke(new ScanProgress("Reading source files", 1, 4, $"{result.Projects.Count} project(s)"));
         var files = CsprojParser.FindSourceFiles(root).Where(file => pathFilter.IsIncluded(
-                Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/'))).ToList();
+                Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/')) &&
+                (projectScopeFilter is null || projectScopeFilter(file))).ToList();
         result.DiscoveredFileCount = files.Count;
         // `files` is already sorted OrdinalIgnoreCase by FindSourceFiles; indexed arrays
         // preserve that exact order across Parallel.For without ConcurrentBag or re-sorting.
