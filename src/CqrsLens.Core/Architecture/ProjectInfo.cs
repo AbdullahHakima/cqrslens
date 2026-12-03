@@ -25,6 +25,8 @@ public sealed class ProjectInfo {
     public bool IsLegacyFormat { get; set; }
     // False when <EnableDefaultCompileItems> is false, so an SDK-style project also compiles only its listed items.
     public bool EnableDefaultCompileItems { get; set; } = true;
+    // Literal <DefineConstants> symbols outside Release-only property groups (MSBuild $(...) references are ignored).
+    public List<string> DefineConstants { get; } = new();
     // <Compile Include> items as absolute '/'-separated paths or globs, resolved against the project directory.
     public List<string> CompileIncludes { get; } = new();
 }

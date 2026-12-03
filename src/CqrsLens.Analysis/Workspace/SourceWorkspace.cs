@@ -21,6 +21,8 @@ internal sealed class SourceWorkspace {
                 Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/')) &&
                 (projectScopeFilter is null || projectScopeFilter(file))).ToList();
         var ownership = new CompileItemOwnership(result.Projects);
+        var symbolsByProject = result.Projects.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => PreprocessorSymbols.For(g.First()), StringComparer.OrdinalIgnoreCase);
         var owners = new Dictionary<string, string?>(PathComparer.Ordinal);
         var notCompiled = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         files = files.Where(file => {
@@ -48,6 +50,8 @@ internal sealed class SourceWorkspace {
                     return;
                 }
                 var code = ReadFileTextFast(path);
+                // Files outside every project keep their directives: their build symbols are unknown.
+                if (project is not null && symbolsByProject.TryGetValue(project, out var symbols)) code = ConditionalCompilation.Apply(code, symbols.IsDefined);
                 readFiles[i] = new SourceFile(path, code, project);
             } catch { unreadable.Add(path); }
         });

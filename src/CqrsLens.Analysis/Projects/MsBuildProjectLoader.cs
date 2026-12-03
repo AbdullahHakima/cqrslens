@@ -5,6 +5,7 @@ namespace CqrsLens;
 /// <summary>Loads every project under a root and evaluates the .csproj plus ancestor Directory.Build.props/targets files into <see cref="ProjectInfo"/> values.</summary>
 internal static class MsBuildProjectLoader {
     private static readonly char[] ItemSeparators = [';'];
+    private static readonly char[] ConstantSeparators = [';', ','];
     internal static List<ProjectInfo> Load(string root) {
         var files = ProjectFileDiscovery.FindProjectFiles(root);
         var fullRoot = Directory.Exists(root) ? Path.GetFullPath(root) : root;
@@ -132,6 +133,16 @@ internal static class MsBuildProjectLoader {
                                 var conditional = new ConditionalProjectReference(effectiveInclude, condition);
                                 if (!info.ConditionalReferences.Contains(conditional)) info.ConditionalReferences.Add(conditional);
                             } else { info.ReferenceIncludes.Add(effectiveInclude); }
+                        }
+                        break;
+                    }
+                    case "DefineConstants": {
+                        // CqrsLens models the default Debug build, so Release-only groups do not contribute symbols.
+                        var condition = string.Join(" ", el.AncestorsAndSelf().Select(a => a.Attribute("Condition")?.Value ?? ""));
+                        if (condition.Contains("Release", StringComparison.OrdinalIgnoreCase)) break;
+                        foreach (var constant in el.Value.Split(ConstantSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+                            if (constant.Contains('$', StringComparison.Ordinal) || constant.Contains('(', StringComparison.Ordinal)) continue;
+                            if (!info.DefineConstants.Contains(constant, StringComparer.Ordinal)) info.DefineConstants.Add(constant);
                         }
                         break;
                     }
