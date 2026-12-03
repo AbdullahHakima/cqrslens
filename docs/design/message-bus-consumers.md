@@ -48,8 +48,9 @@ Generic forms with anonymous payloads (`Publish<OrderSubmitted>(new { … })`) a
 
 | Check | Behaviour for bus messages | Reason |
 | --- | --- | --- |
-| MultipleHandlers | Not raised for bus commands whose handlers live in different projects | Competing consumers on separate endpoints are a deliberate bus pattern. Several handlers in one project are still reported. |
-| UnreachableRequest / UnpublishedNotification | Severity **Info** instead of Warning, with the message "may be produced by another service" | A consumer often serves messages produced outside the repo. A warning would be noise, while silence would hide genuinely dead consumers. |
+| MultipleHandlers | Not raised for bus commands whose handlers each live in a different project | Competing consumers on separate endpoints are a deliberate bus pattern. Several handlers in one project are still reported. |
+| UnreachableRequest / UnpublishedNotification | Still a **Warning**, but the message adds that bus messages are often produced by another service and the finding can be baselined | A consumer often serves messages produced outside the repo. Silence would hide genuinely dead consumers. The design first called for Info severity, but `CheckSeverity` has only Warning and Error. Adding a level would change the JSON/SARIF schema, the summary counts and the rule-override values, which is too wide a change for this item (logged as D12). |
+| CommandWithoutValidator | Not raised for bus messages | Bus messages are validated at the producing edge or by bus filters. FluentValidation on a message contract is rare, so the check was pure noise on every bus sample. |
 | MissingHandler / OrphanNotification | Unchanged | Bus messages are only created from consumers, or from dispatches of declared types, so these fire only when a declared message is sent but nothing in the scan consumes it. |
 
 ## Parity
