@@ -52,7 +52,9 @@ internal static partial class MessageBusConventions {
         foreach (var h in result.NotificationHandlers) added.Add((h.FullName, ComposeName(h.NotificationNamespace, h.NotificationName)));
         foreach (var consumer in consumers.OrderBy(c => c.Decl.FullName, StringComparer.Ordinal).ThenBy(c => c.Message.FullName, StringComparer.Ordinal)) {
             var message = consumer.Message;
-            if (!added.Add((consumer.Decl.FullName, message.FullName))) continue;
+            // A mediator scanner may already have recorded this consumer (MediatR's RequestHandler<T> base shares Brighter's
+            // name) without a message shape; the shape is still created, the handler is not duplicated.
+            var handlerIsNew = added.Add((consumer.Decl.FullName, message.FullName));
             var asRequest = requests.ContainsKey(message.FullName) ||
                             (!notifications.ContainsKey(message.FullName) && DecideKind(message, verbs) == MessageKind.Command);
             var location = SourceLocation.Create(consumer.File.Path, result.RootPath, consumer.File.Code, Math.Max(0, consumer.Decl.NameIndex));
@@ -67,6 +69,7 @@ internal static partial class MessageBusConventions {
                     result.Requests.Add(request);
                     requests[request.FullName] = request;
                 }
+                if (!handlerIsNew) continue;
                 var handler = new HandlerInfo {
                     Name = consumer.Decl.Name, Namespace = consumer.Decl.Namespace, RequestName = message.Name, RequestNamespace = messageNamespace,
                     ProjectName = consumer.File.ProjectName, Location = location, RequestFullNameHint = message.FullName,
@@ -83,6 +86,7 @@ internal static partial class MessageBusConventions {
                     result.Notifications.Add(notification);
                     notifications[notification.FullName] = notification;
                 }
+                if (!handlerIsNew) continue;
                 var handler = new NotificationHandlerInfo {
                     Name = consumer.Decl.Name, Namespace = consumer.Decl.Namespace, NotificationName = message.Name, NotificationNamespace = messageNamespace,
                     ProjectName = consumer.File.ProjectName, Location = location, NotificationFullNameHint = message.FullName,
