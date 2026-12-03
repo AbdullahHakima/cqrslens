@@ -162,3 +162,42 @@ bash _harness/fullcheck.sh            # Release build with -warnaserror plus the
 python3 _harness/run.py eshop abp     # text and Roslyn scans, results in _out/, one JSON line per run
 python3 _harness/mcp_probe.py <root>  # MCP stdio smoke test
 ```
+
+---
+
+# Phase 2 (started 2026-12-04, Africa/Cairo)
+
+## P2.1 Message-bus consumers: done
+
+The design note is `docs/design/message-bus-consumers.md`.
+
+| Commit | Change |
+| --- | --- |
+| `3c50b8c` | Design note |
+| `c75caa4` | Consumers modelled as slices: MassTransit (`IConsumer<T>`, `Batch<T>` unwrapped, `Fault<T>` skipped, state machines, class sagas), NServiceBus (`IHandleMessages<T>`, `IAmStartedByMessages<T>`), Rebus and Brighter |
+| `9c915e7` | Dispatch verbs: `GetResponse` on `IRequestClient<T>`, `SendLocal`, `Post` / `DepositPost` |
+| `f9a8190` | Bus-aware checks |
+
+Verified results. Text and Roslyn give identical counts on every row.
+
+| Testbed | Before | After |
+| --- | --- | --- |
+| MassTransit/Sample-Twitch | 0 requests, 0 handlers | 6 commands, 5 events, 11 consumers; 0 errors, 0 warnings |
+| Particular/Workshop, `exercises/04-integration/after` (NServiceBus) | 0 / 0 | 3 commands, 2 events (`OrderSubmittedEvent` has 3 subscribers including a saga); 0 warnings |
+| BrighterCommand/Brighter, `samples/WebAPI` | 0 / 0 | 3 commands, 1 event; 1 true warning (`TodoCreated` has no producer in the sample) |
+
+The full Workshop repo collapses to 3 commands and 2 events, because every exercise copies the same types under the same namespaces, so identical full names merge. This is inherent to that repo layout. The Brighter *library* repo declares `IRequest` in source, so its own Command/Event types are picked up by the mediator scanner as requests; that is expected for the library itself, not for applications that use it.
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| D9 | Bus messages reuse `CqrsRequest` / `CqrsNotification` with `ViaMarker` = the bus name, instead of new model types | Every downstream feature (slices, trace, draft, impact, diagrams, MCP, claims) works without changes. Wolverine already used this approach. |
+| D10 | Kind is decided in this order: explicit marker, then production verbs, then naming, then the default **event** | Events allow 0..N consumers, so the default never produces a false MultipleHandlers error. |
+| D11 | Consumers only count when there is bus evidence: a using, a package, or a qualified base name | A homegrown `IConsumer<T>` is not MassTransit. Covered by a regression test. |
+| D12 | "No producer" stays a **Warning** with a note, rather than a new Info severity | `CheckSeverity` has only two levels. A third would change the JSON/SARIF schema, summary counts and rule-override values. The finding can be baselined. |
+| D13 | CommandWithoutValidator is skipped for bus messages. MultipleHandlers is skipped only when each handler is in a different project. | Competing consumers per endpoint are a normal bus pattern. Validators on bus contracts are rare. Two handlers in one endpoint are still flagged. |
+
+Still out of scope for P2.1:
+- topology and routing
+- `RespondAsync` pairing
+- MassTransit `Init<T>` inside state-machine `PublishAsync` lambdas, which is not yet a dispatch site
+- CAP, Dapr and Kafka riders, which remain system entrypoints only
