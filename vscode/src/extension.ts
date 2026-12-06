@@ -21,6 +21,7 @@ export interface NoctuaApi {
   readonly state: ScanState;
   readonly statusText: string;
   readonly tree: SliceTreeProvider;
+  readonly treeView: vscode.TreeView<SliceNode>;
 }
 
 interface Settings {
@@ -56,6 +57,7 @@ class Controller implements vscode.Disposable {
   private running: AbortController | undefined;
   private current: Promise<ScanState> | undefined;
   readonly tree = new SliceTreeProvider();
+  readonly treeView = vscode.window.createTreeView('noctua.slices', { treeDataProvider: this.tree, showCollapseAll: true });
   private readonly lenses = new HandlerCodeLensProvider();
   private readonly status = new ScanStatusBar();
   private readonly diagnostics = vscode.languages.createDiagnosticCollection('noctua');
@@ -64,7 +66,7 @@ class Controller implements vscode.Disposable {
   register(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
       this,
-      vscode.window.registerTreeDataProvider('noctua.slices', this.tree),
+      this.treeView,
       vscode.languages.registerCodeLensProvider({ language: 'csharp', scheme: 'file' }, this.lenses),
       vscode.commands.registerCommand('noctua.scan', () => this.scan()),
       vscode.commands.registerCommand('noctua.cancelScan', () => this.cancel()),
@@ -285,6 +287,7 @@ export function activate(context: vscode.ExtensionContext): NoctuaApi {
       return controller.statusText;
     },
     tree: controller.tree,
+    treeView: controller.treeView,
   };
 }
 

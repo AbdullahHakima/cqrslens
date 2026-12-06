@@ -78,6 +78,8 @@ describe('Noctua extension in VS Code', function () {
       if (!handler && node.kind === 'handler' && node.location) handler = node;
     });
     assert.ok(handler?.location);
+    await api.treeView.reveal(handler, { select: true, expand: true });
+    assert.deepEqual(api.treeView.selection.map((n) => n.label), [handler.label]);
     const item = api.tree.getTreeItem(handler);
     assert.equal(item.command?.command, 'noctua.openLocation');
     await vscode.commands.executeCommand(item.command.command, ...(item.command.arguments ?? []));

@@ -17,16 +17,29 @@ export class SliceTreeProvider implements vscode.TreeDataProvider<SliceNode> {
   private readonly changed = new vscode.EventEmitter<SliceNode | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   private roots: SliceNode[] = [];
+  private parents = new Map<SliceNode, SliceNode>();
   private locationRoot = '';
 
   update(result: ScanResult | undefined): void {
     this.roots = result === undefined ? [] : buildSliceTree(result.report);
+    this.parents = new Map();
+    const index = (node: SliceNode): void => {
+      for (const child of node.children) {
+        this.parents.set(child, node);
+        index(child);
+      }
+    };
+    this.roots.forEach(index);
     this.locationRoot = result?.locationRoot ?? '';
     this.changed.fire(undefined);
   }
 
   getChildren(element?: SliceNode): SliceNode[] {
     return element === undefined ? this.roots : [...element.children];
+  }
+
+  getParent(node: SliceNode): SliceNode | undefined {
+    return this.parents.get(node);
   }
 
   getTreeItem(node: SliceNode): vscode.TreeItem {
