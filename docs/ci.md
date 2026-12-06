@@ -137,3 +137,9 @@ useful, but `--strict` will not fail on low-confidence data.
   product for net8.0 only, so it would test the same binaries twice. Roll-forward exercises the real case, the net8.0
   build running on a newer runtime.
 
+
+## VS Code extension job
+
+The `vscode-extension` job tests the extension in [`vscode/`](../vscode/): unit tests in Node, integration tests in a real VS Code under
+`xvfb-run`, then it packages a `.vsix`, installs it into a clean extensions folder, runs the integration tests against the installed copy, and
+uploads the `.vsix` as a build artifact. It never publishes to the Marketplace.

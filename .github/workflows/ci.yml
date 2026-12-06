@@ -326,3 +326,54 @@ jobs:
           dotnet restore CqrsLens.sln --locked-mode
           dotnet build CqrsLens.sln -c Release --no-restore --nologo -warnaserror
           dotnet test CqrsLens.sln -c Release --no-build --nologo
+
+  vscode-extension:
+    # R10: the VS Code extension. Unit tests, integration tests in a real VS Code under xvfb, then a .vsix that is installed
+    # into a clean extensions folder and tested again. The .vsix is uploaded as a build artifact only; nothing is published.
+    name: vscode extension
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vscode
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+
+      - name: Build the CLI the integration tests drive
+        working-directory: .
+        run: dotnet build src/CqrsLens.Cli/CqrsLens.Cli.csproj -c Release --nologo
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Integration tests (VS Code under xvfb)
+        run: xvfb-run -a npm run test:integration
+
+      - name: Package and test the installed .vsix
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx vsce package --no-dependencies -o "$RUNNER_TEMP/noctua-vscode.vsix"
+          NOCTUA_VSIX="$RUNNER_TEMP/noctua-vscode.vsix" xvfb-run -a node lib/test/integration/runVsixTests.js
+
+      - name: Upload .vsix
+        uses: actions/upload-artifact@v7
+        with:
+          name: noctua-vscode-vsix
+          path: ${{ runner.temp }}/noctua-vscode.vsix
+          if-no-files-found: error

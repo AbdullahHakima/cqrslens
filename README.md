@@ -212,6 +212,7 @@ Browse the full documentation index at [`docs/README.md`](docs/README.md):
 | [`docs/modeling.md`](docs/modeling.md) | Architecture proposals, change impact, slice contracts, and closed-loop TDD via CLI & MCP |
 | [`docs/ci.md`](docs/ci.md) & [`docs/baseline.md`](docs/baseline.md) | GitHub Action, SARIF 2.1.0, PR architecture diffs, and incremental `--strict` baselines |
 | [`docs/analysis-backends.md`](docs/analysis-backends.md) | Default `text` scanner vs. opt-in `--analysis roslyn` |
+| [`vscode/README.md`](vscode/README.md) | VS Code extension (preview, local `.vsix`, not on the Marketplace): slice tree, checks in Problems, handler CodeLens |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | `--profile`, warm/cold benchmark harness, and El-Hakim production case study |
 | [`docs/architecture.md`](docs/architecture.md) & [`docs/INVARIANTS_AND_PROOFS.md`](docs/INVARIANTS_AND_PROOFS.md) | Four-project codebase layout, formal invariants, and counterexample suites |
 | [`ROADMAP.md`](ROADMAP.md) & [`CHANGELOG.md`](CHANGELOG.md) | Shipped milestones and release history |
@@ -225,6 +226,8 @@ dotnet build CqrsLens.sln -c Release
 dotnet test  CqrsLens.sln -c Release
 dotnet pack  src/CqrsLens.Cli/CqrsLens.Cli.csproj -c Release
 ```
+
+The VS Code extension lives in [`vscode/`](vscode/) (TypeScript; `npm run test:unit`, `xvfb-run -a npm run test:integration`, `npm run package`). It is not published to the Marketplace.
 
 Production code is split into `CqrsLens.Core`, `CqrsLens.Analysis`, `CqrsLens.Reporting`, and `CqrsLens.Cli` (with inward-only boundaries enforced by tests). See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 

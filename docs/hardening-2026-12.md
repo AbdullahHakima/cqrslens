@@ -150,7 +150,7 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Done** in Phase 4 (P4.1), after the owner approved it. |
 | R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Done** (P3.4: design `6597b27`, implementation `a95b7f5`). |
 | R9 | `--hotspots`: git churn × handler size per slice. | **Done** (P3.6: design `f86bc13`, implementation `f8d9ddc`). |
-| R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
+| R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Done (MVP)** in Phase 4 (P4.3): `vscode/`, local `.vsix`, not published. |
 | R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Done** in Phase 4 (P4.2), after the owner approved it. |
 | R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Still proposed.** `be90f71` extended `CompileItemOwnership` (honours `<Compile Remove>`) for the source scan only; the 18 downstream `FindOwningProject` call sites are unchanged. Rare (linked files only). |
 
@@ -512,3 +512,39 @@ Changes:
   cannot be cancelled without killing the server and its cache. The CLI's JSON report is already a versioned contract (`schemaVersion: 1`)
   with documented exit codes, and cancelling is killing one child process. The MCP server's real advantage, warm-cache rescans, is noted
   as the follow-up if cold scans get slow (jt-clean: about 1.5 s per scan).
+- Layers: `src/model` (report parsing with a schemaVersion guard, slice tree, diagnostics plan, CodeLens text) and `src/cli` (CLI resolution,
+  arguments, a runner with cancel, timeout and exit-code mapping) have no `vscode` import and are unit tested in plain Node (47 tests,
+  against real jt-clean CLI output in `vscode/test-fixtures/`, plus a fake CLI for failure, cancel and timeout). `src/views` and
+  `src/extension.ts` are the VS Code wiring.
+- Decisions made while building:
+  - Hotspots run in parallel with the scan and are optional: a failure (no git, shallow clone) is logged and only drops the hotspot part of
+    the CodeLens. A failed or cancelled scan also cancels the hotspot child.
+  - The scan writes JSON to a temp file (`-o`), never parsed from stdout, so console lines cannot corrupt it.
+  - A `.dll` CLI path runs through the `dotnet` host under `DOTNET_ROOT` when there is one. Found by the integration tests: VS Code's
+    extension host did not have a user-local `~/.dotnet` on PATH, so the plain `dotnet` lookup failed.
+  - No `cwd` for CLI runs: the target is absolute, and a missing cwd made Node report the CLI itself as missing (found by a unit test).
+  - Baselined findings show as information with "(baselined)"; scanner diagnostics show as information; findings without a location are
+    counted in the Noctua output, since the Problems panel cannot show them.
+  - An incomplete scan (`canRunStrictChecks: false`) turns the status bar item yellow and says why, rather than presenting partial
+    results as complete.
+  - A request with no handler shows a visible "no handler found" child.
+  - Scans are on demand only (no scan on save).
+- Integration tests: `@vscode/test-electron` works headless under `xvfb-run` on the box (VS Code 1.149.0). 8 tests run in a real VS Code
+  window: commands registered, a missing CLI reported as "CLI not found" and recovered from, scan fills the tree and every request appears,
+  reveal and click-to-source land on the handler line, Problems entries match the located checks, a metrics CodeLens on a handler, slice
+  trace and impact open as Markdown previews, a picked `.sln` resolves locations against its folder, and cancel kills a running scan.
+  Red check: disabling the diagnostics publisher fails the Problems test.
+- E2E against jt-clean: the same suite with `NOCTUA_TEST_WORKSPACE=jt-clean NOCTUA_EXPECT_REQUESTS=11` passes (11 slices, 5 warnings in
+  Problems, hotspots from git).
+- Package: `npm run package` writes `/workspace/cqrslens-artifacts/noctua-vscode-0.1.0.vsix` (21 files, about 27 KB). `npm run test:vsix`
+  installs that file into a clean extensions folder and runs the integration suite against the installed copy (8 tests; the suite asserts
+  the extension really runs from the install folder).
+- Screenshot: `/workspace/cqrslens-artifacts/noctua-vscode-jt-clean.png`, captured under xvfb with ffmpeg by the `NOCTUA_SCREENSHOT` mode of
+  the integration runner: the Slices tree with CreateTodoItemCommand expanded, the handler CodeLens
+  ("1 failure path | 20 lines · 1 dependency · fan-out 4 · CC 1 | hotspot #2 · 1 commit"), Problems with the 5 jt-clean warnings, and the
+  status bar ("Noctua: 11 slices · 0E 5W").
+- CI: a `vscode-extension` job builds the CLI, runs unit and xvfb integration tests, packages the `.vsix`, runs the installed-package test, and
+  uploads the `.vsix` as a build artifact. Nothing is published to the Marketplace.
+- Open: Roslyn mode and `noctua.configFile` are covered by argument unit tests but not by an end-to-end run in VS Code; Pick solution's quick
+  pick is not driven by a test (the setting it writes is); scans start cold each time (the MCP server's warm cache is the follow-up); the
+  Markdown files behind the slice-trace and impact previews stay in the OS temp folder.
