@@ -29,6 +29,8 @@ describe('Noctua extension in VS Code', function () {
   before(async () => {
     const extension = vscode.extensions.getExtension<NoctuaApi>(ExtensionId);
     assert.ok(extension, `${ExtensionId} is not loaded`);
+    const installedFrom = process.env['NOCTUA_EXPECT_INSTALLED_FROM'];
+    if (installedFrom !== undefined) assert.ok(extension.extensionPath.startsWith(installedFrom), `running from ${extension.extensionPath}, not the installed .vsix`);
     api = await extension.activate();
     await setCli(cliPath());
   });

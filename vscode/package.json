@@ -6,9 +6,18 @@
   "publisher": "cqrslens",
   "private": true,
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/AbdullahHakima/cqrslens" },
-  "engines": { "vscode": "^1.95.0" },
-  "categories": ["Linters", "Visualization", "Other"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AbdullahHakima/cqrslens"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Linters",
+    "Visualization",
+    "Other"
+  ],
   "main": "./lib/extension.js",
   "activationEvents": [
     "workspaceContains:**/*.sln",
@@ -18,12 +27,19 @@
   "contributes": {
     "viewsContainers": {
       "activitybar": [
-        { "id": "noctua", "title": "Noctua", "icon": "media/noctua.svg" }
+        {
+          "id": "noctua",
+          "title": "Noctua",
+          "icon": "media/noctua.svg"
+        }
       ]
     },
     "views": {
       "noctua": [
-        { "id": "noctua.slices", "name": "Slices" }
+        {
+          "id": "noctua.slices",
+          "name": "Slices"
+        }
       ]
     },
     "viewsWelcome": [
@@ -33,25 +49,73 @@
       }
     ],
     "commands": [
-      { "command": "noctua.scan", "title": "Scan workspace", "category": "Noctua", "icon": "$(refresh)" },
-      { "command": "noctua.cancelScan", "title": "Cancel scan", "category": "Noctua", "icon": "$(stop)" },
-      { "command": "noctua.pickSolution", "title": "Pick solution", "category": "Noctua" },
-      { "command": "noctua.showSliceTrace", "title": "Show slice trace", "category": "Noctua" },
-      { "command": "noctua.showImpact", "title": "Show impact", "category": "Noctua" },
-      { "command": "noctua.openLocation", "title": "Open source location", "category": "Noctua" }
+      {
+        "command": "noctua.scan",
+        "title": "Scan workspace",
+        "category": "Noctua",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "noctua.cancelScan",
+        "title": "Cancel scan",
+        "category": "Noctua",
+        "icon": "$(stop)"
+      },
+      {
+        "command": "noctua.pickSolution",
+        "title": "Pick solution",
+        "category": "Noctua"
+      },
+      {
+        "command": "noctua.showSliceTrace",
+        "title": "Show slice trace",
+        "category": "Noctua"
+      },
+      {
+        "command": "noctua.showImpact",
+        "title": "Show impact",
+        "category": "Noctua"
+      },
+      {
+        "command": "noctua.openLocation",
+        "title": "Open source location",
+        "category": "Noctua"
+      }
     ],
     "menus": {
       "view/title": [
-        { "command": "noctua.scan", "when": "view == noctua.slices && !noctua.scanning", "group": "navigation" },
-        { "command": "noctua.cancelScan", "when": "view == noctua.slices && noctua.scanning", "group": "navigation" }
+        {
+          "command": "noctua.scan",
+          "when": "view == noctua.slices && !noctua.scanning",
+          "group": "navigation"
+        },
+        {
+          "command": "noctua.cancelScan",
+          "when": "view == noctua.slices && noctua.scanning",
+          "group": "navigation"
+        }
       ],
       "view/item/context": [
-        { "command": "noctua.showSliceTrace", "when": "view == noctua.slices && viewItem == request", "group": "noctua@1" },
-        { "command": "noctua.showImpact", "when": "view == noctua.slices && viewItem =~ /^(request|handler)$/", "group": "noctua@2" }
+        {
+          "command": "noctua.showSliceTrace",
+          "when": "view == noctua.slices && viewItem == request",
+          "group": "noctua@1"
+        },
+        {
+          "command": "noctua.showImpact",
+          "when": "view == noctua.slices && viewItem =~ /^(request|handler)$/",
+          "group": "noctua@2"
+        }
       ],
       "commandPalette": [
-        { "command": "noctua.openLocation", "when": "false" },
-        { "command": "noctua.cancelScan", "when": "noctua.scanning" }
+        {
+          "command": "noctua.openLocation",
+          "when": "false"
+        },
+        {
+          "command": "noctua.cancelScan",
+          "when": "noctua.scanning"
+        }
       ]
     },
     "configuration": {
@@ -64,7 +128,10 @@
         },
         "noctua.analysis": {
           "type": "string",
-          "enum": ["text", "roslyn"],
+          "enum": [
+            "text",
+            "roslyn"
+          ],
           "default": "text",
           "markdownDescription": "Analysis mode passed as `--analysis`. `text` is the fast default; `roslyn` resolves symbols semantically."
         },
@@ -89,11 +156,13 @@
     }
   },
   "scripts": {
+    "vscode:prepublish": "npm run compile",
     "compile": "tsc -p .",
     "lint": "tsc -p . --noEmit",
     "test:unit": "npm run compile && node --test \"lib/test/unit/**/*.test.js\"",
     "test:integration": "npm run compile && node lib/test/integration/runTests.js",
-    "package": "vsce package --no-dependencies -o ../../cqrslens-artifacts/"
+    "package": "vsce package --no-dependencies -o ../../cqrslens-artifacts/",
+    "test:vsix": "npm run compile && node lib/test/integration/runVsixTests.js"
   },
   "devDependencies": {
     "@types/mocha": "10.0.10",
