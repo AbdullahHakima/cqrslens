@@ -149,7 +149,7 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2. **Done in P3.3**: those three are fixed or explained, and the remaining deltas are inherent and reported by a diagnostic. |
 | R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
 | R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Done** (P3.4: design `6597b27`, implementation `a95b7f5`). |
-| R9 | `--hotspots`: git churn × handler size per slice. | **Proposed** |
+| R9 | `--hotspots`: git churn × handler size per slice. | **Done** (P3.6: design `f86bc13`, implementation `f8d9ddc`). |
 | R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
 | R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Proposed.** Changes the supported test matrix; owner's call. |
 | R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Still proposed.** `be90f71` extended `CompileItemOwnership` (honours `<Compile Remove>`) for the source scan only; the 18 downstream `FindOwningProject` call sites are unchanged. Rare (linked files only). |
@@ -397,3 +397,71 @@ Left open:
 - Semantic fan-out (framework types, resolved symbols) needs a compilation, which R3 excludes.
 - The Roslyn parser's first-use cost in text mode is paid even when no report shows metrics; parsing could be skipped
   for `--format agent --slice` runs that touch one slice. Not worth the complexity at 0.1-0.4 s.
+
+## P3.6 R9: `--hotspots`: done (design f86bc13, implementation f8d9ddc)
+
+Design note: `docs/design/hotspots.md`; CLI reference: `docs/cli-reference.md`.
+
+Decisions:
+- One `git log --no-merges --no-renames --relative --since=<window> --name-only -- .` per run, in the scan root. `--relative` gives
+  scan-root relative paths directly, which replaced the planned top-level mapping. Merges and renames are not followed (CodeMaat's default).
+- A slice's files are its request, handler and validator files. A commit touching several of them counts once. Score =
+  commits × handler lines (R3).
+- Degrades, never fails: no git binary, not a repository, a git error, or a 2-minute timeout still exits 0 with
+  `churnSource: unavailable`, the reason, and slices ranked by handler size. A shallow clone is used as is, flagged
+  `shallow: true`, with a note that churn is truncated.
+- `--since` is validated (letters, digits, space, `.:-+/`, no leading `-`) and passed as `--since=<value>` without a shell.
+- Test-project slices are left out. A solution file as the path scans its folder, so history is the folder's.
+
+Verified on testbed clones with real history (the clones were shallow; `git fetch --unshallow` gave jt-clean 1005 commits,
+ardalis 807, eShop 376):
+- jt-clean, `--since "5 years ago"`: 642 commits read; `GetTodosQuery` 4 commits, 2 authors, 35 lines, score 140. Cross-checked
+  with plain `git log` on its file: 4 commits, 2 authors.
+- ardalis: top slice `AddToDoItemCommand` (5 commits, 2 authors, 26 lines, 130); eShop: `CreateOrderCommand` (2 commits, 35 lines, 70).
+- Shallow clone (`--depth 20` of jt-clean): flagged shallow, 20 commits, counts truncated as reported.
+- Folder with `.git` removed: exit 0, ranked by size with "the folder is not inside a git repository".
+- modmono (135 handlers): 1.9 s including the scan.
+
+Tests: `HotspotTests` (11): distinct commits and authors per slice (a commit that touches handler and validator counts once);
+subfolder scoping and window; no git; git that cannot run; a real `--depth 2` shallow clone; `--since` validation; the CLI
+path and its rejected combinations. Red check: 4 fail with the churn join disabled.
+
+Left open: line-level churn and temporal coupling between slices; an MCP tool; a complexity-weighted score.
+
+## P3.7 Final verification (Phase 3)
+
+- Release build, `-warnaserror`: 0 warnings, 0 errors.
+- Tests: **1128 passed** at 800d517 (R4 already in; 68 skipped, 1196 total), **1169 passed** at the end (68 skipped, 0 failed, 1237 total).
+  41 new tests: R5 5, R6 10, R8 10, R3 5, R9 11.
+- Harness, 18 repos × 2 modes (`_logs/run10.jsonl`): all 36 runs exit 0.
+- Against run5 (the last full table in section 2), every difference first appears in run6 or later and traces to a documented change:
+  phase 2 fixes (P2.1 consumers: masstransit-twitch requests 0→6; P2.3: mediator-sg requests 82→78 and errors 6→0, mediatr-lib
+  diagnostics 6→0, jt-clean Roslyn diagnostics 1→0, B8 `SourceNotCompiled` diagnostics on ardalis, orchardcore diagnostics 12→2), and
+  phase 3 style changes (R5: ardalis, todoapi, evo-arch, eshop-modernizing no longer Microservices; abp, eventsourcing gained union styles).
+  Three smaller shifts appear at run6 and have been constant since, and were **not individually root-caused**: modmono projects 47→46,
+  eventsourcing and mediator-sg unresolved dispatches +1, mediatr-lib notifications 14→13. Brighter, edge and nsb-workshop are new since run5.
+- Wall time: run5 took 98.8 s for 15 repos × 2 modes; run10 took 121.0 s for 18 repos × 2 modes (three new repos). The new analysis phases
+  (failure paths, handler metrics) cost 0.1-1.0 s on the largest repo (brighter); no per-repo slowdown beyond that.
+
+Final numbers (run10; text / Roslyn):
+
+| Repo | Time (s) | Requests | Handlers | Errors | Warnings | Unresolved dispatches |
+| --- | --- | --- | --- | --- | --- | --- |
+| abp | 7.58 / 19.03 | 0 / 0 | 0 / 0 | 0 / 0 | 4 / 4 | 0 / 0 |
+| orchardcore | 5.33 / 13.72 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 | 0 / 0 |
+| modmono | 1.81 / 3.37 | 105 / 105 | 105 / 105 | 0 / 0 | 204 / 204 | 26 / 26 |
+| mediator-sg | 1.46 / 2.56 | 78 / 78 | 72 / 72 | 0 / 0 | 13 / 13 | 37 / 37 |
+| mediatr-lib | 1.25 / 2.46 | 64 / 64 | 60 / 60 | 0 / 0 | 5 / 5 | 12 / 12 |
+| ardalis-clean | 0.95 / 2.41 | 23 / 23 | 23 / 23 | 0 / 0 | 34 / 34 | 0 / 0 |
+| amantin-clean | 0.75 / 1.61 | 12 / 12 | 9 / 9 | 0 / 0 | 3 / 3 | 4 / 4 |
+| jt-clean | 0.8 / 1.51 | 11 / 11 | 11 / 11 | 0 / 0 | 5 / 5 | 3 / 3 |
+| eventsourcing | 2.36 / 6.23 | 9 / 9 | 9 / 9 | 0 / 0 | 7 / 7 | 241 / 241 |
+| eshop | 1.56 / 2.96 | 8 / 8 | 8 / 8 | 0 / 0 | 5 / 5 | 11 / 11 |
+| evo-arch | 1.36 / 2.51 | 6 / 6 | 6 / 6 | 0 / 0 | 32 / 33 | 9 / 9 |
+| brighter | 6.73 / 18.04 | 377 / 377 | 346 / 285 | 23 / 23 | 74 / 74 | 6 / 6 |
+| eshop-modernizing | 0.7 / 1.61 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| eshoponweb | 0.95 / 1.91 | 2 / 2 | 2 / 2 | 0 / 0 | 0 / 0 | 0 / 0 |
+| masstransit-twitch | 0.7 / 1.15 | 6 / 6 | 6 / 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| nsb-workshop | 0.9 / 1.56 | 3 / 3 | 3 / 3 | 0 / 0 | 0 / 0 | 0 / 0 |
+| edge | 0.45 / 0.95 | 7 / 7 | 7 / 7 | 0 / 0 | 9 / 9 | 0 / 0 |
+| todoapi | 0.5 / 1.3 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
