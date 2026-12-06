@@ -143,7 +143,7 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | — | B1–B8, B10, B11 | **Done** (commits above) |
 | R1 | Model MassTransit `IConsumer<T>`, NServiceBus `IHandleMessages<T>` and Brighter `RequestHandler<T>` as handlers. `IRequestClient<T>` / `Send` / `Publish` become dispatch edges. Add MissingConsumer / UnpublishedMessage checks. | **Done** in Phase 2 (P2.1: `3c50b8c`, `c75caa4`, `9c915e7`, `f9a8190`). |
 | R2 | Rules in `.cqrslens.json`: `forbid` / `require` dependencies by namespace or type glob, naming rules for requests/handlers, and "handlers must be internal/sealed". | **Done** in Phase 2 (P2.2: `4bdac3f`, `393fdfa`, `28d8973`, `7284561`). Visibility/sealed rules were not part of it; see P2.2. |
-| R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Proposed.** Roslyn syntax only, no build. |
+| R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Done** (P3.5: design `4dc0919`, implementation `7db1ba4`). Handlers only; other types are future work. |
 | R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Done** (P3.1, 0b6d8b5). |
 | R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Done** (P3.2). Limitation: a distributed system split across several solutions is not detected. |
 | R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2. **Done in P3.3**: those three are fixed or explained, and the remaining deltas are inherent and reported by a diagnostic. |
@@ -349,3 +349,51 @@ Left open (scope limits, documented in the design note):
   paths of the handler and are not reported.
 - Framework-thrown exceptions (EF `DbUpdateConcurrencyException`, `OperationCanceledException`) are not inferred.
 - Polymorphic or name-ambiguous domain calls are not followed (fail-closed).
+
+## P3.5 R3: handler metrics with opt-in limits: done (design 4dc0919, implementation 7db1ba4)
+
+Design note: `docs/design/handler-metrics.md`; user docs: `docs/configuration.md#handler-metric-limits`.
+
+Decisions:
+- **Syntax only, shared by both modes.** Each file that declares a handler is parsed once with Roslyn's parser (no
+  compilation), so text and Roslyn modes give the same numbers by construction. Verified: identical metrics on all 18
+  repos for every handler both modes find (the only differences are the brighter/evo-arch handlers one mode does not
+  find at all, the inherent duplicate-type cases from P3.3).
+- **Scope is handlers** (request and notification), because R3 is about slices. The calculator takes any type
+  declaration, so services or entities can be added later without new counting rules.
+- **Metrics:** code lines (lines holding a token, so comments and blank lines do not count), constructor parameters
+  (primary constructors included), fan-out to source-declared types (framework types cannot be told apart without a
+  compilation, so they are left out on purpose), and the highest McCabe complexity of any member (lambdas count toward
+  their member; on a tie the report names a method, not the constructor).
+- **Limits are opt-in** (`metrics` in `.cqrslens.json`). Default limits would add warnings to every existing baseline
+  and CI run on upgrade, and good limits differ between vertical-slice and layered codebases. Each configured limit
+  enables one warning code (`HandlerTooLong`, `HandlerTooManyDependencies`, `HandlerHighFanOut`, `HandlerTooComplex`);
+  `rules` can raise them to `error` for `--strict`. Limits are inclusive. Test-project handlers are measured but not
+  checked. The JSON schema and the rule-code list were updated, and limits are part of the analysis cache key.
+- The metrics are additive JSON (`metrics` on `handlers[]` and `notificationHandlers[]`); no existing field changed.
+
+Verified (text mode, with limits lines 60 / dependencies 5 / fan-out 10 / complexity 8 given through `--config`):
+
+| Repo | Most complex handler (lines, ctor deps, fan-out, complexity) | Findings |
+|---|---|---|
+| jt-clean | `UpdateTodoListCommandHandler` (20, 1, 4, 2) | none: thin template handlers |
+| dotnet/eShop | `CreateOrderCommandHandler` (35, 5, 7, 6) | none (5 dependencies is at the limit) |
+| ardalis/CleanArchitecture | `CheckoutHandler` (35, 3, 13, 5) | 1 `HandlerHighFanOut` |
+| brighter | `FireSchedulerRequestHandler` (84, 2, 12, 12) | 2 too long, 1 high fan-out, 1 too complex |
+| modular monolith (kgrzybek) | `AuthenticateCommandHandler` (47, 1, 7, 4) | 10 too long, 3 high fan-out |
+
+Full testbed run9 (`_logs/run9.jsonl`): all 36 runs exit 0 and every count is unchanged from run8. The new phase costs
+0.1-0.4 s per repo in text mode, most of it the first use of the Roslyn parser; brighter (346 handlers) is the largest
+at 0.38 s.
+
+Tests: `HandlerMetricsTests` (5): exact metrics in both modes (comment and blank lines, primary constructor, discard
+switch arm, nested types and framework types excluded from fan-out, notification handler); opt-in limits with
+inclusive bounds, a severity override and a skipped test-project handler; config parsing and rejection of non-positive
+or unknown limits; JSON, Markdown, agent and MCP `trace_slice`. Red check: the 4 analysis tests fail without the
+analyzer call (the config test does not depend on it).
+
+Left open:
+- Metrics for services, repositories and domain types.
+- Semantic fan-out (framework types, resolved symbols) needs a compilation, which R3 excludes.
+- The Roslyn parser's first-use cost in text mode is paid even when no report shows metrics; parsing could be skipped
+  for `--format agent --slice` runs that touch one slice. Not worth the complexity at 0.1-0.4 s.
