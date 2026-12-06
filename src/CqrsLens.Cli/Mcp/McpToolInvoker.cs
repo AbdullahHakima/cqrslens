@@ -34,17 +34,11 @@ internal static class McpToolInvoker {
             return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
         }
         var workspaceRoot = defaultOptions.Path ?? Directory.GetCurrentDirectory();
-        string targetPath;
-        if (!string.IsNullOrWhiteSpace(arguments.Path)) {
-            if (!McpPathGuard.TryValidateDirectory(arguments.Path, workspaceRoot, defaultOptions.AllowedRoots,
-                    defaultOptions.AllowExternalPaths, out targetPath, out var pathError)) {
-                return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
-            }
-        } else {
-            targetPath = workspaceRoot;
-            if (!Directory.Exists(targetPath))
-                return McpResponses.BuildToolResult(idNode, $"error: path not found: {targetPath}", isError: true);
+        if (!McpPathGuard.TryValidateScanTarget(arguments.Path, workspaceRoot, defaultOptions.AllowedRoots,
+                defaultOptions.AllowExternalPaths, out var scanTarget, out var pathError)) {
+            return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
         }
+        var targetPath = scanTarget.Root;
         string? validatedBasePath = null;
         if (toolName == "diff_architecture") {
             if (!McpPathGuard.TryValidatePath(arguments.Base!, workspaceRoot, defaultOptions.AllowedRoots,
@@ -71,11 +65,14 @@ internal static class McpToolInvoker {
         }
         AnalysisResult result;
         try {
-            result = McpScanProvider.GetOrRun(targetPath, arguments.Analysis, defaultOptions,
+            result = McpScanProvider.GetOrRun(scanTarget, arguments.Analysis, defaultOptions,
                 cache, refresh: toolName is McpModelingTools.VerifySliceDesign or McpModelingTools.VerifyTddCycle);
         } catch (Exception ex) {
             return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
         }
+        if (toolName == "diff_architecture" && scanTarget.ProjectScope is not null && Directory.Exists(validatedBasePath))
+            // A scoped head against an unscoped base folder would report every out-of-scope project as removed.
+            return McpResponses.BuildToolResult(idNode, "error: diff_architecture compares folders; pass a folder path (or a JSON snapshot as base) instead of a solution or project file.", isError: true);
         if (toolName == "diff_architecture") return RunDiffTool(idNode, arguments, validatedBasePath!, targetPath, result, defaultOptions);
         if (modelingTool is not null) return modelingTool(result);
         return toolName switch {
@@ -331,20 +328,13 @@ internal static class McpToolInvoker {
     internal static class McpSystemOverviewTool {
         public static string Execute(JsonNode? idNode, McpToolArguments arguments, CliOptions defaultOptions, McpScanCache cache) {
             var workspaceRoot = defaultOptions.Path ?? Directory.GetCurrentDirectory();
-            string targetPath;
-            if (!string.IsNullOrWhiteSpace(arguments.Path) || (arguments.Path is not null && arguments.Path.Any(char.IsControl))) {
-                if (!McpPathGuard.TryValidateDirectory(arguments.Path!, workspaceRoot, defaultOptions.AllowedRoots,
-                        defaultOptions.AllowExternalPaths, out targetPath, out var pathError)) {
-                    return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
-                }
-            } else {
-                targetPath = workspaceRoot;
-                if (!Directory.Exists(targetPath))
-                    return McpResponses.BuildToolResult(idNode, $"error: path not found: {targetPath}", isError: true);
+            if (!McpPathGuard.TryValidateScanTarget(arguments.Path, workspaceRoot, defaultOptions.AllowedRoots,
+                    defaultOptions.AllowExternalPaths, out var scanTarget, out var pathError)) {
+                return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
             }
             AnalysisResult result;
             try {
-                result = McpScanProvider.GetOrRun(targetPath, arguments.Analysis, defaultOptions, cache);
+                result = McpScanProvider.GetOrRun(scanTarget, arguments.Analysis, defaultOptions, cache);
             } catch (Exception ex) {
                 return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
             }

@@ -5,8 +5,14 @@ namespace CqrsLens;
 internal static class McpScanProvider {
     public static AnalysisResult GetOrRun(string path, string? analysisOverride, CliOptions defaultOptions, McpScanCache cache, bool refresh = false) {
         var fullRoot = Path.GetFullPath(path);
-        var (mode, analysisOptions) = ResolveScanInputs(fullRoot, analysisOverride, defaultOptions);
-        var cacheKey = $"{fullRoot}|{mode}";
+        return GetOrRun(new ScanTarget(fullRoot, fullRoot, null), analysisOverride, defaultOptions, cache, refresh);
+    }
+
+    /// <summary>Scans a validated target. The cache key includes the project scope, so a solution and its folder never share an entry.</summary>
+    public static AnalysisResult GetOrRun(ScanTarget target, string? analysisOverride, CliOptions defaultOptions, McpScanCache cache, bool refresh = false) {
+        var fullRoot = Path.GetFullPath(target.Root);
+        var (mode, analysisOptions) = ResolveScanInputs(Path.GetFullPath(target.ConfigRoot), analysisOverride, defaultOptions, target.ProjectScope);
+        var cacheKey = $"{fullRoot}|{mode}|{target.ScopeKey}";
         var fingerprint = McpScanFingerprintCalculator.Calculate(fullRoot, defaultOptions.ConfigPath, defaultOptions.BaselinePath);
         if (!refresh && cache.TryGet(cacheKey, fingerprint, out var cached)) return cached;
         var result = Analyzer.Analyze(fullRoot, mode, analysisOptions);
@@ -23,7 +29,8 @@ internal static class McpScanProvider {
     /// The MCP diff tool passes these to the CLI's snapshot loader when its base operand is a folder,
     /// exactly as the CLI's <c>--diff</c> passes the head scan's options.
     /// </summary>
-    internal static (AnalysisMode Mode, AnalysisOptions Options) ResolveScanInputs(string fullRoot, string? analysisOverride, CliOptions defaultOptions) {
+    internal static (AnalysisMode Mode, AnalysisOptions Options) ResolveScanInputs(string fullRoot, string? analysisOverride, CliOptions defaultOptions,
+        IReadOnlySet<string>? projectScope = null) {
         var settings = ConfigurationLoader.Load(fullRoot, defaultOptions.ConfigPath);
         var mode = ResolveAnalysisMode(analysisOverride, defaultOptions, settings);
         var markers = defaultOptions.MarkersSpecified ? defaultOptions.Markers : settings.Markers;
@@ -31,7 +38,7 @@ internal static class McpScanProvider {
         var analysisOptions = new AnalysisOptions {
             Markers = markers, HandlerMarkers = handlerMarkers, Include = settings.Include, Exclude = settings.Exclude,
             LayerOverrides = settings.LayerOverrides, RuleSeverities = settings.RuleSeverities,
-            ArchitectureRules = settings.ArchitectureRules,
+            ArchitectureRules = settings.ArchitectureRules, ProjectScope = projectScope,
         };
         return (mode, analysisOptions);
     }
