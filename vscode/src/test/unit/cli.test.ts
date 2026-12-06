@@ -38,9 +38,17 @@ describe('resolveCli', () => {
   it('runs a dll through dotnet, resolving relative paths against the workspace', () => {
     const dir = mkdtempSync(join(tmpdir(), 'noctua-dll-'));
     writeFileSync(join(dir, 'cqrslens.dll'), '');
-    const cli = resolveCli('./cqrslens.dll', dir);
+    const cli = resolveCli('./cqrslens.dll', dir, {});
     assert.equal(cli.command, 'dotnet');
     assert.deepEqual(cli.prefixArgs, [join(dir, 'cqrslens.dll')]);
+  });
+
+  it('prefers the dotnet host under DOTNET_ROOT, for user-local installs missing from PATH', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'noctua-root-'));
+    writeFileSync(join(dir, 'cqrslens.dll'), '');
+    writeFileSync(join(dir, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), '');
+    assert.equal(resolveCli(join(dir, 'cqrslens.dll'), undefined, { DOTNET_ROOT: dir }).command, join(dir, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'));
+    assert.equal(resolveCli(join(dir, 'cqrslens.dll'), undefined, { DOTNET_ROOT: join(dir, 'missing') }).command, 'dotnet');
   });
 
   it('reports a missing dll or executable path before spawning', () => {

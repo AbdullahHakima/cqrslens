@@ -103,7 +103,7 @@ export function runCli(cli: CliCommand, args: readonly string[], options: RunOpt
     child.on('error', (error: NodeJS.ErrnoException) => {
       finish(() => {
         if (error.code === 'ENOENT') {
-          const what = cli.command === 'dotnet' ? 'The dotnet executable was not found on PATH.' : `${cli.display} was not found.`;
+          const what = cli.command === 'dotnet' ? 'The dotnet executable was not found on PATH (set DOTNET_ROOT or put dotnet on PATH).' : `${cli.display} was not found.`;
           reject(new CliNotFoundError(cli.display, what));
         } else reject(error);
       });
