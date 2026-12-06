@@ -1,0 +1,107 @@
+{
+  "name": "noctua-vscode",
+  "displayName": "Noctua (CqrsLens)",
+  "description": "CQRS slice map, architecture checks, failure paths and metrics for .NET solutions, from the cqrslens CLI. No build needed.",
+  "version": "0.1.0",
+  "publisher": "cqrslens",
+  "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/AbdullahHakima/cqrslens" },
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Linters", "Visualization", "Other"],
+  "main": "./lib/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*.sln",
+    "workspaceContains:**/*.slnx",
+    "workspaceContains:**/*.csproj"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "noctua", "title": "Noctua", "icon": "media/noctua.svg" }
+      ]
+    },
+    "views": {
+      "noctua": [
+        { "id": "noctua.slices", "name": "Slices" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "noctua.slices",
+        "contents": "No scan yet.\n[Scan workspace](command:noctua.scan)\n[Pick solution](command:noctua.pickSolution)"
+      }
+    ],
+    "commands": [
+      { "command": "noctua.scan", "title": "Scan workspace", "category": "Noctua", "icon": "$(refresh)" },
+      { "command": "noctua.cancelScan", "title": "Cancel scan", "category": "Noctua", "icon": "$(stop)" },
+      { "command": "noctua.pickSolution", "title": "Pick solution", "category": "Noctua" },
+      { "command": "noctua.showSliceTrace", "title": "Show slice trace", "category": "Noctua" },
+      { "command": "noctua.showImpact", "title": "Show impact", "category": "Noctua" },
+      { "command": "noctua.openLocation", "title": "Open source location", "category": "Noctua" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "noctua.scan", "when": "view == noctua.slices && !noctua.scanning", "group": "navigation" },
+        { "command": "noctua.cancelScan", "when": "view == noctua.slices && noctua.scanning", "group": "navigation" }
+      ],
+      "view/item/context": [
+        { "command": "noctua.showSliceTrace", "when": "view == noctua.slices && viewItem == request", "group": "noctua@1" },
+        { "command": "noctua.showImpact", "when": "view == noctua.slices && viewItem =~ /^(request|handler)$/", "group": "noctua@2" }
+      ],
+      "commandPalette": [
+        { "command": "noctua.openLocation", "when": "false" },
+        { "command": "noctua.cancelScan", "when": "noctua.scanning" }
+      ]
+    },
+    "configuration": {
+      "title": "Noctua",
+      "properties": {
+        "noctua.cliPath": {
+          "type": "string",
+          "default": "cqrslens",
+          "markdownDescription": "The `cqrslens` executable (the .NET global tool: `dotnet tool install -g CqrsLens`), or a path to `cqrslens.dll`, which is run with `dotnet`."
+        },
+        "noctua.analysis": {
+          "type": "string",
+          "enum": ["text", "roslyn"],
+          "default": "text",
+          "markdownDescription": "Analysis mode passed as `--analysis`. `text` is the fast default; `roslyn` resolves symbols semantically."
+        },
+        "noctua.configFile": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional `.cqrslens.json` passed as `--config`. Relative paths resolve against the first workspace folder. Empty: the CLI's own discovery."
+        },
+        "noctua.solution": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The `.sln` or `.slnx` to scan, set by **Noctua: Pick solution**. Empty: scan the first workspace folder."
+        },
+        "noctua.timeoutSeconds": {
+          "type": "number",
+          "default": 600,
+          "minimum": 10,
+          "markdownDescription": "Stop a CLI run after this many seconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "lint": "tsc -p . --noEmit",
+    "test:unit": "npm run compile && node --test \"lib/test/unit/**/*.test.js\"",
+    "test:integration": "npm run compile && node lib/test/integration/runTests.js",
+    "package": "vsce package --no-dependencies -o ../../cqrslens-artifacts/"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.95.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.1",
+    "mocha": "12.0.3",
+    "typescript": "6.0.3"
+  }
+}
