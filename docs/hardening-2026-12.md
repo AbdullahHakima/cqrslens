@@ -274,4 +274,4 @@ Verified on labelled samples (text mode):
 | ABP | per solution | one label for 33 solutions | framework and module dev solutions (AuthServer + HttpApi.Host + Web) are distributed; templates/console is not |
 | jt-clean | unchanged | Clean Architecture, CQRS, Minimal API | unchanged |
 
-Tests: `ArchitectureStyleSolutionTests` (5): AppHost + 1 API, AppHost + 2 APIs, a library that maps endpoints, repeated project names across solutions, and independent single-API solutions together with a single-solution scan. Red check: 3 of 5 fail without the change. The other 2 (AppHost + 2 APIs, single-solution scan) guard against swinging the other way.
+Tests: `ArchitectureStyleSolutionTests` (5): AppHost + 1 API, AppHost + 2 APIs, a library that maps endpoints, repeated project names across solutions, and independent single-API solutions together with a single-solution scan. Red check: 4 of 5 fail without the change. The AppHost fixture wires a database through `WithReference`, so it has the integration flow the old rule keyed on. The one that passes (AppHost + 2 APIs) guards against swinging the other way.

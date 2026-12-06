@@ -26,13 +26,15 @@ public sealed class ArchitectureStyleSolutionTests
           .File("Shop.AppHost/Shop.AppHost.csproj", AppHostCsproj)
           .File("Shop.AppHost/Program.cs", """
               var builder = DistributedApplication.CreateBuilder(args);
-              builder.AddProject<Projects.Shop_Web>("web");
+              var db = builder.AddPostgres("pg").AddDatabase("shop");
+              builder.AddProject<Projects.Shop_Web>("web").WithReference(db);
               builder.Build().Run();
               """);
 
         var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
 
         Assert.Contains(result.ServiceProfiles, p => p.RuntimeRole == ServiceRuntimeRole.Orchestrator);
+        Assert.NotEmpty(result.IntegrationFlows);
         Assert.DoesNotContain(Micro, result.ArchitectureStyles);
     }
 
