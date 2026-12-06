@@ -185,6 +185,7 @@ public static class HtmlReportGenerator {
                 html.AppendLine("<div class=\"portal-body\">");
                 HtmlDiagramSectionRenderer.AppendCqrs(html, result, renderMode, cqrsMapSplit);
                 HtmlValidationCoverageSectionRenderer.Append(html, result);
+                HtmlFailurePathsSectionRenderer.Append(html, result);
                 var seqHtml = new StringBuilder();
                 HtmlSequenceSectionRenderer.Append(seqHtml, result, renderMode);
                 if (seqHtml.Length > 0) {
@@ -958,6 +959,23 @@ public static class HtmlReportGenerator {
             html.AppendLine($"<tr><td><strong>{Encode(solution.Project)}</strong></td>" + $"<td><strong>{solution.Requests}</strong></td>" +
                             $"<td><strong>{solution.Covered}</strong></td>" + $"<td><strong>{Encode(ValidationCoverageView.CoverageText(solution))}</strong></td>" +
                             $"<td><strong>{solution.Validators}</strong></td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlFailurePathsSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var requests = FailurePathText.RequestsWithFailures(result).ToList();
+            if (requests.Count == 0) return;
+            html.AppendLine("<h2>Failure Paths</h2>");
+            html.AppendLine("<p class=\"note\">How each slice can fail and the HTTP status the caller sees: mapped in source, " +
+                            "a library default (convention), or ASP.NET Core's 500 for an exception nothing maps (unhandled).</p>");
+            html.AppendLine("<table><thead><tr><th>Slice</th><th>Failure</th><th>Raised by</th><th>HTTP</th><th>Where</th></tr></thead><tbody>");
+            foreach (var request in requests)
+                foreach (var path in request.FailurePaths)
+                    html.AppendLine($"<tr><td>{Encode(request.Name)}</td><td><code>{Encode(path.Failure)}</code></td>" +
+                                    $"<td>{Encode(FailurePathText.Origin(path))}</td><td>{Encode(FailurePathText.Status(path))}</td>" +
+                                    $"<td>{Encode(path.Location?.ToString() ?? "")}</td></tr>");
             html.AppendLine("</tbody></table>");
         }
     }

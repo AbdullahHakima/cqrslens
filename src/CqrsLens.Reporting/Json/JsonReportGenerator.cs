@@ -32,6 +32,10 @@ public static class JsonReportGenerator {
                 Watermark = result.Watermark, Conventions = result.Conventions.Count > 0 ? result.Conventions.ToList() : null,
                 ArchitectureStyles = result.ArchitectureStyles.Count > 0 ? result.ArchitectureStyles.ToList() : null,
                 Solutions = result.SolutionStyles.Count > 0 ? result.SolutionStyles.ToList() : null,
+                ExceptionMappings = result.ExceptionMappings.Count > 0
+                    ? result.ExceptionMappings.Select(m => new JsonExceptionMapping {
+                        Failure = m.Failure, StatusCode = m.StatusCode, Project = m.ProjectName, Location = ToJsonLocation(m.Location),
+                    }).ToList() : null,
                 DiscoveredFileCount = result.DiscoveredFileCount, FileCount = result.FileCount,
                 BaselineApplied = result.BaselineApplied, CanRunStrictChecks = result.CanRunStrictChecks, Summary = new JsonSummary {
                     Projects = result.Projects.Count, Requests = result.Requests.Count, Handlers = result.Handlers.Count, Validators = result.Validators.Count,
@@ -54,6 +58,10 @@ public static class JsonReportGenerator {
                         TouchedEntities = r.TouchedEntities.Count > 0 ? r.TouchedEntities.ToList() : null,
                         PublishedNotifications = r.PublishedNotifications.Count > 0 ? r.PublishedNotifications.ToList() : null,
                         DispatchedRequests = r.DispatchedRequests.Count > 0 ? r.DispatchedRequests.ToList() : null, Location = ToJsonLocation(r.Location),
+                        FailurePaths = r.FailurePaths.Count > 0 ? r.FailurePaths.Select(f => new JsonFailurePath {
+                            Failure = f.Failure, Kind = f.Kind, Origin = f.Origin, Via = f.Via, StatusCode = f.StatusCode, StatusSource = f.StatusSource,
+                            MappingLocation = ToJsonLocation(f.MappingLocation), Location = ToJsonLocation(f.Location),
+                        }).ToList() : null,
                     }).ToList(), Handlers = result.Handlers.OrderBy(h => h.FullName, StringComparer.Ordinal)
                     .ThenBy(h => h.RequestName, StringComparer.Ordinal).Select(h => new JsonHandler {
                         Name = h.Name, Namespace = EmptyToNull(h.Namespace), FullName = h.FullName, RequestName = h.RequestName,

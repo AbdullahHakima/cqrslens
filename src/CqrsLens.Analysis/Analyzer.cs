@@ -82,6 +82,8 @@ public static class Analyzer {
         // members. Additive model data; no existing count or surface reads it yet.
         ServiceCallEdgeResolver.Build(parsedFiles, result, serviceHierarchy);
         phases.Record("Resolve service calls");
+        FailurePathAnalyzer.Analyze(parsedFiles, result, serviceHierarchy);
+        phases.Record("Failure paths");
         FlowAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Flow graph");
         var systemContext = SystemEntrypointDiscovery.CreateContext(parsedFiles, result, serviceHierarchy, pathFilter);
@@ -377,7 +379,7 @@ public static class Analyzer {
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;

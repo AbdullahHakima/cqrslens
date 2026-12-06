@@ -102,6 +102,9 @@ public sealed class AnalysisResult {
     /// <summary>Per-solution styles; filled only for a folder scan that contains two or more solutions with scanned projects.</summary>
     public List<SolutionStyleInfo> SolutionStyles { get; } = new();
 
+    /// <summary>Failure → HTTP status mappings declared in source (R8).</summary>
+    public List<ExceptionMappingInfo> ExceptionMappings { get; } = new();
+
     /// <summary>Internal per-service dependency and persistence summary populated during system scanning for universal change-impact traversal. Kept internal so JSON contracts stay unchanged.</summary>
     internal Dictionary<string, ServiceClassEffect> ServiceClassEffects { get; } = new(StringComparer.Ordinal);
 

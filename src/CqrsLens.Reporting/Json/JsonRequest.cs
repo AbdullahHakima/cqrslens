@@ -10,4 +10,7 @@ internal sealed class JsonRequest {
     public List<string>? Entrypoints { get; set; } public List<string>? TouchedEntities { get; set; }
     public List<string>? PublishedNotifications { get; set; } public List<string>? DispatchedRequests { get; set; }
     public JsonLocation? Location { get; set; }
+
+    /// <summary>Additive (R8): ways the slice fails and the HTTP status each produces. Omitted when empty.</summary>
+    public List<JsonFailurePath>? FailurePaths { get; set; }
 }

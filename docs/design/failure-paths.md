@@ -49,14 +49,21 @@ body (depth 3, cycle-safe). Then in domain methods the handler calls (below).
   - Ardalis.Result: `Result.NotFound/Invalid/Error/Conflict/Unauthorized/Forbidden/CriticalError/Unavailable`, also on `Result<T>`.
   - ErrorOr: `Error.NotFound/Validation/Conflict/Unauthorized/Forbidden/Failure/Unexpected`.
   - FluentResults: `Result.Fail`.
-- Validators: a request with one or more validators gets a `ValidationException` (`kind: validation`, `origin: validator`).
-  This is what MediatR/Mediator validation behaviors and FluentValidation auto-validation raise.
+- Validators: a request with one or more validators gets the failure its validation pipeline behavior raises: the
+  exception a behavior named `*Validat*` throws (eShop wraps failures in `OrderingDomainException`), or the failure result
+  it returns (ErrorOr's `Error.Validation` in amantinband/clean-architecture). When no behavior raises anything
+  (FluentValidation auto-validation, endpoint filters), the failure is FluentValidation's `ValidationException`.
+  `origin` is `validator`.
+- Constructor guards in the handler (`?? throw new ArgumentNullException(nameof(repo))`) are skipped. They fail when DI
+  builds the handler, not per request.
 
 Comments and strings are masked out. A `throw;` rethrow and `throw ex;` (no type) are ignored.
 
 **Domain methods.** A method name called on a receiver in the handler body (`entity.Complete(`) is followed only when
 exactly one non-handler class in a Domain-layer project declares a method with that name. An ambiguous name is not
-followed. That is fail-closed: a missed path beats an invented one. Depth 1.
+followed. That is fail-closed: a missed path beats an invented one. Depth 1. Inside a followed service or domain method,
+calls to methods of the same class are followed two levels deep, so a throw moved into a private helper is still found
+(eShop's `Order.SetCancelledStatus` → `StatusChangeException`).
 
 ### 2. Mappings (key → status)
 

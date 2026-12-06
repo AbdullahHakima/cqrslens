@@ -748,6 +748,7 @@ public static class ReportGenerator {
             } else {
                 MarkdownCqrsWriter.Write(md, result, cqrsMapSplit);
                 MarkdownValidationCoverageWriter.Write(md, result);
+                MarkdownFailurePathsWriter.Write(md, result);
                 MarkdownDiagramWriter.WriteFlow(md, result);
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownSequenceWriter.Write(md, result);
@@ -817,6 +818,25 @@ public static class ReportGenerator {
             var solution = view.Solution;
             md.AppendLine($"| **{TableCell(solution.Project)}** | **{solution.Requests}** | " +
                           $"**{solution.Covered}** | **{TableCell(ValidationCoverageView.CoverageText(solution))}** | " + $"**{solution.Validators}** |");
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownFailurePathsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var requests = FailurePathText.RequestsWithFailures(result).ToList();
+            if (requests.Count == 0) return;
+            md.AppendLine("## Failure Paths");
+            md.AppendLine();
+            md.AppendLine("_How each slice can fail and the HTTP status the caller sees. Statuses come from mappings found in source " +
+                          "(mapped), library defaults when no mapping exists (convention), or ASP.NET Core's 500 for an exception nothing maps (unhandled)._");
+            md.AppendLine();
+            md.AppendLine("| Slice | Failure | Raised by | HTTP | Where |");
+            md.AppendLine("| --- | --- | --- | --- | --- |");
+            foreach (var request in requests)
+                foreach (var path in request.FailurePaths)
+                    md.AppendLine($"| {TableCell(request.Name)} | `{TableCell(path.Failure)}` | {TableCell(FailurePathText.Origin(path))} | " +
+                                  $"{TableCell(FailurePathText.Status(path))} | {TableCell(path.Location?.ToString() ?? "")} |");
             md.AppendLine();
         }
     }

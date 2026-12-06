@@ -15,6 +15,10 @@ internal sealed class JsonReportDocument {
     /// <summary>Additive section: styles per solution when a folder scan holds two or more solutions. Omitted otherwise.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<SolutionStyleInfo>? Solutions { get; set; }
+
+    /// <summary>Additive section (R8): failure → HTTP status mappings declared in source. Omitted when empty.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<JsonExceptionMapping>? ExceptionMappings { get; set; }
     public bool BaselineApplied { get; set; } public bool CanRunStrictChecks { get; set; }
     public JsonSummary Summary { get; set; } = new(); public List<JsonProject> Projects { get; set; } = new();
     public List<JsonRequest> Requests { get; set; } = new(); public List<JsonHandler> Handlers { get; set; } = new();

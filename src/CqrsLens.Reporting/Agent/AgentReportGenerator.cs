@@ -578,6 +578,8 @@ public static class AgentReportGenerator {
             if (r.Handlers.Count > 5)
                 sb.AppendLine($"  - _+{r.Handlers.Count - 5} more handler(s)._");
         }
+        if (r.FailurePaths.Count > 0)
+            sb.AppendLine($"- **Fails with**: {JoinLimited(r.FailurePaths, MaxListItems, f => $"`{f.Failure}` → {FailurePathText.Status(f)} via {FailurePathText.Origin(f)}{FormatLoc(f.Location)}")}");
         sb.AppendLine();
     }
     internal static void AppendDirectEntrypoint(StringBuilder sb, SystemEntrypointInfo ep) {
@@ -1236,6 +1238,18 @@ public static class AgentReportGenerator {
         var endpoints = ResolvedEndpointNodes(request, endpointsByRequest, allowSimpleNameEndpointFallback);
         if (endpoints.Count > 0) slice["endpoints"] = endpoints;
         if (request.Entrypoints.Count > 0) slice["entrypoints"] = StringArray(request.Entrypoints);
+        if (request.FailurePaths.Count > 0) {
+            var failures = new JsonArray();
+            foreach (var path in request.FailurePaths) {
+                var node = new JsonObject { ["failure"] = path.Failure, ["kind"] = path.Kind, ["origin"] = path.Origin, ["statusSource"] = path.StatusSource };
+                if (path.Via is not null) node["via"] = path.Via;
+                if (path.StatusCode is { } status) node["statusCode"] = status;
+                if (path.MappingLocation is { } mapping) node["mappingLocation"] = $"{mapping.File}:{mapping.Line}";
+                if (path.Location is { } loc) node["location"] = $"{loc.File}:{loc.Line}";
+                failures.Add(node);
+            }
+            slice["failurePaths"] = failures;
+        }
         return slice;
     }
     private static JsonObject RequestNode(CqrsRequest request) {
