@@ -148,7 +148,7 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Done** (P3.2). Limitation: a distributed system split across several solutions is not detected. |
 | R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2. **Done in P3.3**: those three are fixed or explained, and the remaining deltas are inherent and reported by a diagnostic. |
 | R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
-| R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Proposed** |
+| R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Done** (P3.4: design `6597b27`, implementation `a95b7f5`). |
 | R9 | `--hotspots`: git churn × handler size per slice. | **Proposed** |
 | R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
 | R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Proposed.** Changes the supported test matrix; owner's call. |
@@ -298,3 +298,54 @@ Style changes seen in run7 (from R5, recorded here because run7 is the first ful
 - todoapi: no longer Microservices. Its AppHost runs one API and one Blazor web front end, which is client/server, not a service mesh.
 - eshop-modernizing: was Microservices and is now **Modular Monolith**, through `eShopLegacyMVC.sln`. That sln holds the legacy MVC app and its ported copy, each with a DbContext, which trips the existing "two DbContext projects means modular monolith" signal. **Known weakness, left open**: that heuristic predates this pass, and a better signal needs its own labelled samples.
 - abp and eventsourcing: gained styles because the repo label is now the union of per-solution labels.
+
+## P3.4 R8: failure paths per slice: done (design 6597b27, implementation a95b7f5)
+
+Design note: `docs/design/failure-paths.md`. Each request gets `failurePaths`: what can fail (exception type or result
+failure such as `Result.NotFound` / `Error.Validation`), where it is raised (handler, validator, service, domain, with
+`via` and a location), and the HTTP status with its source (`mapped` from a source-declared mapping, `convention`, or
+`unmapped`). The source-declared mappings found are listed once in JSON `exceptionMappings`. Shown in JSON, the Markdown
+and HTML "Failure Paths" section, the agent slice ("Fails with"), and MCP `trace_slice`.
+
+Decisions:
+- **Source-declared mappings win over conventions.** Recognised mapping shapes: `switch` arms (`NotFoundException =>`,
+  `case NotFoundException:`, `NotFoundException e =>`), `catch (X)` blocks, `typeof(X)` dictionaries (Jason Taylor's
+  `ProblemDetailsExceptionHandler`), `MapToStatusCode<X>`, and Ardalis `ResultStatus.Y` / ErrorOr `ErrorType.Y` switches.
+  The status is read from `StatusCodes.StatusNNN`, `HttpStatusCode.Name`, `Status = NNN` or `Results`/`TypedResults`
+  helpers within the arm. Only statuses ≥ 400 count. Test projects are skipped.
+- A mapping applies through the exception's **source-declared ancestry** (a `TodoNotFoundException : NotFoundException`
+  inherits the 404). Mappings in projects that reference the handler's project are preferred, so a sample's middleware
+  does not decide a template's status. When candidates disagree, the status is left empty and marked `mapped`: no guess.
+- **Unmapped exceptions report 500** (what ASP.NET Core does); unmapped result failures report no status, because the
+  endpoint decides.
+- **Validators report what the validation behavior actually raises**, not a blanket 400. eShop's behavior throws
+  `OrderingDomainException`, which nothing maps, so eShop's validators correctly show 500. amantinband's returns
+  `Error.Validation`, mapped to 400 by its `ApiController`. Only without such a behavior does the
+  `ValidationException → 400` convention apply.
+- **Fail-closed following.** Services are followed through the existing service-call edges (depth 3). Domain methods
+  are followed only when the called name is declared by exactly one domain class. Same-class helpers are followed two
+  levels deep. Constructor `ArgumentNullException` guards are dropped because they fail at DI time, not per request.
+
+Verified (both modes give identical failure paths on all four repos):
+
+| Repo | Slices with paths | Paths (mapped / unmapped) | Mappings | Notable |
+|---|---|---|---|---|
+| jt-clean | 9 / 11 | 15 (11 / 4) | 4, all in `ProblemDetailsExceptionHandler` | validators → 400; `Guard.Against.NotFound` → 404; `UnsupportedColourException` from domain `Colour.From` → 500 (a real unhandled path) |
+| dotnet/eShop | 3 / 8 | 6 (0 / 6) | 0 | `CancelOrder`/`ShipOrder`: `OrderingDomainException` from the validator behavior and from `Order.Set*Status` → 500; `CreateOrder`: `ArgumentNullException` via `IntegrationEventLogService.SaveEventAsync` → 500 |
+| ardalis/CleanArchitecture | 15 / 23 | 16 (16 / 0) | 10 | `Result.NotFound` → 404 and `Result.Invalid` → 400 via the endpoint/extension switches; `DeleteContributor` found through `DeleteContributorService` |
+| amantinband/clean-architecture | 7 / 12 | 14 (14 / 0) | 4 in `ApiController` | `Error.NotFound` → 404, `Error.Conflict` → 409, `Error.Validation` → 400; this repo maps `Error.Unauthorized` → 403, and the report says so |
+
+Full testbed run8 (`_logs/run8.jsonl`): all 18 repos exit 0, no slowdown flagged; the only count changes versus run7
+come from edge's namespace fix (P3.3).
+
+Tests: `FailurePathTests` (10): a Clean Architecture fixture in both modes; JSON, Markdown, agent and MCP surfaces;
+Ardalis Result through a service; ErrorOr by convention; an eShop-style wrapping validation behavior; an ErrorOr
+validation behavior; four mapping shapes, with a test-project mapping excluded. Red check: all fail without the analyzer.
+
+Left open (scope limits, documented in the design note):
+- Behaviors other than validation (authorization behaviors that throw `ForbiddenAccessException`) are not attached to
+  slices yet; a behavior applies to every request, which needs the behavior's constraints to be precise.
+- Statuses written directly in endpoint bodies (`return Results.NotFound()` without a handler failure) are not failure
+  paths of the handler and are not reported.
+- Framework-thrown exceptions (EF `DbUpdateConcurrencyException`, `OperationCanceledException`) are not inferred.
+- Polymorphic or name-ambiguous domain calls are not followed (fail-closed).
