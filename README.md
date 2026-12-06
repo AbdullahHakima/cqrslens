@@ -22,6 +22,11 @@ Noctua is a .NET CLI tool and read-only MCP server that statically scans any .NE
 - **Full CQRS depth (when present)**: Links commands/queries, handlers, FluentValidation / FastEndpoints validators, `IPipelineBehavior` chains, domain event fan-outs, dispatch call sites, and per-request sequence diagrams.
 - **Pre-implementation modeling & closed-loop TDD**: Evaluates proposed project references (`--proposal`), traces bidirectional blast radius (`--impact`), drafts/verifies slice contracts (`--draft-slice` / `--slice-design`), and gates TDD phases from `.trx` test runs (`--tdd-check`).
 - **Read-only MCP server**: Exposes 14 evidence-backed tools and 3 hardened workflow prompts over stdio (`cqrslens --mcp`).
+- **Message buses as slices**: MassTransit consumers and sagas, NServiceBus, Rebus and Brighter handlers are linked like mediator handlers, with request-client / `Send` / `Publish` dispatch edges.
+- **Custom architecture rules**: dependency and naming rules in `.cqrslens.json` (`architectureRules`) flow into `--strict`, baselines and SARIF ([configuration](docs/configuration.md#custom-architecture-rules)).
+- **Failure paths per slice**: what each slice can throw or return and the HTTP status a caller sees, from your exception handler / middleware mappings or common conventions.
+- **Handler metrics and hotspots**: code lines, constructor dependencies, fan-out and cyclomatic complexity per handler with opt-in limits, and `--hotspots` to rank slices by git churn × handler size (size only when there is no git).
+- **Solution-file input**: pass a folder, `.sln`, `.slnx`, `.slnf` or `.csproj` to the CLI or any MCP tool.
 
 ---
 
@@ -176,7 +181,7 @@ It provides 14 read-only tools and 3 workflow prompts (`model_feature`, `plan_re
 
 ## Real-World Validation
 
-Noctua is validated continuously with **100% shape and check parity between `--analysis text` and `--analysis roslyn`** across:
+Noctua is validated against public repositories in both analysis modes. On the pinned gallery below, shape and check counts are identical between `--analysis text` and `--analysis roslyn`. On the 18-repository hardening testbed (December 2026), they are identical everywhere except brighter handlers and evo-arch warnings: those repositories repeat the same fully qualified types across samples or chapters, which Roslyn mode cannot bind in one compilation and reports with a `RoslynDuplicateTypes` diagnostic ([details](docs/hardening-2026-12.md#p33-r6-remaining-textroslyn-deltas-done)). Validation sets:
 
 1. **Pinned 4-repository public benchmark gallery** (**105 projects, 154 requests, 154 handlers** — [`docs/validation.md`](docs/validation.md)):
 

@@ -147,7 +147,7 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Done** (P3.1, 0b6d8b5). |
 | R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Done** (P3.2). Limitation: a distributed system split across several solutions is not detected. |
 | R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2. **Done in P3.3**: those three are fixed or explained, and the remaining deltas are inherent and reported by a diagnostic. |
-| R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
+| R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Done** in Phase 4 (P4.1), after the owner approved it. |
 | R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Done** (P3.4: design `6597b27`, implementation `a95b7f5`). |
 | R9 | `--hotspots`: git churn × handler size per slice. | **Done** (P3.6: design `f86bc13`, implementation `f8d9ddc`). |
 | R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
@@ -465,3 +465,26 @@ Final numbers (run10; text / Roslyn):
 | nsb-workshop | 0.9 / 1.56 | 3 / 3 | 3 / 3 | 0 / 0 | 0 / 0 | 0 / 0 |
 | edge | 0.45 / 0.95 | 7 / 7 | 7 / 7 | 0 / 0 | 9 / 9 | 0 / 0 |
 | todoapi | 0.5 / 1.3 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+# Phase 4 (started 2026-12-06 15:25, Africa/Cairo): R7, R11, R10, approved by the owner
+
+## P4.1 R7: competitive positioning, facts only: done
+
+Facts checked on 2026-12-06 against public sources:
+- CqrsLens exposes 14 MCP tools (`tools/list` on the current build; `McpToolCatalog.KnownTools`). The competitive doc still said 13 in three places.
+- NDepend released an open-source MCP server (NDepend.MCP.Server) on 26 February 2026, with 14 tools over the NDepend API; it needs an
+  NDepend 2026.1.3+ redistributable and a built solution (ndepend.com/release-notes, ndepend.com/docs/mcp-server, github.com/ndepend/NDepend.MCP.Server).
+- NDepend 2027.1 (3 November 2026) adds NDepend.AI, which drives coding agents to fix issues and write tests, plus 28 security rules and .NET 11 support (ndepend.com/whatsnew).
+
+Changes:
+- Competitive doc: NDepend's MCP column is now "Yes" with those facts; the NDepend paragraph says MCP is not a differentiator. The parity bullet
+  states the run10 result (equal on 18 repos except brighter handlers and evo-arch warnings, both from duplicate fully qualified types, reported by
+  `RoslynDuplicateTypes`; diagnostics differ by design). Added solution-file input, the Phase 2/3 capabilities, three matrix rows (failure paths,
+  metrics, hotspots, with NDepend and SonarQube marked as far deeper on metrics), and a "verified as distinctive" list limited to the four points the
+  owner named, with an explicit "not distinctive" line (MCP, metrics, rules in general).
+- README: the "100% shape and check parity" sentence is replaced by the same scoped statement; new capability bullets.
+- `docs/hardcore-legacy-validation.md`: marked as a historical record with a pointer to the current parity statement (its numbers were not re-run).
+- Decision: the distinctive points are worded as "compared with the tools in this matrix, per their public docs", not "the only tool", because we
+  have not surveyed every tool.
+- Regression test: `PositioningDocsTests` (5) pins every "N tools" count in README and the competitive doc to `McpToolCatalog.KnownTools.Count`
+  and rejects "only/first/sole … MCP" wording. Red check: the old competitive doc fails (13 tools).
