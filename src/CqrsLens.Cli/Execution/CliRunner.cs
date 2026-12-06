@@ -32,6 +32,7 @@ public static class CliRunner {
             if (command.Options.DraftSliceRequest is not null) return DraftSliceCommand.Run(command.Options, stdout);
             if (command.Options.ImpactTarget is not null) return ChangeImpactCommand.Run(command.Options, stdout, stderr);
             if (command.Options.TddCheckPath is not null) return TddCycleCommand.Run(command.Options, stdout);
+            if (command.Options.Hotspots) return HotspotsCommand.Run(command.Options, stdout);
             return ScanCommand.Run(command.Options!, stdout, stderr);
         } catch (CliFailureException ex) {
             stderr.WriteLine($"error: {ex.Message}");
@@ -144,6 +145,17 @@ public static class CliRunner {
                 "md" => ImpactReportGenerator.GenerateMarkdown(report), "html" => ImpactReportGenerator.GenerateHtml(report, scan.RenderMode),
                 _ => JsonSerializer.Serialize(report, OutputOptions),
             };
+            ModelingOutputWriter.Write(options, stdout, output);
+            return ExitCodes.Success;
+        }
+    }
+
+    internal static class HotspotsCommand {
+        public static int Run(CliOptions options, TextWriter stdout) {
+            var scan = ScanPreparer.Prepare(options, requireProjects: false);
+            var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
+            var report = HotspotAnalyzer.Analyze(current, options.HotspotsSince ?? HotspotAnalyzer.DefaultSince);
+            var output = ModelingOutputWriter.ResolveFormat(options) == "md" ? HotspotReportGenerator.GenerateMarkdown(report) : HotspotReportGenerator.GenerateJson(report);
             ModelingOutputWriter.Write(options, stdout, output);
             return ExitCodes.Success;
         }

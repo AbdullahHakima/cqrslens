@@ -19,7 +19,7 @@ cqrslens <path-to-solution-folder> [-o OUTPUT] [--format md|html|json|agent] [--
 
 # Modeling, blast-radius impact & closed-loop TDD
 cqrslens <path-to-solution-folder> [--proposal FILE | --slice-design PATH | --draft-slice REQUEST | \
-  --impact TARGET [--impact-kind KIND] | --tdd-check FILE|DIR [--test-results FILE]] \
+  --impact TARGET [--impact-kind KIND] | --hotspots [--since WHEN] | --tdd-check FILE|DIR [--test-results FILE]] \
   [--format json|md|html] [--render mermaid|interactive|svg] [-o OUTPUT] [--strict]
 
 # MCP server
@@ -68,6 +68,8 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--draft-slice REQUEST` | Drafts a schema-valid v1 `SliceDesign` JSON to stdout from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. A `not_found` draft lists the closest real targets in `candidates`. |
 | `--impact TARGET` | Traces bounded bidirectional impact across projects, slices, entrypoints, integration flows, services, data stores, entities, and static test references. A `not_found` target prints a stderr warning with suggestions; the exit code stays 0. |
 | `--impact-kind KIND` | Disambiguates `--impact`: `project`, `entity`, `dbcontext`, `datastore`, `service`, `notification`, `handler`, `request`, `entrypoint`, or `event`. |
+| `--hotspots` | Ranks production slices by git churn × handler size: commits in the window that touched the slice's request, handler or validator files, times the handler's lines of code. JSON by default, `--format md` or an `.md` output for Markdown. Without git (not installed, not a repository, timeout) it still exits 0 and ranks by handler size, naming the reason. A shallow clone uses the fetched history and says so. Design: [design/hotspots.md](design/hotspots.md). |
+| `--since WHEN` | History window for `--hotspots`, as `git log --since` reads it (`"6 months ago"`, `2026-01-01`). Default `12 months ago`. Requires `--hotspots`. |
 | `--tdd-check FILE\|DIR` | Evaluates closed-loop TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) for one spec or a directory (`--strict`). |
 | `--test-results FILE` | Visual Studio `.trx` runtime test results passed to `--tdd-check`. |
 | `--markers LIST` | Extra CQRS request root interfaces, e.g. `ICommand,IQuery,IMessage`. |
