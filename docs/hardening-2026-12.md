@@ -503,3 +503,12 @@ Changes:
 - `docs/ci.md`: new "Supported runtimes for building and testing CqrsLens itself" section.
 - Regression test: `TestRuntimeRollForwardTests` reads the built `CqrsLens.Tests.runtimeconfig.json` and asserts `rollForward: Major`
   with `tfm: net8.0`. Red check: fails without the property.
+
+## P4.3 R10: VS Code extension MVP
+
+- Design note first: [docs/design/vscode-extension.md](design/vscode-extension.md).
+- Decision: the extension shells out to the CLI (`--format json -o <tmp>`), not the MCP server. Checked in the code: the MCP server has
+  no tool that returns the full report model, handles one request at a time, and has no `notifications/cancelled` support, so a scan
+  cannot be cancelled without killing the server and its cache. The CLI's JSON report is already a versioned contract (`schemaVersion: 1`)
+  with documented exit codes, and cancelling is killing one child process. The MCP server's real advantage, warm-cache rescans, is noted
+  as the follow-up if cold scans get slow (jt-clean: about 1.5 s per scan).
