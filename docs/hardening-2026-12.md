@@ -75,8 +75,8 @@ The testbed column gives the measured effect.
 | B10 | Medium | A dispatch argument was resolved against a class-wide variable map, which drops names declared in two methods. `var cmd = …; Send(cmd)` in two methods became unresolved. | **Fixed** `8ff3590`. The enclosing member's scope is checked first. |
 | B11 | Low (usability) | `--focus DoesNotExist` gave an unfocused report with no warning. `--impact` and `--draft-slice` with a typo gave a bare `not_found`. | **Fixed** `ddb6dc7`. A stderr warning lists the closest names (role suffixes such as Command/Query are ignored), and draft `candidates` are filled in. Exit codes are unchanged (D7). |
 | B9 | Gap | MassTransit / NServiceBus consumers and request clients are not modelled as CQRS handlers. masstransit-twitch shows 0 requests, although its consumers do appear as system entrypoints and as broker tech. | Remaining → R1 |
-| B12 | Low | MCP tools accept only folder paths, not solution files, so the CLI and MCP differ. | Remaining → R4 |
-| B13 | Low | Style detection still reports "Microservices" for an Aspire AppHost plus one web app (ardalis), and for repos that contain several independent solutions. | Remaining → R5. Partly mitigated by scanning a single `.sln` (B6). |
+| B12 | Low | MCP tools accept only folder paths, not solution files, so the CLI and MCP differ. | Fixed in Phase 3 (R4, 0b6d8b5). |
+| B13 | Low | Style detection still reports "Microservices" for an Aspire AppHost plus one web app (ardalis), and for repos that contain several independent solutions. | Fixed in Phase 3 (R5). |
 | B14 | Low | The existing competitive doc says "13 MCP tools" and "zero text/Roslyn parity deltas". The server exposes 14 tools, and the testbed found deltas: large before this pass, small now (R6). | Remaining → R7 (docs) |
 
 No crashes, hangs or unhandled exceptions were seen on any repo or edge fixture. All of these were handled correctly: spaces, Arabic paths, CRLF, UTF-16, broken csproj, CPM, global usings, partial classes, primary-constructor dispatch, record struct and multi-interface handlers.
@@ -144,8 +144,8 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | R1 | Model MassTransit `IConsumer<T>`, NServiceBus `IHandleMessages<T>` and Brighter `RequestHandler<T>` as handlers. `IRequestClient<T>` / `Send` / `Publish` become dispatch edges. Add MissingConsumer / UnpublishedMessage checks. | **Done** in Phase 2 (P2.1: `3c50b8c`, `c75caa4`, `9c915e7`, `f9a8190`). |
 | R2 | Rules in `.cqrslens.json`: `forbid` / `require` dependencies by namespace or type glob, naming rules for requests/handlers, and "handlers must be internal/sealed". | **Done** in Phase 2 (P2.2: `4bdac3f`, `393fdfa`, `28d8973`, `7284561`). Visibility/sealed rules were not part of it; see P2.2. |
 | R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Proposed.** Roslyn syntax only, no build. |
-| R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Proposed.** Touches the security path guard, so it should be reviewed on its own (not rushed into this pass). Workaround: pass the folder. |
-| R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Proposed.** A heuristic change that needs labelled samples to avoid swinging the other way. |
+| R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Done** (P3.1, 0b6d8b5). |
+| R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Done** (P3.2). Limitation: a distributed system split across several solutions is not detected. |
 | R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2 (see Phase 3). |
 | R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
 | R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Proposed** |
@@ -236,3 +236,42 @@ These four commits followed P2.2 (after `9d0c3a4`); each has a regression test a
 | `eea3b27` | Text mode no longer reports a class deriving from a source-declared abstract base as an unresolved contract | mediatr-lib diagnostics 6 vs 0 |
 
 Testbed parity at the start of Phase 3 (run6, 15 repos): 12 repos identical on every counted field. Left: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2.
+
+# Phase 3 (started 2026-12-06, Africa/Cairo)
+
+## P3.1 R4: MCP accepts solution and project paths: done (0b6d8b5)
+
+- MCP `path` now goes through the same `ScanPreparer.ResolveScanTarget` as the CLI and accepts a folder, `.sln`, `.slnx`, `.slnf` or `.csproj`.
+- Decision: `McpPathGuard.TryValidateScanTarget` checks the solution's root and **every listed project, including missing ones**, against the allowed roots **before** any existence check. Otherwise the error text would reveal whether a file outside the workspace exists. A test pins this.
+- Decision: `.slnf` is resolved without reading its parent `.sln` from outside the roots. Symlinked solutions and projects are canonicalised before the containment check.
+- Decision: the MCP scan cache key is `root|mode|scope`, so a solution scan and a folder scan of the same root never share an entry. Settings are read from the solution's folder.
+- Decision: `diff_architecture` rejects a scoped head compared against a folder base, because that comparison would be misleading.
+- Tests: `McpSolutionPathTests` (11), covering traversal, symlinks, outside roots, solutions that list outside projects, the no-probe error and cache separation.
+
+## P3.2 R5: per-solution architecture styles: done
+
+Root causes:
+1. Any orchestrator (Aspire AppHost) with at least one integration flow made a repo "Microservices / Distributed". Now only **two or more runnable hosts** count; an AppHost plus one API is a single deployable.
+2. A plain class library that maps endpoints was profiled as an API host. Examples: modular-monolith module projects (evo-arch `Fitnet.Common.Api`) and Aspire `ServiceDefaults` health endpoints. The API role now needs `Sdk.Web` or an executable host.
+3. Repos with several independent solutions (template + sample, book chapters, ABP modules) were classified as one system.
+
+Decisions:
+- When a **folder** scan finds 2 or more `.sln`/`.slnx` files, each solution is classified on its own view (`solutionStyles` in the result; `solutions` in JSON; a row in the Markdown, HTML, DNA and console outputs). Projects that no solution lists form one extra group. Identical project sets are deduplicated, and `.slnf` files are ignored because they are filters.
+- The repository's styles are the **union** of the per-solution styles, so a label always traces back to one solution that earns it.
+- Views decide ownership by **file location and project path, not project name**, because ABP templates and book chapters reuse names.
+- A scan of one solution file (`ProjectScope` set) keeps the old single classification and shows no per-solution breakdown.
+- The JSON `solutions` field is additive and omitted when empty. Schema consumers are unaffected.
+- Known limitation: a distributed system split across several solutions, each with one host, is not reported as Microservices (evo-arch chapter 3, "microservice extraction"). Linking solutions through shared contracts or a broker is possible future work.
+
+Verified on labelled samples (text mode):
+
+| Repo | Expected | Before | After |
+|---|---|---|---|
+| ardalis/CleanArchitecture | not Microservices (AppHost + 1 web; template + sample) | Microservices | CQRS / Mediator; 3 solutions, 1 host each |
+| dotnet/eShop | Microservices | Microservices | Microservices; `eShop.slnx` has 8 hosts (ServiceDefaults is no longer counted) |
+| modular monolith (kgrzybek) | Modular Monolith | Modular Monolith | unchanged |
+| evo-arch, chapter 2 "modules separation" | Modular Monolith | (merged into repo) | Modular Monolith, 1 host |
+| ABP | per solution | one label for 33 solutions | framework and module dev solutions (AuthServer + HttpApi.Host + Web) are distributed; templates/console is not |
+| jt-clean | unchanged | Clean Architecture, CQRS, Minimal API | unchanged |
+
+Tests: `ArchitectureStyleSolutionTests` (5): AppHost + 1 API, AppHost + 2 APIs, a library that maps endpoints, repeated project names across solutions, and independent single-API solutions together with a single-solution scan. Red check: 3 of 5 fail without the change. The other 2 (AppHost + 2 APIs, single-solution scan) guard against swinging the other way.

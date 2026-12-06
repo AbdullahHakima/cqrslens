@@ -97,7 +97,7 @@ public static class Analyzer {
         phases.Record("Integration flows");
         ServiceProfileBuilder.Build(systemContext);
         phases.Record("Service profiles");
-        ServiceProfileBuilder.DetectArchitectureStyles(systemContext);
+        ServiceProfileBuilder.DetectArchitectureStyles(systemContext, perSolution: options.ProjectScope is null);
         phases.Record("Architecture styles");
         result.ArchitectureRules = options.ArchitectureRules;
         result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
@@ -377,7 +377,7 @@ public static class Analyzer {
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;

@@ -148,6 +148,8 @@ public static class AgentReportGenerator {
         sb.AppendLine($"- **Mediator / Dispatch**: `{mediatorLabel}`");
         if (result.ArchitectureStyles.Count > 0)
             sb.AppendLine($"- **Architecture Styles**: {string.Join(", ", result.ArchitectureStyles.Select(s => $"`{s}`"))}");
+        foreach (var solution in result.SolutionStyles)
+            sb.AppendLine($"  - Solution `{solution.Path}` ({solution.Projects.Count} projects, {solution.HostCount} services): {string.Join(", ", solution.Styles.Select(s => $"`{s}`"))}");
         var directEntrypoints = result.SystemEntrypoints.Where(e => e.ExecutionStyle != SystemExecutionStyle.Cqrs).ToList();
         if (directEntrypoints.Count > 0) {
             var styleCounts = directEntrypoints.GroupBy(e => SystemViewFilter.StyleLabel(e.ExecutionStyle), StringComparer.OrdinalIgnoreCase)

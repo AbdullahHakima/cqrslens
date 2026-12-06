@@ -675,6 +675,8 @@ public static class ReportGenerator {
             md.AppendLine($"| Projects | {result.Projects.Count} |");
             if (result.ArchitectureStyles.Count > 0)
                 md.AppendLine($"| Architecture styles | {TableCell(string.Join(", ", result.ArchitectureStyles))} |");
+            foreach (var solution in result.SolutionStyles)
+                md.AppendLine($"| Solution `{TableCell(solution.Path)}` | {TableCell($"{solution.Projects.Count} project(s), {solution.HostCount} service(s): {string.Join(", ", solution.Styles)}")} |");
             var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
                 result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
             if (isZeroCqrsSystem) {

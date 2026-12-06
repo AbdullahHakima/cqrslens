@@ -31,6 +31,7 @@ public static class JsonReportGenerator {
                 ElapsedMilliseconds = result.ElapsedMilliseconds, RootName = rootName,
                 Watermark = result.Watermark, Conventions = result.Conventions.Count > 0 ? result.Conventions.ToList() : null,
                 ArchitectureStyles = result.ArchitectureStyles.Count > 0 ? result.ArchitectureStyles.ToList() : null,
+                Solutions = result.SolutionStyles.Count > 0 ? result.SolutionStyles.ToList() : null,
                 DiscoveredFileCount = result.DiscoveredFileCount, FileCount = result.FileCount,
                 BaselineApplied = result.BaselineApplied, CanRunStrictChecks = result.CanRunStrictChecks, Summary = new JsonSummary {
                     Projects = result.Projects.Count, Requests = result.Requests.Count, Handlers = result.Handlers.Count, Validators = result.Validators.Count,

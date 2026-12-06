@@ -65,6 +65,11 @@ public static class HtmlReportGenerator {
             foreach (var style in result.ArchitectureStyles)
                 html.Append($"<span class=\"tech-badge\">{Encode(style)}</span>");
             html.AppendLine("</div>");
+            foreach (var solution in result.SolutionStyles) {
+                html.Append($"<div class=\"tech-badges\"><span class=\"meta\"><code>{Encode(solution.Path)}</code> ({solution.Projects.Count} projects, {solution.HostCount} services):</span>");
+                foreach (var style in solution.Styles) html.Append($"<span class=\"tech-badge\">{Encode(style)}</span>");
+                html.AppendLine("</div>");
+            }
         }
         if (!string.IsNullOrWhiteSpace(result.Watermark)) {
             var stamp = ConsoleArtwork.RenderWatermarkStamp(result.Watermark, useColor: false);
