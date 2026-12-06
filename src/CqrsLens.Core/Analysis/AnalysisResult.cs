@@ -133,6 +133,9 @@ public sealed class AnalysisResult {
     public const string SourceFileSkippedCode = "SourceFileSkipped"; public const string RoslynScanFailureCode = "RoslynScanFailure";
     public const string RoslynUnresolvedContractsCode = "RoslynUnresolvedContracts"; public const string AmbiguousLinkCode = "AmbiguousLink";
 
+    /// <summary>Roslyn mode found the same fully-qualified type declared in several projects, so bindings to it are ambiguous. A warning that explains a gap; it does not block strict checks.</summary>
+    public const string RoslynDuplicateTypesCode = "RoslynDuplicateTypes";
+
     /// <summary>A shape contract has multiple source candidates and no local/using match. Informational only: it explains a gap without changing check severity.</summary>
     public const string AmbiguousContractCode = "AmbiguousContract";
 

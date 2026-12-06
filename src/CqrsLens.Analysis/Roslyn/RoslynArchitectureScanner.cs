@@ -17,6 +17,7 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         var ordered = workspace.SuccessfullyParsed.OrderBy(f => f.File.Path, StringComparer.OrdinalIgnoreCase)
             .Select(f => (File: f.File, Scan: f.Scan!)).ToList();
         var injectedByPath = TextArchitectureScanner.ApplyGlobalUsings(ordered, result.Projects);
+        RoslynDuplicateTypeDetector.Report(ordered, result);
         var hierarchy = new TypeHierarchy(ordered.SelectMany(o => o.Scan.Classes), ordered.SelectMany(o => o.Scan.InterfaceDecls));
         var scansByPath = new Dictionary<string, CSharpScanner.FileScan>(PathComparer.Ordinal);
         foreach (var item in ordered) scansByPath.TryAdd(item.File.Path, item.Scan);
