@@ -42,6 +42,7 @@ public static partial class CSharpScanner {
         var file = new SourceFile(filePath ?? "", code, projectName);
         var hierarchy = new TypeHierarchy(scan.Classes, scan.InterfaceDecls);
         TextArchitectureScanner.DiscoverTransitiveDbContexts(new[] { (file, scan) }, hierarchy, result);
+        TextArchitectureScanner.DiscoverTransitiveBehaviors(new[] { (file, scan) }, hierarchy, result);
         EfCoreTextModelBuilder.Build(new[] { (file, scan) }, hierarchy, result);
     }
     public static void ScanFile(string path, string? projectName, AnalysisResult result) => ScanText(File.ReadAllText(path), projectName, result, path);
