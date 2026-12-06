@@ -749,6 +749,7 @@ public static class ReportGenerator {
                 MarkdownCqrsWriter.Write(md, result, cqrsMapSplit);
                 MarkdownValidationCoverageWriter.Write(md, result);
                 MarkdownFailurePathsWriter.Write(md, result);
+                MarkdownHandlerMetricsWriter.Write(md, result);
                 MarkdownDiagramWriter.WriteFlow(md, result);
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownSequenceWriter.Write(md, result);
@@ -837,6 +838,29 @@ public static class ReportGenerator {
                 foreach (var path in request.FailurePaths)
                     md.AppendLine($"| {TableCell(request.Name)} | `{TableCell(path.Failure)}` | {TableCell(FailurePathText.Origin(path))} | " +
                                   $"{TableCell(FailurePathText.Status(path))} | {TableCell(path.Location?.ToString() ?? "")} |");
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownHandlerMetricsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var rows = HandlerMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            md.AppendLine("## Handler Metrics");
+            md.AppendLine();
+            var limits = HandlerMetricsView.DescribeThresholds(result.MetricThresholds);
+            md.AppendLine($"_Measured from syntax, no build. Complexity is the highest McCabe count of any member. " +
+                          (limits is null ? "No limits are configured (`metrics` in .cqrslens.json)." : $"Limits: {MarkdownText(limits)}.") +
+                          (rows.Count > HandlerMetricsView.MaxRows ? $" The {HandlerMetricsView.MaxRows} most complex of {rows.Count} handlers are shown." : "") + "_");
+            md.AppendLine();
+            md.AppendLine("| Handler | Lines | Ctor deps | Fan-out | Complexity | Over limit | Where |");
+            md.AppendLine("| --- | ---: | ---: | ---: | ---: | --- | --- |");
+            foreach (var row in rows.Take(HandlerMetricsView.MaxRows)) {
+                var m = row.Metrics;
+                var complexity = m.MostComplexMember is null ? $"{m.CyclomaticComplexity}" : $"{m.CyclomaticComplexity} ({m.MostComplexMember})";
+                md.AppendLine($"| {TableCell(row.Name)} | {m.Lines} | {m.ConstructorDependencies} | {m.FanOut} | {TableCell(complexity)} | " +
+                              $"{(row.Breaches.Count == 0 ? "" : "⚠ " + TableCell(string.Join(", ", row.Breaches)))} | {TableCell(row.Location?.ToString() ?? "")} |");
+            }
             md.AppendLine();
         }
     }

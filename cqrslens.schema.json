@@ -77,6 +77,17 @@
         "$ref": "#/$defs/architectureRule"
       }
     },
+    "metrics": {
+      "type": "object",
+      "description": "Optional handler metric limits. Each limit that is set turns on one warning (HandlerTooLong, HandlerTooManyDependencies, HandlerHighFanOut, HandlerTooComplex) for production handlers above it.",
+      "additionalProperties": false,
+      "properties": {
+        "maxHandlerLines": { "type": "integer", "minimum": 1, "description": "Most lines of code a handler may have." },
+        "maxConstructorDependencies": { "type": "integer", "minimum": 1, "description": "Most constructor parameters a handler may take." },
+        "maxFanOut": { "type": "integer", "minimum": 1, "description": "Most distinct source-declared types a handler may use." },
+        "maxCyclomaticComplexity": { "type": "integer", "minimum": 1, "description": "Highest cyclomatic complexity any handler member may have." }
+      }
+    },
     "rules": {
       "type": "object",
       "description": "Per-rule severity overrides.",
@@ -93,7 +104,11 @@
         "UnpublishedNotification": { "$ref": "#/$defs/severity" },
         "LayerViolation": { "$ref": "#/$defs/severity" },
         "CommandWithoutValidator": { "$ref": "#/$defs/severity" },
-        "AmbiguousProjectName": { "$ref": "#/$defs/severity" }
+        "AmbiguousProjectName": { "$ref": "#/$defs/severity" },
+        "HandlerTooLong": { "$ref": "#/$defs/severity" },
+        "HandlerTooManyDependencies": { "$ref": "#/$defs/severity" },
+        "HandlerHighFanOut": { "$ref": "#/$defs/severity" },
+        "HandlerTooComplex": { "$ref": "#/$defs/severity" }
       }
     }
   },

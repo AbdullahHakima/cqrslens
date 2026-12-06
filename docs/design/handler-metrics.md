@@ -1,6 +1,6 @@
 # Handler metrics (R3)
 
-Status: design, written before the implementation on `hardening/2026-12`. Roadmap item R3 in `docs/hardening-2026-12.md`.
+Status: implemented on `hardening/2026-12` (design written first, 4dc0919). Roadmap item R3 in `docs/hardening-2026-12.md`.
 
 ## Goal
 
@@ -17,8 +17,8 @@ compilation, no restore, so the numbers are the same in text and Roslyn modes):
 | `lines` | Lines of the handler's declaration that hold code: lines with at least one token. Blank lines, comment-only lines and `#region` lines do not count. A multi-line string literal counts every line it spans. |
 | `constructorDependencies` | The largest parameter count among the instance constructors, including a primary constructor. This is the number of things DI must supply. |
 | `fanOut` | Distinct source-declared types (classes, records, structs, interfaces found by the scan) named anywhere in the handler, except the handler itself and types nested in it. Framework and package types are not counted, because a syntax-only scan cannot tell `ILogger<T>` coupling from `string`. |
-| `cyclomaticComplexity` | The highest McCabe complexity of any member (method, constructor, accessor, operator, local function). |
-| `mostComplexMember` | The member with that complexity. |
+| `cyclomaticComplexity` | The highest McCabe complexity of any member (method, constructor, accessor, operator), or 0 for a declaration with no members. |
+| `mostComplexMember` | The member with that complexity. On a tie, a method is named rather than a constructor. |
 
 Cyclomatic complexity of a member is 1 plus one for each of: `if`, `case` label (not `default`), switch-expression arm
 (not a discard `_` arm), `for`, `foreach`, `while`, `do`, `catch`, `?:`, `&&`, `||`, `??`, `??=`, and the `and` / `or`

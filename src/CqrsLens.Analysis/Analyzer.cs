@@ -84,6 +84,8 @@ public static class Analyzer {
         phases.Record("Resolve service calls");
         FailurePathAnalyzer.Analyze(parsedFiles, result, serviceHierarchy);
         phases.Record("Failure paths");
+        HandlerMetricsAnalyzer.Analyze(parsedFiles, result);
+        phases.Record("Handler metrics");
         FlowAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Flow graph");
         var systemContext = SystemEntrypointDiscovery.CreateContext(parsedFiles, result, serviceHierarchy, pathFilter);
@@ -102,8 +104,10 @@ public static class Analyzer {
         ServiceProfileBuilder.DetectArchitectureStyles(systemContext, perSolution: options.ProjectScope is null);
         phases.Record("Architecture styles");
         result.ArchitectureRules = options.ArchitectureRules;
+        result.MetricThresholds = options.MetricThresholds;
         result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
-            ArchitectureChecker.RunChecks(result).Concat(CustomRuleChecker.Run(result, parsedFiles, options.ArchitectureRules)), options.RuleSeverities));
+            ArchitectureChecker.RunChecks(result).Concat(CustomRuleChecker.Run(result, parsedFiles, options.ArchitectureRules))
+                .Concat(MetricThresholdChecks.Run(result, options.MetricThresholds)), options.RuleSeverities));
         phases.Record("Architecture checks");
         options.Progress?.Invoke(new ScanProgress("Scan complete", 4, 4, $"{result.Requests.Count} request(s), {result.Handlers.Count} handler(s)"));
         stopwatch.Stop();
@@ -201,6 +205,8 @@ public static class Analyzer {
                 sb.Append("\u001eA:").Append(rule.Id).Append('|').Append(rule.Kind).Append('|').Append(rule.Severity).Append('|').Append(rule.Because)
                   .Append('|').AppendJoin(',', rule.From).Append('|').AppendJoin(',', rule.MustNotDependOn).Append('|').Append(rule.Transitive)
                   .Append('|').Append(rule.Types).Append('|').AppendJoin(',', rule.In).Append('|').Append(rule.NameMatches).Append('|').Append(rule.NamespaceMatches);
+            // Metric thresholds change Checks too.
+            sb.Append("\u001eT:").Append(opts.MetricThresholds);
             return sb.ToString();
         }
 
@@ -379,7 +385,7 @@ public static class Analyzer {
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;

@@ -81,6 +81,9 @@ public sealed class AnalysisResult {
     /// <summary>User-defined rules evaluated for <see cref="Checks"/>, so reports can describe their codes. Internal so JSON contracts stay unchanged.</summary>
     internal IReadOnlyList<ArchitectureRule> ArchitectureRules { get; set; } = [];
 
+    /// <summary>Handler metric limits the checks used, so reports can mark breaches.</summary>
+    public MetricThresholds MetricThresholds { get; set; } = MetricThresholds.None;
+
     /// <summary>True when checks were compared with a baseline file.</summary>
     public bool BaselineApplied { get; set; }
 

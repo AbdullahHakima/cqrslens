@@ -7,6 +7,9 @@ public sealed record CqrsLensSettings(string? ConfigPath, AnalysisMode? Analysis
     string? Watermark = null, CqrsMapSplitMode? CqrsMapSplit = null) {
     /// <summary>User-defined dependency and convention rules.</summary>
     public IReadOnlyList<ArchitectureRule> ArchitectureRules { get; init; } = [];
+
+    /// <summary>Handler metric limits; each configured limit turns on one check.</summary>
+    public MetricThresholds MetricThresholds { get; init; } = MetricThresholds.None;
     public static readonly CqrsLensSettings Empty = new(null, null, new HashSet<string>(StringComparer.Ordinal),
         new HashSet<string>(StringComparer.Ordinal), Array.Empty<string>(),
         Array.Empty<string>(), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),

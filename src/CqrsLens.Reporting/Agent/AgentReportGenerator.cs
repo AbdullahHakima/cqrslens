@@ -513,7 +513,7 @@ public static class AgentReportGenerator {
         IReadOnlyDictionary<string, ValidatorInfo> validatorsByFull, IReadOnlyDictionary<string, ValidatorInfo> validatorsBySimple,
         IReadOnlyDictionary<string, CqrsNotification> notificationsByFull, IReadOnlyDictionary<string, CqrsNotification> notificationsBySimple,
         IReadOnlyDictionary<string, NotificationHandlerInfo> notifHandlersByFull, IReadOnlyDictionary<string, NotificationHandlerInfo> notifHandlersBySimple,
-        bool allowSimpleNameEndpointFallback) {
+        bool allowSimpleNameEndpointFallback, MetricThresholds? thresholds = null) {
         var response = string.IsNullOrEmpty(r.ResponseType) ? "void" : r.ResponseType;
         sb.AppendLine($"### [{r.Kind}] `{r.Name}` → `{response}`");
         var contractLoc = FormatLoc(r.Location);
@@ -550,6 +550,10 @@ public static class AgentReportGenerator {
                 var hProj = !string.IsNullOrEmpty(h?.ProjectName) && h!.ProjectName != r.ProjectName ? $" [Project: `{h.ProjectName}`]" : "";
                 sb.AppendLine($"- **Handler**: `{hSimple}`{FormatLoc(h?.Location)}{hProj}");
                 if (h is null) continue;
+                if (h.Metrics is { } metrics) {
+                    var breaches = HandlerMetricsView.Breaches(metrics, thresholds ?? MetricThresholds.None);
+                    sb.AppendLine($"  - **Metrics**: {HandlerMetricsView.Summary(metrics)}{(breaches.Count == 0 ? "" : $" ⚠ over limit: {string.Join(", ", breaches)}")}");
+                }
                 if (h.Dependencies.Count > 0)
                     sb.AppendLine($"  - **Dependencies**: {JoinLimited(h.Dependencies, MaxListItems, d => $"`{d}`")}");
                 if (h.TouchedEntities.Count > 0)
@@ -701,7 +705,7 @@ public static class AgentReportGenerator {
                     var one = new StringBuilder();
                     AppendSlice(one, r, endpointsByRequest, handlersByFull, handlersBySimple, validatorsByFull, validatorsBySimple,
                         notificationsByFull, notificationsBySimple, notifHandlersByFull, notifHandlersBySimple,
-                        allowSimpleNameEndpointFallback: !duplicateRequestNames.Contains(r.Name));
+                        allowSimpleNameEndpointFallback: !duplicateRequestNames.Contains(r.Name), result.MetricThresholds);
                     // Keep a single trace under roughly 4k tokens even when a payload or handler
                     // dependency list is unusually large. Full (unfiltered) reports are not capped.
                     if (filter is not null && sliceText.Length > 0 && sliceText.Length + one.Length > MaxTraceCharacters) { outputTruncated = true; break; }
@@ -1293,6 +1297,14 @@ public static class AgentReportGenerator {
             var h = Resolve(name, handlersByFull, handlersBySimple);
             var node = ShapeNode(name, h?.Name, h?.FullName, h?.ProjectName, h?.Location);
             if (h is not null) AddHandlerArrays(node, h.Dependencies, h.TouchedEntities, h.PublishedNotifications, h.DispatchedRequests);
+            if (h?.Metrics is { } m) {
+                var metrics = new JsonObject {
+                    ["lines"] = m.Lines, ["constructorDependencies"] = m.ConstructorDependencies, ["fanOut"] = m.FanOut,
+                    ["cyclomaticComplexity"] = m.CyclomaticComplexity,
+                };
+                if (m.MostComplexMember is not null) metrics["mostComplexMember"] = m.MostComplexMember;
+                node["metrics"] = metrics;
+            }
             nodes.Add(node);
         }
         return nodes;

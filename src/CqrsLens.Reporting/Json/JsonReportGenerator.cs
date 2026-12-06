@@ -69,7 +69,7 @@ public static class JsonReportGenerator {
                         TouchedEntities = h.TouchedEntities.Count > 0 ? h.TouchedEntities.ToList() : null,
                         PublishedNotifications = h.PublishedNotifications.Count > 0 ? h.PublishedNotifications.ToList() : null,
                         DispatchedRequests = h.DispatchedRequests.Count > 0 ? h.DispatchedRequests.ToList() : null, Project = h.ProjectName,
-                        Location = ToJsonLocation(h.Location),
+                        Location = ToJsonLocation(h.Location), Metrics = JsonHandlerMetrics.From(h.Metrics),
                     }).ToList(), Validators = result.Validators.OrderBy(v => v.FullName, StringComparer.Ordinal)
                     .ThenBy(v => v.TargetType, StringComparer.Ordinal).Select(v => new JsonValidator {
                         Name = v.Name, Namespace = EmptyToNull(v.Namespace), FullName = v.FullName, TargetType = v.TargetType,
@@ -115,7 +115,7 @@ public static class JsonReportGenerator {
                         TouchedEntities = h.TouchedEntities.Count > 0 ? h.TouchedEntities.ToList() : null,
                         PublishedNotifications = h.PublishedNotifications.Count > 0 ? h.PublishedNotifications.ToList() : null,
                         DispatchedRequests = h.DispatchedRequests.Count > 0 ? h.DispatchedRequests.ToList() : null, Project = h.ProjectName,
-                        Location = ToJsonLocation(h.Location),
+                        Location = ToJsonLocation(h.Location), Metrics = JsonHandlerMetrics.From(h.Metrics),
                     }).ToList(), Endpoints = result.Endpoints.Count > 0 ? result.Endpoints.Select(e => new JsonEndpoint {
                             Name = e.Name, HttpMethod = e.HttpMethod, Route = e.Route, TargetRequest = e.TargetRequestName,
                             TargetRequestFullName = e.TargetRequestFullName, Inferred = e.IsInferred,
