@@ -545,6 +545,8 @@ Changes:
   status bar ("Noctua: 11 slices · 0E 5W").
 - CI: a `vscode-extension` job builds the CLI, runs unit and xvfb integration tests, packages the `.vsix`, runs the installed-package test, and
   uploads the `.vsix` as a build artifact. Nothing is published to the Marketplace.
-- Open: Roslyn mode and `noctua.configFile` are covered by argument unit tests but not by an end-to-end run in VS Code; Pick solution's quick
+- Roslyn mode was run through the extension's session layer against `jt-clean/CleanArchitecture.slnx` (scanner `roslyn`, 9 requests, the same
+  as text mode on the solution, which leaves out `templates/`; hotspots from git).
+- Open: Roslyn mode and `noctua.configFile` are not driven end to end inside VS Code (argument unit tests cover them); Pick solution's quick
   pick is not driven by a test (the setting it writes is); scans start cold each time (the MCP server's warm cache is the follow-up); the
   Markdown files behind the slice-trace and impact previews stay in the OS temp folder.
