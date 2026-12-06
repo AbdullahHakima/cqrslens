@@ -151,7 +151,7 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Done** (P3.4: design `6597b27`, implementation `a95b7f5`). |
 | R9 | `--hotspots`: git churn × handler size per slice. | **Done** (P3.6: design `f86bc13`, implementation `f8d9ddc`). |
 | R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
-| R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Proposed.** Changes the supported test matrix; owner's call. |
+| R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Done** in Phase 4 (P4.2), after the owner approved it. |
 | R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Still proposed.** `be90f71` extended `CompileItemOwnership` (honours `<Compile Remove>`) for the source scan only; the 18 downstream `FindOwningProject` call sites are unchanged. Rare (linked files only). |
 
 ## 7. How to reproduce
@@ -488,3 +488,18 @@ Changes:
   have not surveyed every tool.
 - Regression test: `PositioningDocsTests` (5) pins every "N tools" count in README and the competitive doc to `McpToolCatalog.KnownTools.Count`
   and rejects "only/first/sole … MCP" wording. Red check: the old competitive doc fails (13 tools).
+
+## P4.2 R11: the suite runs on machines with only .NET 10: done
+
+- Reproduced first: a DOTNET_ROOT holding only the .NET 10 SDK and runtime (`/tmp/dn10`, SDK and runtime copied, not symlinked, because a
+  symlinked SDK resolves back to the full install and hides the problem) fails with "Framework Microsoft.NETCore.App 8.0.0 not found".
+- Decision: `<RollForward>Major</RollForward>` on the test project, not multi-targeting. The product targets net8.0 only, so a net10.0 test
+  target would test the same product binaries twice and double test time; roll-forward exercises the real case (net8.0 code on a newer runtime).
+  `Major` rather than `LatestMajor`, so machines with .NET 8 keep testing on 8 (host trace confirms 8.0.34 there).
+- Verified: .NET 8 + 10 machine: 1175 passed (runtime 8.0.34). .NET 10 only: restore `--locked-mode`, Release build with `-warnaserror`
+  (0 warnings) and 1175 passed, host trace showing 8.0.0 requested, 10.0.15 resolved with `version_compatibility_range=major`.
+- CI: new `tests-on-dotnet10-only` job installs only 10.0.x into its own DOTNET_ROOT, fails if an 8.0 runtime is visible, then restores,
+  builds with `-warnaserror` and tests. The workflow was parsed as YAML locally; it has not run on GitHub (no push).
+- `docs/ci.md`: new "Supported runtimes for building and testing CqrsLens itself" section.
+- Regression test: `TestRuntimeRollForwardTests` reads the built `CqrsLens.Tests.runtimeconfig.json` and asserts `rollForward: Major`
+  with `tfm: net8.0`. Red check: fails without the property.

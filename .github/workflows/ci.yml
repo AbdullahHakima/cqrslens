@@ -296,3 +296,33 @@ jobs:
           name: runtime-report-${{ matrix.runtime }}
           path: artifacts/runtime-*-ARCHITECTURE.md
           if-no-files-found: error
+
+  tests-on-dotnet10-only:
+    # R11: the suite must run on a machine with only .NET 10. The test project targets net8.0 and uses
+    # <RollForward>Major</RollForward>, so with no 8.0 runtime it rolls forward to 10.
+    name: tests (.NET 10 only)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 10 only
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/cqrslens-dotnet10
+
+      - name: Build and test with no .NET 8 runtime present
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOTNET_ROOT="$RUNNER_TEMP/cqrslens-dotnet10"
+          export DOTNET_ROOT_X64="$DOTNET_ROOT"
+          export PATH="$DOTNET_ROOT:$PATH"
+          test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          dotnet --list-runtimes | tee "$RUNNER_TEMP/runtimes.txt"
+          if grep -q '^Microsoft.NETCore.App 8\.' "$RUNNER_TEMP/runtimes.txt"; then echo "a .NET 8 runtime is present"; exit 1; fi
+          dotnet restore CqrsLens.sln --locked-mode
+          dotnet build CqrsLens.sln -c Release --no-restore --nologo -warnaserror
+          dotnet test CqrsLens.sln -c Release --no-build --nologo

@@ -123,3 +123,17 @@ cqrslens src \
 Scan diagnostics remain in the full report and the summary. Strict checks still
 skip when a scan is incomplete or ambiguous; new error annotations may still be
 useful, but `--strict` will not fail on low-confidence data.
+
+## Supported runtimes for building and testing CqrsLens itself
+
+- The product targets `net8.0`. The CLI tool uses `RollForward=LatestMajor`, so the packed tool runs on .NET 8, 9 or 10
+  (the `runtime-compat` CI job installs and runs it on each).
+- The test project also targets `net8.0` and sets `RollForward=Major`: it runs on .NET 8 when an 8.0 runtime is
+  installed, and otherwise on the next installed major runtime. A machine with only the .NET 10 SDK can build and run
+  the whole suite: `dotnet test CqrsLens.sln -c Release`.
+- CI checks both: the `build` job on .NET 8, and the `tests-on-dotnet10-only` job on a runner where only .NET 10 is on
+  the `DOTNET_ROOT` (the job fails if an 8.0 runtime is visible).
+- Why not multi-target the tests (`net8.0;net10.0`)? It doubles test time for every contributor and still compiles the
+  product for net8.0 only, so it would test the same binaries twice. Roll-forward exercises the real case, the net8.0
+  build running on a newer runtime.
+
