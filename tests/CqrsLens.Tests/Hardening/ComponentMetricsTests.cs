@@ -92,6 +92,7 @@ public sealed class ComponentMetricsTests
         return fx;
     }
 
+    /// <summary>Everything but the framework fan-out, which only Roslyn mode sets.</summary>
     private static string Describe(ComponentMetricsInfo c) =>
         $"{c.Kind} {c.FullName} {c.Location?.File}:{c.Location?.Line} {c.Metrics.Lines}/{c.Metrics.ConstructorDependencies}/{c.Metrics.FanOut}/{c.Metrics.CyclomaticComplexity}/{c.Metrics.MostComplexMember}";
 
@@ -141,5 +142,48 @@ public sealed class ComponentMetricsTests
         fx.Project("App").File("App/Slice.cs", Slice);
         var json = JsonNode.Parse(JsonReportGenerator.Generate(Analyzer.Analyze(fx.Root, AnalysisMode.Text)))!;
         Assert.Null(json["componentMetrics"]);
+    }
+
+    [Fact]
+    public void FrameworkFanOut_IsSetOnlyInRoslynModeAndLeavesTheOtherNumbersAlone()
+    {
+        using var fx = Fixture("component-metrics-framework");
+        var text = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
+        using var fx2 = Fixture("component-metrics-framework-roslyn");
+        var roslyn = Analyzer.Analyze(fx2.Root, AnalysisMode.Roslyn);
+
+        Assert.All(text.ComponentMetrics, c => Assert.Null(c.Metrics.FrameworkFanOut));
+        Assert.Equal(text.ComponentMetrics.Select(Describe), roslyn.ComponentMetrics.Select(Describe));
+        var framework = roslyn.ComponentMetrics.ToDictionary(c => c.Name, c => c.Metrics.FrameworkFanOut);
+        // DbContext, DbContextOptions<T> and DbSet<T> bind to the EF shims; Set<Order>() is a method, not a type.
+        Assert.Equal(3, framework["AppDb"]);
+        // TimeProvider, Task<T> and Task (Task.FromResult); int and string are keyword types; IAppDb and Order are source types.
+        Assert.Equal(3, framework["OrderService"]);
+        // List<T> and ArgumentException; List<OrderLine> counts as its definition once.
+        Assert.Equal(2, framework["Order"]);
+        Assert.Equal(0, framework["OrderLine"]);
+        // Only Task<T>: ControllerBase, IActionResult and the MVC attributes are package types with no reference, so the count is a lower bound.
+        Assert.Equal(1, framework["OrdersController"]);
+        Assert.Equal(0, framework["PingApi"]);
+    }
+
+    [Fact]
+    public void FrameworkFanOut_AppearsInJsonOnlyInRoslynMode()
+    {
+        using var fx = Fixture("component-metrics-framework-json");
+        var text = JsonNode.Parse(JsonReportGenerator.Generate(Analyzer.Analyze(fx.Root, AnalysisMode.Text)))!;
+        var roslyn = JsonNode.Parse(JsonReportGenerator.Generate(Analyzer.Analyze(fx.Root, AnalysisMode.Roslyn)))!;
+        JsonNode Service(JsonNode json) => json["componentMetrics"]!.AsArray().Single(c => (string?)c!["name"] == "OrderService")!["metrics"]!;
+        Assert.Null(Service(text)["frameworkFanOut"]);
+        Assert.Equal(3, (int)Service(roslyn)["frameworkFanOut"]!);
+        Assert.Equal(4, (int)roslyn["handlers"]!.AsArray().Single()!["metrics"]!["frameworkFanOut"]!);
+    }
+
+    [Fact]
+    public void RoslynCompilation_IsReleasedWhenTheAnalysisEnds()
+    {
+        using var fx = Fixture("component-metrics-release");
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Roslyn);
+        Assert.Null(RoslynSemanticContext.Take(result));
     }
 }

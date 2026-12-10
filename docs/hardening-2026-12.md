@@ -618,3 +618,10 @@ Approved by the owner on 11 December 2026. Same rules as before.
   parsed in parallel and types measured in parallel (read-only walks); on ABP (1,195 components) the phase costs about 550 ms of an
   8 s scan, 66 ms on eShop. `CodeLines` now reads the line table directly instead of allocating a `Location` per token (same numbers).
   Testbeds: jt-clean 9 components, eShop 68, ardalis 44, ABP 1,195.
+- Framework fan-out (Roslyn mode): the scanner hands its compilation to the later passes through `RoslynSemanticContext`, which
+  `FrameworkFanOutAnalyzer` takes (and so releases) once handler and component metrics exist; a cached result never holds a compilation.
+  It counts distinct named types, by original definition, that bind to a type not declared in a scanned file, minus keyword types; method
+  and last-member names are not bound. Measured cost in Roslyn mode: about 1.1 s on ABP (21 s scan) and 0.5 s on eShop (3.4 s), mostly
+  the semantic binding of each measured type's members. `fanOut` and every threshold stay mode-independent. Tests: exact counts for each
+  kind and for handlers (`HandlerMetricsTests` now expects them in Roslyn mode), `null` in text mode, JSON presence only in Roslyn mode,
+  and the compilation released after analysis. Red check: without the hand-off the Roslyn expectations fail.

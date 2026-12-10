@@ -45,6 +45,7 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
                     ownFiles.Count > 0 ? SourceLocation.FromLine(ownFiles[0].Path, result.RootPath, 1, 1) : null, projectLabel));
             }
         }
+        if (compilation is not null) RoslynSemanticContext.Set(result, compilation);
         if (compilation is not null && parsed is not null && result.DbContexts.Count > 0) {
             var masks = new Dictionary<string, SourceMask>(PathComparer.Ordinal);
             foreach (var pf in workspace.SuccessfullyParsed) masks.TryAdd(pf.File.Path, pf.Mask!);

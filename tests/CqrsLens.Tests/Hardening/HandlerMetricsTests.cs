@@ -70,10 +70,13 @@ public sealed class HandlerMetricsTests
 
         // 14 code lines (comment and blank lines skipped); 3 constructor parameters; PlaceOrderCommand, IOrders and IClock
         // (ILogger is not source-declared, Nested and the handler are its own); Handle = 1 + ?? + if + && + foreach + ?? + catch + 2 arms.
-        Assert.Equal(new HandlerMetrics(14, 3, 3, 9, "Handle"), Metrics(result, "PlaceOrderHandler"));
-        // A primary constructor counts as the constructor; a single ?: gives 2.
-        Assert.Equal(new HandlerMetrics(4, 2, 3, 2, "Handle"), Metrics(result, "PingHandler"));
-        Assert.Equal(new HandlerMetrics(4, 0, 1, 1, "Handle"), result.NotificationHandlers.Single().Metrics);
+        // Framework fan-out (Roslyn only): IRequestHandler<,> (shim), Task<T>, CancellationToken, InvalidOperationException and Exception;
+        // ILogger<T> has no reference or shim, so it does not bind and is not counted.
+        int? Framework(int count) => mode == AnalysisMode.Roslyn ? count : null;
+        Assert.Equal(new HandlerMetrics(14, 3, 3, 9, "Handle", Framework(5)), Metrics(result, "PlaceOrderHandler"));
+        // A primary constructor counts as the constructor; a single ?: gives 2. Framework: IRequestHandler<,>, Task<T>, CancellationToken, Task.
+        Assert.Equal(new HandlerMetrics(4, 2, 3, 2, "Handle", Framework(4)), Metrics(result, "PingHandler"));
+        Assert.Equal(new HandlerMetrics(4, 0, 1, 1, "Handle", Framework(3)), result.NotificationHandlers.Single().Metrics);
     }
 
     [Fact]

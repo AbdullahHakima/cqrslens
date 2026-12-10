@@ -106,6 +106,8 @@ public static class Analyzer {
         phases.Record("Architecture styles");
         ComponentMetricsAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Component metrics");
+        FrameworkFanOutAnalyzer.Apply(result);
+        phases.Record("Framework fan-out");
         result.ArchitectureRules = options.ArchitectureRules;
         result.MetricThresholds = options.MetricThresholds;
         result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
