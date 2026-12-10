@@ -246,14 +246,16 @@ public static class Analyzer {
             return copy;
         }
 
-        internal static Func<string, string?, SourceWorkspace.ParsedSourceFile?>? CreateReuseLookup(
+        internal static Func<string, string?, string, SourceWorkspace.ParsedSourceFile?>? CreateReuseLookup(
             Dictionary<string, CachedParsed> priorParsed, StatEntry[] preScanStats) {
             if (priorParsed.Count == 0 || preScanStats.Length == 0) return null;
             var nowTicks = DateTime.UtcNow.Ticks;
             var statByPath = new Dictionary<string, StatEntry>(preScanStats.Length, PathComparer.Ordinal);
             foreach (var s in preScanStats) statByPath[s.FullPath] = s;
-            return (path, project) => {
+            return (path, project, parseContext) => {
                 if (!priorParsed.TryGetValue(path, out var prev) || !string.Equals(prev.ProjectName, project, StringComparison.Ordinal)) return null;
+                // Same text under different preprocessor symbols parses differently (for example a DefineConstants edit).
+                if (!string.Equals(prev.ParseContext, parseContext, StringComparison.Ordinal)) return null;
                 if (!statByPath.TryGetValue(path, out var cur) || cur.Length != prev.Length || cur.MtimeTicks != prev.MtimeTicks) return null;
                 if (prev.Hash is not null || Math.Abs(nowTicks - cur.MtimeTicks) < RecentMtimeWindowTicks) {
                     if (prev.Hash is null) return null;
@@ -276,7 +278,8 @@ public static class Analyzer {
                 if (pf.Scan is not null && pf.Mask is not null && byPath.TryGetValue(pf.File.Path, out var st)
                     && cleanUsings is not null && cleanUsings.TryGetValue(pf.File.Path, out var origUsings)) {
                     var cleanPf = new SourceWorkspace.ParsedSourceFile(pf.File, CloneScan(pf.Scan, origUsings), pf.Mask);
-                    parsedMap[pf.File.Path] = new CachedParsed(st.Length, st.MtimeTicks, st.Hash, pf.File.ProjectName, origUsings, cleanPf);
+                    parsedMap[pf.File.Path] = new CachedParsed(st.Length, st.MtimeTicks, st.Hash, pf.File.ProjectName,
+                        workspace.ParseContextFor(pf.File.ProjectName), origUsings, cleanPf);
                 }
             }
             var snapshot = CloneResult(result, new AnalysisOptions { GeneratedAt = result.GeneratedAt }, null, 0);
@@ -336,7 +339,12 @@ public static class Analyzer {
             var ext = Path.GetExtension(name);
             if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) || ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".razor", StringComparison.OrdinalIgnoreCase) || ext.Equals(".cshtml", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".props", StringComparison.OrdinalIgnoreCase) || ext.Equals(".targets", StringComparison.OrdinalIgnoreCase)) return true;
+                || ext.Equals(".props", StringComparison.OrdinalIgnoreCase) || ext.Equals(".targets", StringComparison.OrdinalIgnoreCase)
+                // Solution files and .cqrslens.json also reach the scan through its options (project scope, rules), which are in the key;
+                // tracking them too means an edit can never be missed through an option the key does not cover.
+                || ext.Equals(".sln", StringComparison.OrdinalIgnoreCase) || ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
+                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
@@ -399,7 +407,7 @@ public static class Analyzer {
         }
 
         internal sealed record StatEntry(string FullPath, long Length, long MtimeTicks, byte[]? Hash);
-        internal sealed record CachedParsed(long Length, long MtimeTicks, byte[]? Hash, string? ProjectName, UsingDirective[] OrigUsings, SourceWorkspace.ParsedSourceFile Parsed);
+        internal sealed record CachedParsed(long Length, long MtimeTicks, byte[]? Hash, string? ProjectName, string ParseContext, UsingDirective[] OrigUsings, SourceWorkspace.ParsedSourceFile Parsed);
         internal sealed record CacheEntry(string Key, string CanonicalRoot, StatEntry[] Stats, AnalysisResult Result);
     }
 }
