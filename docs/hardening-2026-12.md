@@ -574,3 +574,20 @@ Approved by the owner on 11 December 2026. Same rules as before.
   byte with a cache-disabled scan) and `ServeModeTests` (15: protocol, cancelling a running and a queued run, answers during a run, bad
   requests, duplicate ids, shutdown, a real warm run against a cold one-shot after an edit, cancelled CLI and mid-scan cancellation).
   Red checks: the DefineConstants case failed before the fix; removing the token checks fails the two cancellation tests.
+- Measured with `benchmarks/serve-bench.py` (median of 3, milliseconds, this box: 8 cores, .NET 8.0.34). "cold" is a new one-shot process;
+  "first" is the first run in a new `--serve` process; "unchanged" repeats it with no change (whole-result cache hit); "1 edit" follows
+  appending a comment to one handler file (a validator file on ABP, which has no handlers), so only that file is re-read and re-parsed and
+  the whole-program phases rerun.
+
+  | repo | mode | cold one-shot | serve first | serve unchanged | serve after 1 edit |
+  |---|---|---:|---:|---:|---:|
+  | jt-clean | text | 964 | 900 | 4 | 138 |
+  | eShop | text | 1875 | 1785 | 13 | 672 |
+  | ABP | text | 8119 | 8170 | 251 | 3720 |
+  | jt-clean | roslyn | 1708 | 1645 | 4 | 270 |
+  | eShop | roslyn | 3447 | 3534 | 12 | 1261 |
+  | ABP | roslyn | 21392 | 21189 | 254 | 8705 |
+
+  The unchanged rescan is the stat walk plus a result copy; on ABP (about 10,000 tracked files) the walk dominates its 251 ms. After an edit,
+  the saving is process start and JIT plus re-reading and re-parsing every other file; what remains is the whole-program phases, which
+  this design does not make incremental (open: phase-level incrementality).
