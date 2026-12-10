@@ -47,6 +47,10 @@ internal sealed class JsonReportDocument {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<JsonDataStore>? DataStores { get; set; }
 
+    /// <summary>Additive section (P5.2): metrics for services, entities, aggregate roots, endpoint classes, controllers and DbContexts. Emitted only when non-empty.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<JsonComponentMetrics>? ComponentMetrics { get; set; }
+
     internal sealed class JsonDataStore {
         public string Name { get; set; } = ""; public string Kind { get; set; } = "";
         public string Technology { get; set; } = ""; public string? Provider { get; set; }

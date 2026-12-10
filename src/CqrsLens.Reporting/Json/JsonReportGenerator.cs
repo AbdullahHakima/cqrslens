@@ -163,6 +163,9 @@ public static class JsonReportGenerator {
                             Name = d.Name, Kind = DataStoreKindName(d.Kind), Technology = d.Technology, Provider = EmptyToNull(d.Provider),
                             Project = EmptyToNull(d.ProjectName), Entities = d.Entities.Count > 0 ? d.Entities.ToList() : null,
                             AccessedBy = d.AccessedBy.Count > 0 ? d.AccessedBy.ToList() : null, Location = ToJsonLocation(d.Location),
+                        }).ToList() : null, ComponentMetrics = result.ComponentMetrics.Count > 0 ? result.ComponentMetrics.Select(c => new JsonComponentMetrics {
+                            Name = c.Name, FullName = c.FullName, Kind = JsonComponentMetrics.KindName(c.Kind), Project = c.ProjectName,
+                            Location = ToJsonLocation(c.Location), Metrics = JsonHandlerMetrics.From(c.Metrics)!,
                         }).ToList() : null,
             };
         }

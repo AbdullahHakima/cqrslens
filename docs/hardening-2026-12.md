@@ -609,3 +609,12 @@ Approved by the owner on 11 December 2026. Same rules as before.
   types without shims do not bind) instead of changing `fanOut`, so thresholds never depend on the mode; four `Component*` check codes
   configured per group under `metrics.components`, all opt-in.
 
+- Found while building P5.2: two analyzer warnings (CS0114, CA1001) in the P5.1 serve test helpers (7cfe078). The full check had reported
+  0 warnings because its solution build was incremental and the test project had already been compiled by `dotnet test` without
+  `-warnaserror`. Fixed in 3e26336; the full-check harness now builds with `--no-incremental`, so every check compiles every project.
+- Component metrics implemented (`ComponentMetricsAnalyzer`, JSON `componentMetrics[]`). Candidates come from DbContexts, the classes that
+  declare HTTP/gRPC endpoints or entrypoints, EF entities and entity/aggregate base chains, and resolved service implementations; each
+  declaration is claimed once, after handlers, notification handlers, validators and behaviors have claimed theirs. Candidate files are
+  parsed in parallel and types measured in parallel (read-only walks); on ABP (1,195 components) the phase costs about 550 ms of an
+  8 s scan, 66 ms on eShop. `CodeLines` now reads the line table directly instead of allocating a `Location` per token (same numbers).
+  Testbeds: jt-clean 9 components, eShop 68, ardalis 44, ABP 1,195.
