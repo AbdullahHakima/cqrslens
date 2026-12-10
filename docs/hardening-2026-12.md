@@ -591,3 +591,21 @@ Approved by the owner on 11 December 2026. Same rules as before.
   The unchanged rescan is the stat walk plus a result copy; on ABP (about 10,000 tracked files) the walk dominates its 251 ms. After an edit,
   the saving is process start and JIT plus re-reading and re-parsing every other file; what remains is the whole-program phases, which
   this design does not make incremental (open: phase-level incrementality).
+- Extension (dbfbb08): `noctua.serverMode` (`auto` default: one warm `cqrslens --serve` process per CLI command; `off`: a process per run).
+  A CLI without `--serve` (exit before `initialize`) switches the session to one-shot for good; a serve failure mid-run retries that run
+  one-shot unless it was cancelled. Cancel sends `$/cancelRequest` and kills the server if no answer arrives within 5 s. After a first scan,
+  saving a scanned input under the scanned root (`.cs`, `.razor`, `.cshtml`, project/props/targets, solution files, `.cqrslens.json`;
+  never `bin`/`obj`) rescans after `noctua.rescanOnSaveDelayMs` (600 ms debounce); a save during a scan cancels and restarts it. Only saved
+  files are scanned (unsaved buffers are open). The scan request is sent before the hotspot request so the hotspot run's internal scan is a
+  cache hit. Tests: 13 ServeClient unit tests against a fake server (fallback, retry, cancel, kill on no answer, stale child events),
+  `rescanTrigger` unit tests, and integration tests for the warm path, `serverMode: off`, and a save-triggered rescan that picks up a new
+  request. The MCP server still has no cancellation; it is unchanged by design.
+
+## P5.2 Metrics beyond handlers
+
+- Design note first: [docs/design/component-metrics.md](design/component-metrics.md). Decisions: one `componentMetrics[]` list with a
+  `kind`, each type measured once with the most specific kind (DbContext > controller > endpoint > aggregate root > entity > service);
+  the R3 syntax calculator unchanged so text and Roslyn agree; a separate Roslyn-only `frameworkFanOut` (a lower bound, because package
+  types without shims do not bind) instead of changing `fanOut`, so thresholds never depend on the mode; four `Component*` check codes
+  configured per group under `metrics.components`, all opt-in.
+
