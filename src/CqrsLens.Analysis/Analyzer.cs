@@ -40,7 +40,8 @@ public static class Analyzer {
             LayerRuleOverrides = ProjectLayerChecks.CaptureLayerRuleOverrides(options.RuleSeverities),
             HasSourceFilters = options.Include.Count > 0 || options.Exclude.Count > 0,
         };
-        var phases = new PhaseRecorder(result);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        var phases = new PhaseRecorder(result, options.CancellationToken);
         DiscoverProjects(root, options, result);
         phases.Record("Discover projects");
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
@@ -163,13 +164,19 @@ public static class Analyzer {
     internal sealed class PhaseRecorder {
         private readonly AnalysisResult _result; private readonly Stopwatch _watch = Stopwatch.StartNew();
         private long _allocatedStart = GC.GetTotalAllocatedBytes(precise: false);
-        public PhaseRecorder(AnalysisResult result) => _result = result;
+        public PhaseRecorder(AnalysisResult result, CancellationToken cancellationToken = default) { _result = result; Token = cancellationToken; }
+
+        /// <summary>The scan's cancellation token; long loops inside a phase check it too.</summary>
+        public CancellationToken Token { get; }
+
+        /// <summary>Records a finished phase, then stops the scan if it was cancelled.</summary>
         public void Record(string name) {
             _watch.Stop();
             var allocated = GC.GetTotalAllocatedBytes(precise: false) - _allocatedStart;
             _result.PhaseTimings.Add(new AnalysisPhaseTiming(name, _watch.Elapsed.TotalMilliseconds, allocated));
             _watch.Restart();
             _allocatedStart = GC.GetTotalAllocatedBytes(precise: false);
+            Token.ThrowIfCancellationRequested();
         }
     }
 

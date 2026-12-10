@@ -9,10 +9,14 @@ namespace CqrsLens;
 
 /// <summary>Dispatches parsed commands and translates failures into process exit codes.</summary>
 public static class CliRunner {
-    public static int Run(string[] args, TextWriter? stdout = null, TextWriter? stderr = null) {
+    public static int Run(string[] args, TextWriter? stdout = null, TextWriter? stderr = null) => Run(args, stdout, stderr, CancellationToken.None);
+
+    /// <summary>Runs one command. A cancelled <paramref name="cancellationToken"/> surfaces as <see cref="OperationCanceledException"/>.</summary>
+    public static int Run(string[] args, TextWriter? stdout, TextWriter? stderr, CancellationToken cancellationToken) {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
         var command = CliParser.Parse(args);
+        if (command.Options is not null) command.Options.CancellationToken = cancellationToken;
         switch (command.Kind) {
             case CliCommandKind.Help:
                 UsageWriter.Write(stdout, command.Options);
@@ -27,6 +31,7 @@ public static class CliRunner {
         }
         try {
             if (command.Options!.Mcp) return McpServer.Run(command.Options, Console.In, stdout, stderr);
+            if (command.Options.Serve) return ServeServer.Run(Console.In, stdout, stderr);
             if (command.Options.ProposalPath is not null) return ArchitectureProposalCommand.Run(command.Options, stdout);
             if (command.Options.SliceDesignPath is not null) return SliceDesignCommand.Run(command.Options, stdout);
             if (command.Options.DraftSliceRequest is not null) return DraftSliceCommand.Run(command.Options, stdout);
@@ -34,6 +39,8 @@ public static class CliRunner {
             if (command.Options.TddCheckPath is not null) return TddCycleCommand.Run(command.Options, stdout);
             if (command.Options.Hotspots) return HotspotsCommand.Run(command.Options, stdout);
             return ScanCommand.Run(command.Options!, stdout, stderr);
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw;
         } catch (CliFailureException ex) {
             stderr.WriteLine($"error: {ex.Message}");
             return ex.ExitCode;
@@ -254,8 +261,11 @@ public static class CliRunner {
         IReadOnlySet<string> HandlerMarkers, string? Watermark, DateTimeOffset? GeneratedAt, CqrsMapSplitMode CqrsMapSplit) {
         /// <summary>Projects listed by a solution/project file passed as the scan path; null scans the whole folder.</summary>
         public IReadOnlySet<string>? ProjectScope { get; init; }
+
+        /// <summary>Cancels the scan; set by <c>--serve</c>, none for a one-shot run.</summary>
+        public CancellationToken CancellationToken { get; init; }
         public AnalysisOptions CreateAnalysisOptions(Action<ScanProgress>? progress = null) => new() {
-            ProjectScope = ProjectScope,
+            ProjectScope = ProjectScope, CancellationToken = CancellationToken,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,
             RuleSeverities = Settings.RuleSeverities, ArchitectureRules = Settings.ArchitectureRules, MetricThresholds = Settings.MetricThresholds,

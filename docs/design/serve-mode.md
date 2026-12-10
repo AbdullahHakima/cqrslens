@@ -39,14 +39,15 @@ Line-delimited JSON-RPC 2.0 over stdin/stdout: one JSON object per line, UTF-8.
 | Method | Params | Result |
 |---|---|---|
 | `initialize` | none | `{ "protocol": 1, "version": "<tool version>", "methods": [...] }` |
-| `run` | `{ "args": ["<path>", "--format", "json", "-o", "<file>", ...] }` | `{ "exitCode", "stdout", "stderr", "elapsedMs", "cache": "hit" or "miss" }` |
+| `run` | `{ "args": ["<path>", "--format", "json", "-o", "<file>", ...] }` | `{ "exitCode", "stdout", "stderr", "elapsedMs" }` |
 | `$/cancelRequest` | `{ "id": <request id> }` | notification; the cancelled request answers with error `-32800` |
 | `shutdown` | none | `null`; the process then exits. It also exits when stdin closes. |
 
 `run` takes exactly the arguments a one-shot invocation takes and executes them through `CliRunner.Run` with captured writers.
 That makes parity with the one-shot path true by construction: the same parser, the same commands, the same report writers. Only
 the in-process cache differs, and the invalidation tests compare warm output with a cache-disabled scan byte for byte.
-`--mcp`, `--serve` and `--version`-style process-level options are rejected inside `run`.
+`--mcp`, `--serve`, `--help` and `--version` are rejected inside `run`. `run` reports no cache status: whether a scan was warm
+is visible in `elapsedMs` and is not part of the contract.
 
 ### Concurrency and cancellation
 

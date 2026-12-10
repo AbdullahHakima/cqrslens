@@ -562,3 +562,15 @@ Approved by the owner on 11 December 2026. Same rules as before.
   between scans. The MCP server is left unchanged; it is agent-facing, and the extension needs the CLI's own outputs. `run` executes the
   same `CliRunner` code as a one-shot process, so warm and one-shot output can only differ through the cache, which the invalidation tests
   compare byte for byte against cache-disabled scans.
+- Found by the new invalidation tests and fixed: per-file parse reuse ignored the project's preprocessor symbols, so after a
+  `DefineConstants` edit an unchanged file kept the parse of its old `#if` branches (warm and cold scans differed). Reuse now also
+  requires the same symbol-set signature. The stat walk now also tracks `.sln`/`.slnx`/`.slnf` and `.cqrslens.json`/`cqrslens.json`.
+- `--serve` implemented: `ServeSession` answers `initialize`, `$/cancelRequest` and `shutdown` at once and queues `run`s one at a time.
+  Cancellation is a `CancellationToken` from `CliRunner.Run` through `PreparedScan` into `AnalysisOptions`, checked at every phase
+  boundary and in the parallel read and parse loops. A cancelled scan throws, stores nothing, and the run answers `-32800`. While serving,
+  `Console.Out` is redirected to stderr so stray writes cannot corrupt the protocol.
+- Tests: `ScanCacheInvalidationTests` (8: edited handler, a same-size edit with the write time restored, an added file, a deleted file, a
+  csproj `DefineConstants` edit, a config change, and config/solution edits never served from cache; each warm result compared byte for
+  byte with a cache-disabled scan) and `ServeModeTests` (15: protocol, cancelling a running and a queued run, answers during a run, bad
+  requests, duplicate ids, shutdown, a real warm run against a cold one-shot after an edit, cancelled CLI and mid-scan cancellation).
+  Red checks: the DefineConstants case failed before the fix; removing the token checks fails the two cancellation tests.
