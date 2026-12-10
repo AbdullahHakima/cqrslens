@@ -550,3 +550,15 @@ Changes:
 - Open: Roslyn mode and `noctua.configFile` are not driven end to end inside VS Code (argument unit tests cover them); Pick solution's quick
   pick is not driven by a test (the setting it writes is); scans start cold each time (the MCP server's warm cache is the follow-up); the
   Markdown files behind the slice-trace and impact previews stay in the OS temp folder.
+
+# Phase 5
+
+Approved by the owner on 11 December 2026. Same rules as before.
+
+## P5.1 Warm rescans: `cqrslens --serve`
+
+- Design note first: [docs/design/serve-mode.md](design/serve-mode.md). Decision: a dedicated `--serve` mode that runs ordinary CLI
+  invocations inside one long-lived process, so the existing in-process analysis cache (whole-result plus per-file parse reuse) survives
+  between scans. The MCP server is left unchanged; it is agent-facing, and the extension needs the CLI's own outputs. `run` executes the
+  same `CliRunner` code as a one-shot process, so warm and one-shot output can only differ through the cache, which the invalidation tests
+  compare byte for byte against cache-disabled scans.
