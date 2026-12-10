@@ -21,8 +21,11 @@ The `cqrslens` CLI: `dotnet tool install -g CqrsLens`. If it is not on PATH, set
 | `noctua.configFile` | empty | `.cqrslens.json` passed as `--config`; empty uses the CLI's discovery. |
 | `noctua.solution` | empty | `.sln`/`.slnx` to scan, set by **Pick solution**; empty scans the first workspace folder. |
 | `noctua.timeoutSeconds` | `600` | Stop a CLI run after this long. |
+| `noctua.serverMode` | `auto` | `auto` keeps one `cqrslens --serve` process so rescans reuse its cache (falls back to one process per run if the CLI has no `--serve`); `off` starts a process per run. |
+| `noctua.rescanOnSave` | `true` | After a first scan, rescan when a scanned input under the scanned root is saved. |
+| `noctua.rescanOnSaveDelayMs` | `600` | Debounce for save-triggered rescans. |
 
-Scans run on demand, never on save. The design is in [docs/design/vscode-extension.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/vscode-extension.md).
+Scans start on demand. After that, saving a scanned file (`.cs`, `.csproj`, `.props`, `.targets`, solution files, `.cqrslens.json`) rescans, debounced; a save during a scan restarts it. Only saved files are scanned, not unsaved editor changes. Rescans are warm through `cqrslens --serve` (see [serve-mode.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/serve-mode.md)). The design is in [docs/design/vscode-extension.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/vscode-extension.md).
 
 ## Development
 

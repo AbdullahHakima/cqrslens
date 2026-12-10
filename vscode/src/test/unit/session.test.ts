@@ -1,12 +1,14 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { CliCancelledError, CliFailedError } from '../../cli/runner';
+import { CliCancelledError, CliFailedError, runCli } from '../../cli/runner';
 import { runScan, type ScanRequest } from '../../session';
 import { fakeScanCli } from './fakeScanCli';
 
 function request(target: string, log: string[], signal = new AbortController().signal): ScanRequest {
+  const cli = fakeScanCli();
   return {
-    cli: fakeScanCli(),
+    run: (args, options) => runCli(cli, args, options),
+    display: cli.display,
     target,
     settings: { analysis: 'text', configFile: undefined },
     timeoutMs: 10_000,

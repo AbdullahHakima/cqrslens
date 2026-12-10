@@ -151,6 +151,30 @@
           "default": 600,
           "minimum": 10,
           "markdownDescription": "Stop a CLI run after this many seconds."
+        },
+        "noctua.serverMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "default": "auto",
+          "markdownEnumDescriptions": [
+            "Keep one `cqrslens --serve` process running so rescans reuse its cache; fall back to one process per run when the CLI has no `--serve`.",
+            "Start a new CLI process for every run."
+          ],
+          "markdownDescription": "How Noctua runs the CLI. `auto` keeps a warm `cqrslens --serve` process for fast rescans."
+        },
+        "noctua.rescanOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "After a first scan, rescan when a scanned input (`.cs`, `.csproj`, `.props`, `.targets`, solution files, `.cqrslens.json`) under the scanned root is saved. Only saved files are scanned."
+        },
+        "noctua.rescanOnSaveDelayMs": {
+          "type": "number",
+          "default": 600,
+          "minimum": 0,
+          "markdownDescription": "Wait this long after the last save before rescanning, so a burst of saves causes one scan."
         }
       }
     }
