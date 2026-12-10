@@ -186,4 +186,108 @@ public sealed class ComponentMetricsTests
         var result = Analyzer.Analyze(fx.Root, AnalysisMode.Roslyn);
         Assert.Null(RoslynSemanticContext.Take(result));
     }
+
+    [Fact]
+    public void Thresholds_AreOptInPerGroupInclusiveAndSkipTestProjects()
+    {
+        using var fx = Fixture("component-metrics-thresholds");
+        fx.Project("App.Tests", extraItems: """<PackageReference Include="xunit" Version="2.9.0" /><ProjectReference Include="../App/App.csproj" />""")
+          .File("App.Tests/Fakes.cs", """
+              namespace App.Tests;
+              public interface IFakeClock { DateTime Now { get; } }
+              public sealed class FakeClock : IFakeClock
+              {
+                  public DateTime Now => DateTime.UnixEpoch;
+              }
+              """);
+
+        var unconfigured = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
+        Assert.Contains(unconfigured.ComponentMetrics, c => c.Name == "FakeClock");
+        Assert.DoesNotContain(unconfigured.Checks, c => MetricThresholdChecks.Codes.Contains(c.Code));
+
+        // Run on the same root right after: the limits are part of the cache key, so the cached result must not be reused.
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text, new AnalysisOptions {
+            MetricThresholds = new MetricThresholds {
+                Service = new ComponentMetricLimits { MaxLines = 1 },
+                Entity = new ComponentMetricLimits { MaxCyclomaticComplexity = 2 },
+                Endpoint = new ComponentMetricLimits { MaxConstructorDependencies = 1 },
+                DbContext = new ComponentMetricLimits { MaxFanOut = 1 },
+            },
+            RuleSeverities = new Dictionary<string, CheckSeverity?>(StringComparer.OrdinalIgnoreCase) { [MetricThresholdChecks.ComponentHighFanOutCode] = CheckSeverity.Error },
+        });
+
+        var findings = result.Checks.Where(c => MetricThresholdChecks.Codes.Contains(c.Code))
+            .Select(c => (c.Severity, c.Code, c.Target)).OrderBy(c => c.Code, StringComparer.Ordinal).ThenBy(c => c.Target, StringComparer.Ordinal).ToList();
+        // OrdersController takes exactly 1 parameter (inclusive, passes); FakeClock is over the service limit but in a test project.
+        // No handler limit is set, so PingHandler is never checked.
+        Assert.Equal([
+            (CheckSeverity.Error, MetricThresholdChecks.ComponentHighFanOutCode, "App.Data.AppDb"),
+            (CheckSeverity.Warning, MetricThresholdChecks.ComponentTooComplexCode, "App.Domain.Order"),
+            (CheckSeverity.Warning, MetricThresholdChecks.ComponentTooLongCode, "App.Data.OrderService"),
+        ], findings);
+        Assert.Equal("Aggregate root `App.Domain.Order` has cyclomatic complexity 3 in `AddLine` (limit 2).",
+            result.Checks.Single(c => c.Code == MetricThresholdChecks.ComponentTooComplexCode).Message);
+        Assert.Equal("App/Domain.cs", result.Checks.Single(c => c.Code == MetricThresholdChecks.ComponentTooComplexCode).Location?.File);
+    }
+
+    [Fact]
+    public void Configuration_ParsesComponentLimitsAndRejectsBadOnes()
+    {
+        using var fx = new HardeningFixture("component-metrics-config");
+        fx.File(ConfigurationLoader.FileName, """
+            { "metrics": { "maxHandlerLines": 150, "components": { "service": { "maxLines": 300, "maxFanOut": 20 }, "dbContext": { "maxLines": 500 } } },
+              "rules": { "ComponentTooLong": "error" } }
+            """);
+        var settings = ConfigurationLoader.Load(fx.Root);
+        Assert.Equal(new MetricThresholds {
+            MaxHandlerLines = 150,
+            Service = new ComponentMetricLimits { MaxLines = 300, MaxFanOut = 20 },
+            DbContext = new ComponentMetricLimits { MaxLines = 500 },
+        }, settings.MetricThresholds);
+        Assert.Equal(CheckSeverity.Error, settings.RuleSeverities[MetricThresholdChecks.ComponentTooLongCode]);
+        Assert.Same(settings.MetricThresholds.Service, settings.MetricThresholds.LimitsFor(ComponentKind.Service));
+        Assert.Null(settings.MetricThresholds.LimitsFor(ComponentKind.Controller));
+
+        fx.File(ConfigurationLoader.FileName, """{ "metrics": { "components": { "entity": { "maxCyclomaticComplexity": 0 } } } }""");
+        Assert.Contains("metrics.components.entity.maxCyclomaticComplexity must be a positive whole number",
+            Assert.Throws<ConfigurationException>(() => ConfigurationLoader.Load(fx.Root)).Message);
+        fx.File(ConfigurationLoader.FileName, """{ "metrics": { "components": { "repository": { "maxLines": 3 } } } }""");
+        Assert.Throws<ConfigurationException>(() => ConfigurationLoader.Load(fx.Root));
+        fx.File(ConfigurationLoader.FileName, """{ "metrics": { "components": { "service": { "maxHandlerLines": 3 } } } }""");
+        Assert.Throws<ConfigurationException>(() => ConfigurationLoader.Load(fx.Root));
+    }
+
+    [Theory]
+    [InlineData("service")]
+    [InlineData("entity")]
+    [InlineData("endpoint")]
+    [InlineData("dbContext")]
+    public void CacheKey_ChangesWithEveryComponentLimit(string group)
+    {
+        var limits = new ComponentMetricLimits { MaxLines = 1 };
+        var thresholds = group switch {
+            "service" => new MetricThresholds { Service = limits }, "entity" => new MetricThresholds { Entity = limits },
+            "endpoint" => new MetricThresholds { Endpoint = limits }, _ => new MetricThresholds { DbContext = limits },
+        };
+        var keys = new[] { MetricThresholds.None, thresholds, thresholds with { } }.Select(t => t.ToString()).ToList();
+        Assert.NotEqual(keys[0], keys[1]);
+        Assert.Equal(keys[1], keys[2]);
+        Assert.True(thresholds.Any);
+        Assert.False(thresholds.AnyHandlerLimit);
+    }
+
+    [Fact]
+    public void Sarif_DescribesTheComponentRules()
+    {
+        using var fx = Fixture("component-metrics-sarif");
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text, new AnalysisOptions {
+            MetricThresholds = new MetricThresholds { Service = new ComponentMetricLimits { MaxLines = 1 } },
+        });
+        var sarif = JsonNode.Parse(SarifReportGenerator.Generate(result))!;
+        var rule = sarif["runs"]![0]!["tool"]!["driver"]!["rules"]!.AsArray().Single(r => (string?)r!["id"] == MetricThresholdChecks.ComponentTooLongCode)!;
+        Assert.Equal("ComponentTooLong", (string?)rule["name"]);
+        Assert.Contains("more lines of code than the configured limit", (string?)rule["shortDescription"]!["text"]);
+        var finding = sarif["runs"]![0]!["results"]!.AsArray().Single(r => (string?)r!["ruleId"] == MetricThresholdChecks.ComponentTooLongCode)!;
+        Assert.Equal("warning", (string?)finding["level"]);
+    }
 }

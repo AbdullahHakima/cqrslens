@@ -625,3 +625,10 @@ Approved by the owner on 11 December 2026. Same rules as before.
   the semantic binding of each measured type's members. `fanOut` and every threshold stay mode-independent. Tests: exact counts for each
   kind and for handlers (`HandlerMetricsTests` now expects them in Roslyn mode), `null` in text mode, JSON presence only in Roslyn mode,
   and the compilation released after analysis. Red check: without the hand-off the Roslyn expectations fail.
+- Component limits: `metrics.components.{service,entity,endpoint,dbContext}` with `maxLines`, `maxConstructorDependencies`, `maxFanOut`,
+  `maxCyclomaticComplexity`, four `Component*` codes (warnings; `rules` can change them), test projects skipped, unknown groups/keys and
+  non-positive values rejected. `MetricThresholds.ToString()` (the cache-key part) now includes every group. SARIF now carries rule
+  metadata for all eight metric codes; the handler codes previously fell back to a bare code. `cqrslens.schema.json` and
+  `docs/configuration.md` updated. Tests: per-group findings with inclusive limits, a test-project service skipped, a rule severity
+  override, config parsing and errors, the cache key for each group, SARIF rule metadata. Red check: dropping the groups from
+  `ToString()` fails the four cache-key cases.

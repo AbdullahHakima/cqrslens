@@ -26,6 +26,19 @@ public static class SarifReportGenerator {
                 ("OrphanNotification", "Notification has no handler", "warning"), [ArchitectureChecker.UnreachableRequestCode] =
                 ("UnreachableRequest", "Request has a handler but no production call site", "warning"), [ArchitectureChecker.UnpublishedNotificationCode] =
                 ("UnpublishedNotification", "Notification has handlers but no production publisher", "warning"),
+            [MetricThresholdChecks.HandlerTooLongCode] = ("HandlerTooLong", "Handler has more lines of code than the configured limit", "warning"),
+            [MetricThresholdChecks.HandlerTooManyDependenciesCode] =
+                ("HandlerTooManyDependencies", "Handler takes more constructor dependencies than the configured limit", "warning"),
+            [MetricThresholdChecks.HandlerHighFanOutCode] = ("HandlerHighFanOut", "Handler uses more source types than the configured limit", "warning"),
+            [MetricThresholdChecks.HandlerTooComplexCode] = ("HandlerTooComplex", "Handler member is more complex than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentTooLongCode] =
+                ("ComponentTooLong", "Service, entity, endpoint class or DbContext has more lines of code than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentTooManyDependenciesCode] =
+                ("ComponentTooManyDependencies", "Service, entity, endpoint class or DbContext takes more constructor parameters than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentHighFanOutCode] =
+                ("ComponentHighFanOut", "Service, entity, endpoint class or DbContext uses more source types than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentTooComplexCode] =
+                ("ComponentTooComplex", "Service, entity, endpoint class or DbContext member is more complex than the configured limit", "warning"),
         };
     public static string Generate(AnalysisResult result, string? ciRoot = null) {
         ArgumentNullException.ThrowIfNull(result);
