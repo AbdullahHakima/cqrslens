@@ -745,11 +745,13 @@ public static class ReportGenerator {
             if (isZeroCqrsSystem) {
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownDirectSequenceWriter.Write(md, result, focusService, excludeTests, "Operation Sequences");
+                MarkdownComponentMetricsWriter.Write(md, result);
             } else {
                 MarkdownCqrsWriter.Write(md, result, cqrsMapSplit);
                 MarkdownValidationCoverageWriter.Write(md, result);
                 MarkdownFailurePathsWriter.Write(md, result);
                 MarkdownHandlerMetricsWriter.Write(md, result);
+                MarkdownComponentMetricsWriter.Write(md, result);
                 MarkdownDiagramWriter.WriteFlow(md, result);
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownSequenceWriter.Write(md, result);
@@ -857,9 +859,31 @@ public static class ReportGenerator {
             md.AppendLine("| --- | ---: | ---: | ---: | ---: | --- | --- |");
             foreach (var row in rows.Take(HandlerMetricsView.MaxRows)) {
                 var m = row.Metrics;
-                var complexity = m.MostComplexMember is null ? $"{m.CyclomaticComplexity}" : $"{m.CyclomaticComplexity} ({m.MostComplexMember})";
-                md.AppendLine($"| {TableCell(row.Name)} | {m.Lines} | {m.ConstructorDependencies} | {m.FanOut} | {TableCell(complexity)} | " +
+                md.AppendLine($"| {TableCell(row.Name)} | {m.Lines} | {m.ConstructorDependencies} | {TableCell(HandlerMetricsView.FanOut(m))} | {TableCell(HandlerMetricsView.Complexity(m))} | " +
                               $"{(row.Breaches.Count == 0 ? "" : "⚠ " + TableCell(string.Join(", ", row.Breaches)))} | {TableCell(row.Location?.ToString() ?? "")} |");
+            }
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownComponentMetricsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var rows = ComponentMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            md.AppendLine("## Component Metrics");
+            md.AppendLine();
+            var limits = ComponentMetricsView.DescribeThresholds(result.MetricThresholds);
+            md.AppendLine($"_Services, entities and aggregate roots, endpoint classes and controllers, and DbContexts, measured like handlers. " +
+                          (limits is null ? "No limits are configured (`metrics.components` in .cqrslens.json)." : $"Limits: {MarkdownText(limits)}.") +
+                          (rows.Count > ComponentMetricsView.MaxRows ? $" The {ComponentMetricsView.MaxRows} most complex of {rows.Count} types are shown." : "") + "_");
+            md.AppendLine();
+            md.AppendLine("| Type | Kind | Lines | Ctor deps | Fan-out | Complexity | Over limit | Where |");
+            md.AppendLine("| --- | --- | ---: | ---: | ---: | ---: | --- | --- |");
+            foreach (var row in rows.Take(ComponentMetricsView.MaxRows)) {
+                var m = row.Component.Metrics;
+                md.AppendLine($"| {TableCell(row.Component.Name)} | {TableCell(row.KindLabel)} | {m.Lines} | {m.ConstructorDependencies} | " +
+                              $"{TableCell(HandlerMetricsView.FanOut(m))} | {TableCell(HandlerMetricsView.Complexity(m))} | " +
+                              $"{(row.Breaches.Count == 0 ? "" : "⚠ " + TableCell(string.Join(", ", row.Breaches)))} | {TableCell(row.Component.Location?.ToString() ?? "")} |");
             }
             md.AppendLine();
         }

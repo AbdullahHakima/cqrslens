@@ -632,3 +632,7 @@ Approved by the owner on 11 December 2026. Same rules as before.
   `docs/configuration.md` updated. Tests: per-group findings with inclusive limits, a test-project service skipped, a rule severity
   override, config parsing and errors, the cache key for each group, SARIF rule metadata. Red check: dropping the groups from
   `ToString()` fails the four cache-key cases.
+- Report surfaces: a "Component Metrics" section in Markdown and HTML (top 20 by complexity, then lines; kind column; breaches of the
+  group's limits marked), also for systems without CQRS; MCP `get_system_overview` gains "Most Complex Components" (top 10, respecting
+  its `service` focus); handler and component tables show `5 (+7 framework)` for fan-out in Roslyn mode. `check_architecture`, baselines
+  and `--strict` pick up the `Component*` findings like any check. Tests cover each surface, the no-CQRS layout and the Roslyn fan-out cell.

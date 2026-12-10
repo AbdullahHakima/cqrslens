@@ -38,8 +38,15 @@ internal static class HandlerMetricsView {
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
-    /// <summary>"42 lines · 3 constructor dependencies · fan-out 5 · complexity 4 (Handle)".</summary>
+    /// <summary>"42 lines · 3 constructor dependencies · fan-out 5 · complexity 4 (Handle)"; Roslyn mode adds "(+7 framework)" to the fan-out.</summary>
     internal static string Summary(HandlerMetrics m) =>
-        $"{m.Lines} lines · {m.ConstructorDependencies} constructor dependencies · fan-out {m.FanOut} · complexity {m.CyclomaticComplexity}" +
+        $"{m.Lines} lines · {m.ConstructorDependencies} constructor dependencies · fan-out {FanOut(m)} · complexity {m.CyclomaticComplexity}" +
         (m.MostComplexMember is null ? "" : $" ({m.MostComplexMember})");
+
+    /// <summary>"5", or "5 (+7 framework)" when Roslyn mode measured framework types.</summary>
+    internal static string FanOut(HandlerMetrics m) => m.FrameworkFanOut is { } framework ? $"{m.FanOut} (+{framework} framework)" : $"{m.FanOut}";
+
+    /// <summary>"4 (Handle)", or "4" for a type without members.</summary>
+    internal static string Complexity(HandlerMetrics m) =>
+        m.MostComplexMember is null ? $"{m.CyclomaticComplexity}" : $"{m.CyclomaticComplexity} ({m.MostComplexMember})";
 }

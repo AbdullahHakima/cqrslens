@@ -290,4 +290,42 @@ public sealed class ComponentMetricsTests
         var finding = sarif["runs"]![0]!["results"]!.AsArray().Single(r => (string?)r!["ruleId"] == MetricThresholdChecks.ComponentTooLongCode)!;
         Assert.Equal("warning", (string?)finding["level"]);
     }
+
+    [Fact]
+    public void Reports_ShowComponentMetricsInMarkdownHtmlAndTheMcpOverview()
+    {
+        using var fx = Fixture("component-metrics-surfaces", """{ "metrics": { "components": { "entity": { "maxCyclomaticComplexity": 2 } } } }""");
+        var settings = ConfigurationLoader.Load(fx.Root);
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text, new AnalysisOptions { MetricThresholds = settings.MetricThresholds });
+
+        var markdown = ReportGenerator.Generate(result);
+        Assert.Contains("## Component Metrics", markdown);
+        Assert.Contains("Limits: entity: complexity ≤ 2.", markdown);
+        Assert.Contains("| Order | Aggregate root | 11 | 2 | 2 | 3 (AddLine) | ⚠ complexity | App/Domain.cs:4:", markdown);
+        Assert.Contains("| AppDb | DbContext | 5 | 1 | 2 | 1 (Orders) |  | App/Infrastructure.cs:5:", markdown);
+
+        var html = HtmlReportGenerator.Generate(result);
+        Assert.Contains("<h2>Component Metrics</h2>", html);
+        Assert.Contains("<tr><td>OrderService</td><td>Service</td><td>8</td><td>2</td><td>3</td><td>2 (PlaceAsync)</td><td></td>", html);
+
+        var call = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_system_overview","arguments":{}}}""" + "\n";
+        using var stdout = new StringWriter();
+        McpServer.Run(new CliOptions { Path = fx.Root, Mcp = true }, new StringReader(call), stdout, new StringWriter());
+        var text = JsonNode.Parse(stdout.ToString())!["result"]!["content"]![0]!["text"]!.GetValue<string>();
+        Assert.Contains("## Most Complex Components (6)", text);
+        Assert.Contains("- `Order` (Aggregate root, `App`): 11 lines · 2 constructor dependencies · fan-out 2 · complexity 3 (AddLine) ⚠ over limit: complexity (`App/Domain.cs:4`)", text);
+    }
+
+    [Fact]
+    public void Markdown_ShowsComponentMetricsForASystemWithoutCqrs()
+    {
+        using var fx = new HardeningFixture("component-metrics-no-cqrs");
+        fx.Project("App", sdk: "Microsoft.NET.Sdk.Web").File("App/Domain.cs", Domain).File("App/Infrastructure.cs", Infrastructure);
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
+        Assert.Empty(result.Requests);
+        Assert.Contains("| OrderService | Service | 8 | 2 | 3 | 2 (PlaceAsync) |", ReportGenerator.Generate(result));
+        Assert.Contains("<h2>Component Metrics</h2>", HtmlReportGenerator.Generate(result));
+        // Roslyn mode adds the framework types next to the source fan-out.
+        Assert.Contains("| OrderService | Service | 8 | 2 | 3 (+3 framework) | 2 (PlaceAsync) |", ReportGenerator.Generate(Analyzer.Analyze(fx.Root, AnalysisMode.Roslyn)));
+    }
 }
