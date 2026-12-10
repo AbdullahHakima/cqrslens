@@ -10,7 +10,8 @@ internal sealed class ServeChannel : TextReader
 
     public void Send(string line) => _lines.Add(line);
 
-    public void Close() => _lines.CompleteAdding();
+    /// <summary>Ends the stream: the reader sees end of input once the queued lines are read.</summary>
+    public void Complete() => _lines.CompleteAdding();
 
     public override string? ReadLine() => _lines.TryTake(out var line, Timeout.Infinite) ? line : null;
 

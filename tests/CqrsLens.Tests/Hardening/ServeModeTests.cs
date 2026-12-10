@@ -38,7 +38,7 @@ public sealed class ServeModeTests
 
         public void Dispose()
         {
-            Requests.Close();
+            Requests.Complete();
             Assert.True(_thread.Join(Wait), "the server did not stop");
         }
     }
@@ -48,7 +48,7 @@ public sealed class ServeModeTests
     private static object Cancel(int id) => new { jsonrpc = "2.0", method = "$/cancelRequest", @params = new { id } };
 
     /// <summary>A stand-in for the CLI that blocks until its run is cancelled and records which runs started.</summary>
-    private sealed class BlockingExecutor
+    private sealed class BlockingExecutor : IDisposable
     {
         public readonly List<string> Started = new();
         public readonly ManualResetEventSlim FirstStarted = new();
@@ -61,6 +61,8 @@ public sealed class ServeModeTests
             token.ThrowIfCancellationRequested();
             return 0;
         }
+
+        public void Dispose() => FirstStarted.Dispose();
     }
 
     [Fact]
@@ -76,7 +78,7 @@ public sealed class ServeModeTests
     [Fact]
     public void RunningRun_IsCancelled_AndControlMessagesAreAnsweredMeanwhile()
     {
-        var executor = new BlockingExecutor();
+        using var executor = new BlockingExecutor();
         using var server = new Harness(executor.Execute);
         server.Send(Run(1, "a"));
         Assert.True(executor.FirstStarted.Wait(Wait));
@@ -91,7 +93,7 @@ public sealed class ServeModeTests
     [Fact]
     public void QueuedRun_CancelledBeforeItStarts_NeverRuns()
     {
-        var executor = new BlockingExecutor();
+        using var executor = new BlockingExecutor();
         using var server = new Harness(executor.Execute);
         server.Send(Run(1, "first"));
         Assert.True(executor.FirstStarted.Wait(Wait));
@@ -122,7 +124,7 @@ public sealed class ServeModeTests
     [Fact]
     public void DuplicateInFlightId_IsRejected()
     {
-        var executor = new BlockingExecutor();
+        using var executor = new BlockingExecutor();
         using var server = new Harness(executor.Execute);
         server.Send(Run(1, "a"));
         Assert.True(executor.FirstStarted.Wait(Wait));
