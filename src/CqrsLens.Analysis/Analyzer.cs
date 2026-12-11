@@ -106,6 +106,8 @@ public static class Analyzer {
         phases.Record("Service profiles");
         ServiceProfileBuilder.DetectArchitectureStyles(systemContext, perSolution: options.ProjectScope is null);
         phases.Record("Architecture styles");
+        if (options.ProjectScope is null || options.WorkspaceSolutions is not null) WorkspaceTopologyBuilder.Build(systemContext, options.WorkspaceSolutions);
+        phases.Record("Workspace topology");
         ComponentMetricsAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Component metrics");
         FrameworkFanOutAnalyzer.Apply(result);
@@ -209,6 +211,8 @@ public static class Analyzer {
             foreach (var e in opts.Exclude) sb.Append("\u001eE:").Append(e);
             if (opts.ProjectScope is { } scope)
                 foreach (var p in scope.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eP:").Append(p);
+            if (opts.WorkspaceSolutions is { } solutions)
+                foreach (var s in solutions.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eW:").Append(s);
             foreach (var kv in opts.LayerOverrides.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                 sb.Append("\u001eL:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value);
             foreach (var kv in opts.RuleSeverities.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
@@ -423,7 +427,7 @@ public static class Analyzer {
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.ComponentMetrics.AddRange(src.ComponentMetrics); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.Workspace = src.Workspace; copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.ComponentMetrics.AddRange(src.ComponentMetrics); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;

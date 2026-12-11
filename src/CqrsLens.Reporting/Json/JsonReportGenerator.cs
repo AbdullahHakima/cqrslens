@@ -32,6 +32,7 @@ public static class JsonReportGenerator {
                 Watermark = result.Watermark, Conventions = result.Conventions.Count > 0 ? result.Conventions.ToList() : null,
                 ArchitectureStyles = result.ArchitectureStyles.Count > 0 ? result.ArchitectureStyles.ToList() : null,
                 Solutions = result.SolutionStyles.Count > 0 ? result.SolutionStyles.ToList() : null,
+                Workspace = JsonWorkspace.From(result.Workspace, ToJsonLocation),
                 ExceptionMappings = result.ExceptionMappings.Count > 0
                     ? result.ExceptionMappings.Select(m => new JsonExceptionMapping {
                         Failure = m.Failure, StatusCode = m.StatusCode, Project = m.ProjectName, Location = ToJsonLocation(m.Location),

@@ -107,6 +107,8 @@ public sealed class AnalysisResult {
     public List<string> ArchitectureStyles { get; } = new();
     /// <summary>Per-solution styles; filled only for a folder scan that contains two or more solutions with scanned projects.</summary>
     public List<SolutionStyleInfo> SolutionStyles { get; } = new();
+    /// <summary>Cross-solution topology; null unless the scan covers two or more solutions (docs/design/cross-solution-microservices.md).</summary>
+    public WorkspaceTopologyInfo? Workspace { get; set; }
 
     /// <summary>Failure → HTTP status mappings declared in source (R8).</summary>
     public List<ExceptionMappingInfo> ExceptionMappings { get; } = new();
