@@ -246,4 +246,123 @@ public sealed class FailurePathExtensionTests
         var save = result.Requests.Single(r => r.Name == "RenameItemCommand").FailurePaths.Single(f => f.Failure == "DbUpdateException");
         Assert.Equal(("App/Rename.cs", 12), (save.Location!.File, save.Location.Line));
     }
+
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void EndpointsReturningErrorStatuses_AddDirectStatusPaths(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture("failure-endpoint-status");
+        fx.Project("App", sdk: "Microsoft.NET.Sdk.Web")
+          .File("App/Requests.cs", """
+              namespace App;
+              public sealed record GetItemQuery(int Id) : IRequest<string?>;
+              public sealed class GetItemHandler : IRequestHandler<GetItemQuery, string?> { public Task<string?> Handle(GetItemQuery r, CancellationToken ct) => Task.FromResult<string?>(null); }
+              public sealed record CreateItemCommand(string Name) : IRequest<int>;
+              public sealed class CreateItemHandler : IRequestHandler<CreateItemCommand, int> { public Task<int> Handle(CreateItemCommand r, CancellationToken ct) => Task.FromResult(1); }
+              public sealed record DeleteItemCommand(int Id) : IRequest<bool>;
+              public sealed class DeleteItemHandler : IRequestHandler<DeleteItemCommand, bool> { public Task<bool> Handle(DeleteItemCommand r, CancellationToken ct) => Task.FromResult(true); }
+              public sealed record RenameItemCommand(int Id, string Name) : IRequest<bool>;
+              public sealed class RenameItemHandler : IRequestHandler<RenameItemCommand, bool> { public Task<bool> Handle(RenameItemCommand r, CancellationToken ct) => Task.FromResult(true); }
+              public sealed record ArchiveItemCommand(int Id) : IRequest<bool>;
+              public sealed class ArchiveItemHandler : IRequestHandler<ArchiveItemCommand, bool> { public Task<bool> Handle(ArchiveItemCommand r, CancellationToken ct) => Task.FromResult(true); }
+              public sealed record RestoreItemCommand(int Id) : IRequest<bool>;
+              public sealed class RestoreItemHandler : IRequestHandler<RestoreItemCommand, bool> { public Task<bool> Handle(RestoreItemCommand r, CancellationToken ct) => Task.FromResult(true); }
+              """)
+          .File("App/ItemsApi.cs", """
+              namespace App;
+              public static class ItemsApi
+              {
+                  public static void MapItems(this IEndpointRouteBuilder app)
+                  {
+                      app.MapGet("/items/{id}", GetItem);
+                      app.MapPost("/items", async (CreateItemCommand command, ISender sender) =>
+                      {
+                          if (string.IsNullOrEmpty(command.Name)) return Results.BadRequest("name");
+                          return Results.Ok(await sender.Send(command));
+                      });
+                      app.MapDelete("/items/{id}", DeleteItem);
+                  }
+
+                  public static async Task<IResult> GetItem(int id, ISender sender)
+                  {
+                      var item = await sender.Send(new GetItemQuery(id));
+                      if (item is null) return TypedResults.NotFound();
+                      return TypedResults.Ok(item);
+                  }
+
+                  public static async Task<IResult> DeleteItem(int id, ISender sender, int code)
+                  {
+                      if (id == 0) return TypedResults.Problem(detail: "locked", statusCode: StatusCodes.Status409Conflict);
+                      if (id < 0) return TypedResults.Problem(statusCode: code);
+                      if (id > 1000) return TypedResults.Problem("too large");
+                      return await sender.Send(new DeleteItemCommand(id)) ? TypedResults.NoContent() : TypedResults.StatusCode(304);
+                  }
+              }
+              """)
+          .File("App/ItemsController.cs", """
+              using Microsoft.AspNetCore.Mvc;
+              namespace App;
+              [ApiController]
+              [Route("api/items")]
+              public sealed class ItemsController(ISender sender) : ControllerBase
+              {
+                  [HttpPut("{id}")]
+                  public async Task<IActionResult> Rename(int id, RenameItemCommand command)
+                  {
+                      if (id != command.Id) return BadRequest();
+                      if (!await sender.Send(command)) return new ConflictObjectResult("stale");
+                      return id > 100 ? StatusCode(503) : Ok();
+                  }
+              }
+              """)
+          .File("App/ArchiveEndpoint.cs", """
+              namespace App;
+              public sealed class ArchiveEndpoint(ISender sender) : FastEndpoints.EndpointWithoutRequest
+              {
+                  public override void Configure() { Post("/items/{id}/archive"); }
+                  public override async Task HandleAsync(CancellationToken ct)
+                  {
+                      var id = Route<int>("id");
+                      if (id == 0) ThrowError("id is required");
+                      if (!await sender.Send(new ArchiveItemCommand(id), ct)) await Send.NotFoundAsync(ct);
+                      if (id < 0) BadRequest(id); // a method of this class, not a controller helper
+                  }
+                  private static void BadRequest(int id) { }
+                  private static IResult Unused() => TypedResults.Conflict(); // not reached from HandleAsync
+              }
+              """)
+          .File("App/RestoreEndpoint.cs", """
+              using Microsoft.AspNetCore.Http.HttpResults;
+              namespace App;
+              public sealed class RestoreEndpoint(ISender sender) : FastEndpoints.Endpoint<RestoreItemCommand, Results<Ok, NotFound<string>, ProblemHttpResult>>
+              {
+                  public override void Configure() { Post("/items/{id}/restore"); }
+                  public override async Task<Results<Ok, NotFound<string>, ProblemHttpResult>>
+                      ExecuteAsync(RestoreItemCommand request, CancellationToken ct)
+                      => await sender.Send(request, ct) ? TypedResults.Ok() : TypedResults.NotFound("gone");
+              }
+              """)
+          .File("App/Program.cs", "var app = WebApplication.CreateBuilder(args).Build(); App.ItemsApi.MapItems(app); app.Run();");
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+
+        string Endpoint(string request) => string.Join(" | ", result.Requests.Single(r => r.Name == request).FailurePaths
+            .Where(f => f.Origin == "endpoint").Select(f => $"{f.Failure} {f.StatusCode?.ToString() ?? "?"} {f.StatusSource} {f.Kind} {f.Location!.File}:{f.Location.Line}"));
+        Assert.Equal("TypedResults.NotFound 404 direct status App/ItemsApi.cs:18", Endpoint("GetItemQuery"));
+        Assert.Equal("Results.BadRequest 400 direct status App/ItemsApi.cs:9", Endpoint("CreateItemCommand"));
+        // A computed status is reported as unknown; Problem without one is 500; 304 is not a failure.
+        Assert.Equal("TypedResults.Problem 409 direct status App/ItemsApi.cs:24 | TypedResults.Problem ? direct status App/ItemsApi.cs:25 | " +
+                     "TypedResults.Problem 500 direct status App/ItemsApi.cs:26", Endpoint("DeleteItemCommand"));
+        Assert.Equal("BadRequest() 400 direct status App/ItemsController.cs:10 | new ConflictObjectResult 409 direct status App/ItemsController.cs:11 | " +
+                     "StatusCode() 503 direct status App/ItemsController.cs:12", Endpoint("RenameItemCommand"));
+        Assert.Equal("ThrowError 400 direct status App/ArchiveEndpoint.cs:8 | Send.NotFoundAsync 404 direct status App/ArchiveEndpoint.cs:9", Endpoint("ArchiveItemCommand"));
+        // A return type with generics nested two deep, on its own line.
+        Assert.Equal("TypedResults.NotFound 404 direct status App/RestoreEndpoint.cs:8", Endpoint("RestoreItemCommand"));
+        var notFound = result.Requests.Single(r => r.Name == "GetItemQuery").FailurePaths.Single(f => f.Origin == "endpoint");
+        Assert.Equal("ItemsApi.GetItem", notFound.Via);
+        var markdown = ReportGenerator.Generate(result);
+        Assert.Contains("| GetItemQuery | `TypedResults.NotFound` | endpoint ItemsApi.GetItem | 404 (direct) |", markdown);
+        Assert.Contains("| DeleteItemCommand | `TypedResults.Problem` | endpoint ItemsApi.DeleteItem | computed (direct) |", markdown);
+    }
 }

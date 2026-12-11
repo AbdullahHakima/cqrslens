@@ -2,7 +2,7 @@
 
 The Noctua (CqrsLens) slice map inside VS Code, from the `cqrslens` CLI. It does not build your solution.
 
-- **Slices view** (activity bar → Noctua): commands, queries and other requests, plus events, each with its handlers, validators, endpoints and failure paths. Click any item to open its source.
+- **Slices view** (activity bar → Noctua): commands, queries and other requests, plus events, each with its handlers, validators, endpoints and failure paths (raised by the handler, validators, pipeline behaviors, called services and domain methods, documented framework calls, or returned by the endpoint itself). Click any item to open its source.
 - **Problems panel:** architecture checks, including custom rules from `.cqrslens.json`. Baselined findings show as information.
 - **CodeLens on handlers:** failure paths (and how many are unmapped), size, dependencies, fan-out, cyclomatic complexity, and the slice's hotspot rank from git churn. Click it to open the slice trace.
 - **CodeLens on services, entities, aggregate roots, endpoint classes, controllers and DbContexts:** the kind, size, constructor dependencies, fan-out and cyclomatic complexity. In Roslyn mode the fan-out also shows framework types, for example `fan-out 3 (+5 framework)`.

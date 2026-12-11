@@ -66,6 +66,29 @@ describe('buildSliceTree', () => {
     const slice = find(find(buildSliceTree(report), 'Commands').children, 'X');
     assert.ok(slice.children.some((c) => c.label === 'Boom → unmapped'));
   });
+
+  it('shows statuses an endpoint returns itself, with the endpoint as origin', () => {
+    const report = parseReport(
+      minimalReport({
+        requests: [
+          {
+            name: 'X',
+            fullName: 'N.X',
+            kind: 'Command',
+            failurePaths: [
+              { failure: 'TypedResults.NotFound', kind: 'status', origin: 'endpoint', via: 'Api.Get', statusCode: 404, statusSource: 'direct' },
+              { failure: 'TypedResults.Problem', kind: 'status', origin: 'endpoint', via: 'Api.Get', statusSource: 'direct' },
+            ],
+          },
+        ],
+      }),
+    );
+    const slice = find(find(buildSliceTree(report), 'Commands').children, 'X');
+    assert.deepEqual(
+      slice.children.filter((c) => c.kind === 'failurePath').map((c) => `${c.label} | ${c.description}`),
+      ['TypedResults.NotFound → 404 | endpoint: Api.Get', 'TypedResults.Problem → computed | endpoint: Api.Get'],
+    );
+  });
 });
 
 describe('shortName', () => {

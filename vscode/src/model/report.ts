@@ -45,7 +45,15 @@ export interface FailurePath {
   readonly origin: string;
   readonly via: string | undefined;
   readonly statusCode: number | undefined;
+  /** mapped, convention, unmapped, or direct (returned by the endpoint itself). */
+  readonly statusSource: string | undefined;
   readonly location: SourceLocation | undefined;
+}
+
+/** "404", "computed" for a status the endpoint computes at run time, or "unmapped". */
+export function failureStatus(path: FailurePath): string {
+  if (path.statusCode !== undefined) return String(path.statusCode);
+  return path.statusSource === 'direct' ? 'computed' : 'unmapped';
 }
 
 export interface RequestInfo {
@@ -257,6 +265,7 @@ export function parseReport(text: string): ScanReport {
           origin: str(f['origin']) ?? 'unknown',
           via: str(f['via']),
           statusCode: num(f['statusCode']),
+          statusSource: str(f['statusSource']),
           location: parseLocation(f['location']),
         })),
         location: parseLocation(r['location']),

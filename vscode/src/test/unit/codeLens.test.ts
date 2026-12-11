@@ -49,13 +49,15 @@ describe('planHandlerLenses', () => {
             failurePaths: [
               { failure: 'A', kind: 'exception', origin: 'handler', statusCode: 404 },
               { failure: 'B', kind: 'exception', origin: 'handler' },
+              // A status the endpoint computes is known to be direct, not unmapped.
+              { failure: 'TypedResults.Problem', kind: 'status', origin: 'endpoint', statusSource: 'direct' },
             ],
           },
         ],
         handlers: [{ name: 'XHandler', fullName: 'N.XHandler', location: { file: 'a.cs', line: 1 } }],
       }),
     );
-    assert.equal(planHandlerLenses(r, undefined)[0]?.title, '2 failure paths (1 unmapped)');
+    assert.equal(planHandlerLenses(r, undefined)[0]?.title, '3 failure paths (1 unmapped)');
   });
 });
 

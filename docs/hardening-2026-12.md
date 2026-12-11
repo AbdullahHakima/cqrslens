@@ -670,3 +670,14 @@ Approved by the owner on 11 December 2026. Same rules as before.
   `DbUpdateException` (500, unmapped) and `DbUpdateConcurrencyException` (409, convention) at their `SaveChangesAsync` line. The
   seen-key of a slice's paths now includes the kind, so a framework `InvalidOperationException` and a thrown one stay distinct. Red
   checks: treating every receiver as a DbContext, or dropping interface resolution, each fails the new test.
+- Endpoint statuses: for each endpoint (and HTTP entrypoint) that dispatches a request, `EndpointStatusScanner` reads only the
+  endpoint's own code (inline lambda or method group on its `Map*` line; the method declared on or just after its line, attributes
+  skipped; for a FastEndpoints class, `HandleAsync`/`ExecuteAsync`, never its constructor or other methods) and adds `kind: status`,
+  `origin: endpoint`, `statusSource: direct` paths for 4xx/5xx it returns. `Problem` without a status is 500 (its documented
+  default); a computed status is `statusCode: null`, rendered "computed (direct)". Unqualified helpers count only in controllers,
+  FastEndpoints helpers only in FastEndpoints classes. Results, checked by hand against the source: jt-clean 3
+  (`TypedResults.BadRequest` in UpdateTodoItem/UpdateTodoItemDetail/UpdateTodoList), eShop 5 (BadRequest and
+  `Problem(statusCode: 500)` in OrdersApi), ardalis 12 (TypedResults NotFound/Problem/ValidationProblem in the MinimalClean
+  endpoints, `Send.NotFoundAsync`/`Send.ErrorsAsync(statusCode: 400)` in FastEndpoints ones). Ardalis' `result.ToGetByIdResult()`
+  helpers are not followed, by design. Red checks: no lambda scope, no attribute-line window, no FastEndpoints fallback (with the
+  constructor guard), Problem without a default, and no controller gate each fail the new test.

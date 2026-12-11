@@ -1,5 +1,6 @@
 import type { HotspotSummary } from './hotspots';
 import type { ComponentKind, HandlerMetrics, RequestInfo, ScanReport, SourceLocation } from './report';
+import { failureStatus } from './report';
 
 export interface HandlerLensSpec {
   readonly location: SourceLocation;
@@ -33,7 +34,7 @@ function failureText(request: RequestInfo | undefined): string | undefined {
   if (request === undefined) return undefined;
   const count = request.failurePaths.length;
   if (count === 0) return 'no failure paths found';
-  const unmapped = request.failurePaths.filter((f) => f.statusCode === undefined).length;
+  const unmapped = request.failurePaths.filter((f) => failureStatus(f) === 'unmapped').length;
   return unmapped > 0 ? `${plural(count, 'failure path')} (${unmapped} unmapped)` : plural(count, 'failure path');
 }
 
@@ -58,7 +59,7 @@ export function planHandlerLenses(report: ScanReport, hotspots: HotspotSummary |
       (part): part is string => part !== undefined,
     );
     if (parts.length === 0) continue;
-    const failures = request?.failurePaths.map((f) => `${f.failure} → ${f.statusCode ?? 'unmapped'} (${f.origin})`) ?? [];
+    const failures = request?.failurePaths.map((f) => `${f.failure} → ${failureStatus(f)} (${f.origin})`) ?? [];
     lenses.push({
       location: handler.location,
       title: parts.join(' | '),

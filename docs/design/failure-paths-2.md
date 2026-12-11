@@ -1,6 +1,6 @@
 # Failure paths beyond handlers (P5.3, extends R8)
 
-Status: design. Extends [failure-paths.md](failure-paths.md); its fields, mapping and convention rules are unchanged.
+Status: implemented on `hardening/2026-12` (P5.3). Extends [failure-paths.md](failure-paths.md); its fields, mapping and convention rules are unchanged.
 
 R8 left four gaps, recorded in its "Not in scope" list. This item closes each one with the same fail-closed rule: a missed path beats
 an invented one. Everything runs on the shared parsed workspace, so text and Roslyn modes give the same paths by construction.
@@ -72,6 +72,14 @@ the call.
 Statuses follow R8: a mapping if one exists, else the convention (`DbUpdateConcurrencyException` → 409, `ValidationException` → 400),
 else unmapped (500). A receiver that is not a DbContext (a repository's `SaveChangesAsync`) is not inferred: what it throws depends on
 its implementation.
+
+## Implementation notes
+
+- An endpoint whose location is its first attribute line (`[HttpPut("{id}")]`) is matched by looking ahead to the declaration's
+  body. A FastEndpoints endpoint named after its class never scans its constructor or other methods.
+- Method declarations with return types nested two generics deep (`Task<Results<Ok, NotFound<string>, ProblemHttpResult>>`) are
+  recognised; deeper nesting is not.
+- The DbContext member check covers fields, properties and constructor parameters (primary constructors included).
 
 ## Output changes
 
