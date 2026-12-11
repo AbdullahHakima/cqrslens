@@ -40,7 +40,8 @@ public static class Analyzer {
             LayerRuleOverrides = ProjectLayerChecks.CaptureLayerRuleOverrides(options.RuleSeverities),
             HasSourceFilters = options.Include.Count > 0 || options.Exclude.Count > 0,
         };
-        var phases = new PhaseRecorder(result);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        var phases = new PhaseRecorder(result, options.CancellationToken);
         DiscoverProjects(root, options, result);
         phases.Record("Discover projects");
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
@@ -103,6 +104,10 @@ public static class Analyzer {
         phases.Record("Service profiles");
         ServiceProfileBuilder.DetectArchitectureStyles(systemContext, perSolution: options.ProjectScope is null);
         phases.Record("Architecture styles");
+        ComponentMetricsAnalyzer.Analyze(parsedFiles, result);
+        phases.Record("Component metrics");
+        FrameworkFanOutAnalyzer.Apply(result);
+        phases.Record("Framework fan-out");
         result.ArchitectureRules = options.ArchitectureRules;
         result.MetricThresholds = options.MetricThresholds;
         result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
@@ -163,13 +168,19 @@ public static class Analyzer {
     internal sealed class PhaseRecorder {
         private readonly AnalysisResult _result; private readonly Stopwatch _watch = Stopwatch.StartNew();
         private long _allocatedStart = GC.GetTotalAllocatedBytes(precise: false);
-        public PhaseRecorder(AnalysisResult result) => _result = result;
+        public PhaseRecorder(AnalysisResult result, CancellationToken cancellationToken = default) { _result = result; Token = cancellationToken; }
+
+        /// <summary>The scan's cancellation token; long loops inside a phase check it too.</summary>
+        public CancellationToken Token { get; }
+
+        /// <summary>Records a finished phase, then stops the scan if it was cancelled.</summary>
         public void Record(string name) {
             _watch.Stop();
             var allocated = GC.GetTotalAllocatedBytes(precise: false) - _allocatedStart;
             _result.PhaseTimings.Add(new AnalysisPhaseTiming(name, _watch.Elapsed.TotalMilliseconds, allocated));
             _watch.Restart();
             _allocatedStart = GC.GetTotalAllocatedBytes(precise: false);
+            Token.ThrowIfCancellationRequested();
         }
     }
 
@@ -246,14 +257,16 @@ public static class Analyzer {
             return copy;
         }
 
-        internal static Func<string, string?, SourceWorkspace.ParsedSourceFile?>? CreateReuseLookup(
+        internal static Func<string, string?, string, SourceWorkspace.ParsedSourceFile?>? CreateReuseLookup(
             Dictionary<string, CachedParsed> priorParsed, StatEntry[] preScanStats) {
             if (priorParsed.Count == 0 || preScanStats.Length == 0) return null;
             var nowTicks = DateTime.UtcNow.Ticks;
             var statByPath = new Dictionary<string, StatEntry>(preScanStats.Length, PathComparer.Ordinal);
             foreach (var s in preScanStats) statByPath[s.FullPath] = s;
-            return (path, project) => {
+            return (path, project, parseContext) => {
                 if (!priorParsed.TryGetValue(path, out var prev) || !string.Equals(prev.ProjectName, project, StringComparison.Ordinal)) return null;
+                // Same text under different preprocessor symbols parses differently (for example a DefineConstants edit).
+                if (!string.Equals(prev.ParseContext, parseContext, StringComparison.Ordinal)) return null;
                 if (!statByPath.TryGetValue(path, out var cur) || cur.Length != prev.Length || cur.MtimeTicks != prev.MtimeTicks) return null;
                 if (prev.Hash is not null || Math.Abs(nowTicks - cur.MtimeTicks) < RecentMtimeWindowTicks) {
                     if (prev.Hash is null) return null;
@@ -276,7 +289,8 @@ public static class Analyzer {
                 if (pf.Scan is not null && pf.Mask is not null && byPath.TryGetValue(pf.File.Path, out var st)
                     && cleanUsings is not null && cleanUsings.TryGetValue(pf.File.Path, out var origUsings)) {
                     var cleanPf = new SourceWorkspace.ParsedSourceFile(pf.File, CloneScan(pf.Scan, origUsings), pf.Mask);
-                    parsedMap[pf.File.Path] = new CachedParsed(st.Length, st.MtimeTicks, st.Hash, pf.File.ProjectName, origUsings, cleanPf);
+                    parsedMap[pf.File.Path] = new CachedParsed(st.Length, st.MtimeTicks, st.Hash, pf.File.ProjectName,
+                        workspace.ParseContextFor(pf.File.ProjectName), origUsings, cleanPf);
                 }
             }
             var snapshot = CloneResult(result, new AnalysisOptions { GeneratedAt = result.GeneratedAt }, null, 0);
@@ -336,7 +350,12 @@ public static class Analyzer {
             var ext = Path.GetExtension(name);
             if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) || ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".razor", StringComparison.OrdinalIgnoreCase) || ext.Equals(".cshtml", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".props", StringComparison.OrdinalIgnoreCase) || ext.Equals(".targets", StringComparison.OrdinalIgnoreCase)) return true;
+                || ext.Equals(".props", StringComparison.OrdinalIgnoreCase) || ext.Equals(".targets", StringComparison.OrdinalIgnoreCase)
+                // Solution files and .cqrslens.json also reach the scan through its options (project scope, rules), which are in the key;
+                // tracking them too means an edit can never be missed through an option the key does not cover.
+                || ext.Equals(".sln", StringComparison.OrdinalIgnoreCase) || ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
+                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
@@ -385,7 +404,7 @@ public static class Analyzer {
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.ComponentMetrics.AddRange(src.ComponentMetrics); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;
@@ -399,7 +418,7 @@ public static class Analyzer {
         }
 
         internal sealed record StatEntry(string FullPath, long Length, long MtimeTicks, byte[]? Hash);
-        internal sealed record CachedParsed(long Length, long MtimeTicks, byte[]? Hash, string? ProjectName, UsingDirective[] OrigUsings, SourceWorkspace.ParsedSourceFile Parsed);
+        internal sealed record CachedParsed(long Length, long MtimeTicks, byte[]? Hash, string? ProjectName, string ParseContext, UsingDirective[] OrigUsings, SourceWorkspace.ParsedSourceFile Parsed);
         internal sealed record CacheEntry(string Key, string CanonicalRoot, StatEntry[] Stats, AnalysisResult Result);
     }
 }

@@ -23,6 +23,20 @@ export interface HandlerMetrics {
   readonly fanOut: number;
   readonly cyclomaticComplexity: number;
   readonly mostComplexMember: string | undefined;
+  /** Roslyn mode only: referenced types that bind outside scanned source (a lower bound). */
+  readonly frameworkFanOut: number | undefined;
+}
+
+export type ComponentKind = 'dbContext' | 'controller' | 'endpoint' | 'aggregateRoot' | 'entity' | 'service';
+
+/** A measured service, entity, aggregate root, endpoint class, controller or DbContext (`componentMetrics[]`). */
+export interface ComponentInfo {
+  readonly name: string;
+  readonly fullName: string;
+  readonly kind: ComponentKind;
+  readonly project: string | undefined;
+  readonly location: SourceLocation | undefined;
+  readonly metrics: HandlerMetrics;
 }
 
 export interface FailurePath {
@@ -31,7 +45,15 @@ export interface FailurePath {
   readonly origin: string;
   readonly via: string | undefined;
   readonly statusCode: number | undefined;
+  /** mapped, convention, unmapped, or direct (returned by the endpoint itself). */
+  readonly statusSource: string | undefined;
   readonly location: SourceLocation | undefined;
+}
+
+/** "404", "computed" for a status the endpoint computes at run time, or "unmapped". */
+export function failureStatus(path: FailurePath): string {
+  if (path.statusCode !== undefined) return String(path.statusCode);
+  return path.statusSource === 'direct' ? 'computed' : 'unmapped';
 }
 
 export interface RequestInfo {
@@ -107,6 +129,8 @@ export interface ScanReport {
   readonly endpoints: readonly EndpointInfo[];
   readonly notifications: readonly NotificationInfo[];
   readonly notificationHandlers: readonly NotificationHandlerInfo[];
+  /** Empty for a CLI older than 0.2 (no `componentMetrics`). */
+  readonly components: readonly ComponentInfo[];
   readonly checks: readonly CheckFinding[];
   /** Scanner diagnostics (for example unresolved contracts); shown as information. */
   readonly diagnostics: readonly CheckFinding[];
@@ -177,7 +201,14 @@ function parseMetrics(value: unknown): HandlerMetrics | undefined {
     fanOut: num(value['fanOut']) ?? 0,
     cyclomaticComplexity: num(value['cyclomaticComplexity']) ?? 0,
     mostComplexMember: str(value['mostComplexMember']),
+    frameworkFanOut: num(value['frameworkFanOut']),
   };
+}
+
+const componentKinds: readonly ComponentKind[] = ['dbContext', 'controller', 'endpoint', 'aggregateRoot', 'entity', 'service'];
+
+function parseComponentKind(value: unknown): ComponentKind | undefined {
+  return componentKinds.find((kind) => kind === value);
 }
 
 function parseSeverity(value: unknown): CheckSeverity {
@@ -234,6 +265,7 @@ export function parseReport(text: string): ScanReport {
           origin: str(f['origin']) ?? 'unknown',
           via: str(f['via']),
           statusCode: num(f['statusCode']),
+          statusSource: str(f['statusSource']),
           location: parseLocation(f['location']),
         })),
         location: parseLocation(r['location']),
@@ -271,6 +303,20 @@ export function parseReport(text: string): ScanReport {
       location: parseLocation(h['location']),
       metrics: parseMetrics(h['metrics']),
     })),
+    // A kind this extension does not know (a newer CLI) or an entry without metrics is skipped rather than failing the report.
+    components: objects(root, 'componentMetrics', 'report').flatMap((c, i) => {
+      const kind = parseComponentKind(c['kind']);
+      const metrics = parseMetrics(c['metrics']);
+      if (kind === undefined || metrics === undefined) return [];
+      return [{
+        name: requiredStr(c, 'name', `componentMetrics[${i}]`),
+        fullName: requiredStr(c, 'fullName', `componentMetrics[${i}]`),
+        kind,
+        project: str(c['project']),
+        location: parseLocation(c['location']),
+        metrics,
+      }];
+    }),
     checks: objects(root, 'checks', 'report').map((c, i) => parseFinding(c, `checks[${i}]`)),
     diagnostics: objects(root, 'diagnostics', 'report').map((d, i) => parseFinding(d, `diagnostics[${i}]`)),
   };

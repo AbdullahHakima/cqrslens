@@ -1,5 +1,6 @@
 import type { HotspotSummary } from './hotspots';
-import type { HandlerMetrics, RequestInfo, ScanReport, SourceLocation } from './report';
+import type { ComponentKind, HandlerMetrics, RequestInfo, ScanReport, SourceLocation } from './report';
+import { failureStatus } from './report';
 
 export interface HandlerLensSpec {
   readonly location: SourceLocation;
@@ -16,14 +17,24 @@ function plural(count: number, word: string): string {
 
 function metricsText(metrics: HandlerMetrics | undefined): string | undefined {
   if (metrics === undefined) return undefined;
-  return `${metrics.lines} lines · ${metrics.constructorDependencies} ${metrics.constructorDependencies === 1 ? 'dependency' : 'dependencies'} · fan-out ${metrics.fanOut} · CC ${metrics.cyclomaticComplexity}`;
+  const fanOut = metrics.frameworkFanOut === undefined ? `${metrics.fanOut}` : `${metrics.fanOut} (+${metrics.frameworkFanOut} framework)`;
+  return `${metrics.lines} lines · ${metrics.constructorDependencies} ${metrics.constructorDependencies === 1 ? 'dependency' : 'dependencies'} · fan-out ${fanOut} · CC ${metrics.cyclomaticComplexity}`;
 }
+
+const kindLabels: Record<ComponentKind, string> = {
+  dbContext: 'DbContext',
+  controller: 'Controller',
+  endpoint: 'Endpoint class',
+  aggregateRoot: 'Aggregate root',
+  entity: 'Entity',
+  service: 'Service',
+};
 
 function failureText(request: RequestInfo | undefined): string | undefined {
   if (request === undefined) return undefined;
   const count = request.failurePaths.length;
   if (count === 0) return 'no failure paths found';
-  const unmapped = request.failurePaths.filter((f) => f.statusCode === undefined).length;
+  const unmapped = request.failurePaths.filter((f) => failureStatus(f) === 'unmapped').length;
   return unmapped > 0 ? `${plural(count, 'failure path')} (${unmapped} unmapped)` : plural(count, 'failure path');
 }
 
@@ -48,7 +59,7 @@ export function planHandlerLenses(report: ScanReport, hotspots: HotspotSummary |
       (part): part is string => part !== undefined,
     );
     if (parts.length === 0) continue;
-    const failures = request?.failurePaths.map((f) => `${f.failure} → ${f.statusCode ?? 'unmapped'} (${f.origin})`) ?? [];
+    const failures = request?.failurePaths.map((f) => `${f.failure} → ${failureStatus(f)} (${f.origin})`) ?? [];
     lenses.push({
       location: handler.location,
       title: parts.join(' | '),
@@ -66,6 +77,23 @@ export function planHandlerLenses(report: ScanReport, hotspots: HotspotSummary |
       title: text,
       tooltip: `Noctua: ${handler.name}`,
       handlerFullName: handler.fullName,
+      requestFullName: undefined,
+    });
+  }
+  return lenses;
+}
+
+/** One CodeLens per located service, entity, aggregate root, endpoint class, controller or DbContext: its kind and metrics. */
+export function planComponentLenses(report: ScanReport): HandlerLensSpec[] {
+  const lenses: HandlerLensSpec[] = [];
+  for (const component of report.components) {
+    if (component.location === undefined) continue;
+    const member = component.metrics.mostComplexMember;
+    lenses.push({
+      location: component.location,
+      title: `${kindLabels[component.kind]} · ${metricsText(component.metrics) ?? ''}`,
+      tooltip: `Noctua: ${component.fullName}${member === undefined ? '' : `\nMost complex member: ${member}`}`,
+      handlerFullName: component.fullName,
       requestFullName: undefined,
     });
   }

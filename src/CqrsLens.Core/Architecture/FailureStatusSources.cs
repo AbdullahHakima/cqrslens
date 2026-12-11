@@ -10,4 +10,7 @@ public static class FailureStatusSources {
 
     /// <summary>No mapping and no convention: an exception surfaces as an unhandled 500; a result's status is unknown.</summary>
     public const string Unmapped = "unmapped";
+
+    /// <summary>The endpoint returns the status itself (<c>TypedResults.NotFound()</c>, <c>Problem(statusCode: 409)</c>); P5.3.</summary>
+    public const string Direct = "direct";
 }

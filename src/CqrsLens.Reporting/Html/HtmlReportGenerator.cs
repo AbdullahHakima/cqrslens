@@ -161,6 +161,9 @@ public static class HtmlReportGenerator {
             if (isZeroCqrsSystem) {
                 HtmlDirectSectionRenderer.AppendFlows(html, directFlows, renderMode);
                 HtmlDirectSectionRenderer.AppendSequences(html, directSequences, renderMode, "Operation Sequences");
+                var componentHtml = new StringBuilder();
+                HtmlComponentMetricsSectionRenderer.Append(componentHtml, result);
+                if (componentHtml.Length > 0) html.Append("<section id=\"component-metrics\">\n").Append(componentHtml).AppendLine("</section>");
                 if (hasNotifications) {
                     html.AppendLine("<section id=\"notifications\">");
                     html.AppendLine("<details class=\"portal-section\">");
@@ -187,6 +190,7 @@ public static class HtmlReportGenerator {
                 HtmlValidationCoverageSectionRenderer.Append(html, result);
                 HtmlFailurePathsSectionRenderer.Append(html, result);
                 HtmlHandlerMetricsSectionRenderer.Append(html, result);
+                HtmlComponentMetricsSectionRenderer.Append(html, result);
                 var seqHtml = new StringBuilder();
                 HtmlSequenceSectionRenderer.Append(seqHtml, result, renderMode);
                 if (seqHtml.Length > 0) {
@@ -993,9 +997,28 @@ public static class HtmlReportGenerator {
             html.AppendLine("<table><thead><tr><th>Handler</th><th>Lines</th><th>Ctor deps</th><th>Fan-out</th><th>Complexity</th><th>Over limit</th><th>Where</th></tr></thead><tbody>");
             foreach (var row in rows.Take(HandlerMetricsView.MaxRows)) {
                 var m = row.Metrics;
-                var complexity = m.MostComplexMember is null ? $"{m.CyclomaticComplexity}" : $"{m.CyclomaticComplexity} ({m.MostComplexMember})";
-                html.AppendLine($"<tr><td>{Encode(row.Name)}</td><td>{m.Lines}</td><td>{m.ConstructorDependencies}</td><td>{m.FanOut}</td>" +
-                                $"<td>{Encode(complexity)}</td><td>{Encode(string.Join(", ", row.Breaches))}</td><td>{Encode(row.Location?.ToString() ?? "")}</td></tr>");
+                html.AppendLine($"<tr><td>{Encode(row.Name)}</td><td>{m.Lines}</td><td>{m.ConstructorDependencies}</td><td>{Encode(HandlerMetricsView.FanOut(m))}</td>" +
+                                $"<td>{Encode(HandlerMetricsView.Complexity(m))}</td><td>{Encode(string.Join(", ", row.Breaches))}</td><td>{Encode(row.Location?.ToString() ?? "")}</td></tr>");
+            }
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlComponentMetricsSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var rows = ComponentMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            html.AppendLine("<h2>Component Metrics</h2>");
+            var limits = ComponentMetricsView.DescribeThresholds(result.MetricThresholds);
+            html.AppendLine("<p class=\"note\">Services, entities and aggregate roots, endpoint classes and controllers, and DbContexts, measured like handlers. " +
+                            Encode(limits is null ? "No limits are configured (metrics.components in .cqrslens.json)." : $"Limits: {limits}.") +
+                            (rows.Count > ComponentMetricsView.MaxRows ? $" The {ComponentMetricsView.MaxRows} most complex of {rows.Count} types are shown." : "") + "</p>");
+            html.AppendLine("<table><thead><tr><th>Type</th><th>Kind</th><th>Lines</th><th>Ctor deps</th><th>Fan-out</th><th>Complexity</th><th>Over limit</th><th>Where</th></tr></thead><tbody>");
+            foreach (var row in rows.Take(ComponentMetricsView.MaxRows)) {
+                var m = row.Component.Metrics;
+                html.AppendLine($"<tr><td>{Encode(row.Component.Name)}</td><td>{Encode(row.KindLabel)}</td><td>{m.Lines}</td><td>{m.ConstructorDependencies}</td>" +
+                                $"<td>{Encode(HandlerMetricsView.FanOut(m))}</td><td>{Encode(HandlerMetricsView.Complexity(m))}</td>" +
+                                $"<td>{Encode(string.Join(", ", row.Breaches))}</td><td>{Encode(row.Component.Location?.ToString() ?? "")}</td></tr>");
             }
             html.AppendLine("</tbody></table>");
         }

@@ -37,4 +37,10 @@ public sealed class AnalysisOptions {
 
     /// <summary>Handler metric limits from .cqrslens.json; each configured limit turns on one check.</summary>
     public MetricThresholds MetricThresholds { get; init; } = MetricThresholds.None;
+
+    /// <summary>
+    /// Cancels the scan cooperatively: checked at every phase boundary and inside the parallel read and parse loops. A cancelled scan
+    /// throws <see cref="OperationCanceledException"/> and stores nothing in the analysis cache.
+    /// </summary>
+    public CancellationToken CancellationToken { get; init; }
 }

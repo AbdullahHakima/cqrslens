@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { planHandlerLenses, type HandlerLensSpec } from '../model/codeLens';
+import { planComponentLenses, planHandlerLenses, type HandlerLensSpec } from '../model/codeLens';
 import type { ScanResult } from '../session';
 import { locationRange, locationUri } from './locations';
 
@@ -12,7 +12,7 @@ export class HandlerCodeLensProvider implements vscode.CodeLensProvider {
   update(result: ScanResult | undefined): void {
     this.byFile = new Map();
     if (result !== undefined) {
-      for (const spec of planHandlerLenses(result.report, result.hotspots)) {
+      for (const spec of [...planHandlerLenses(result.report, result.hotspots), ...planComponentLenses(result.report)]) {
         const key = normalise(locationUri(result.locationRoot, spec.location).fsPath);
         const list = this.byFile.get(key) ?? [];
         list.push(spec);

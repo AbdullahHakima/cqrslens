@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { NoctuaApi } from '../../extension';
@@ -117,6 +118,20 @@ describe('Noctua extension in VS Code', function () {
     );
   });
 
+  it('shows a CodeLens with kind and metrics on a DbContext, service or entity', async () => {
+    assert.equal(api.state.kind, 'ready');
+    if (api.state.kind !== 'ready') return;
+    const result = api.state.result;
+    const component = result.report.components.find((c) => c.location);
+    assert.ok(component?.location, 'the scan measured no components');
+    const uri = vscode.Uri.file(path.resolve(result.locationRoot, ...component.location.file.split('/')));
+    await vscode.window.showTextDocument(uri);
+    const lenses = await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', uri);
+    const lens = lenses.find((l) => l.range.start.line === component.location!.line - 1 && (l.command?.title ?? '').includes(`${component.metrics.lines} lines`));
+    assert.ok(lens, `no component lens in [${lenses.map((l) => l.command?.title ?? '').join(' / ')}]`);
+    assert.match(lens.command?.title ?? '', /^(DbContext|Controller|Endpoint class|Aggregate root|Entity|Service) · /);
+  });
+
   it('opens the slice trace and impact reports as Markdown previews', async () => {
     assert.equal(api.state.kind, 'ready');
     if (api.state.kind !== 'ready') return;
@@ -150,6 +165,45 @@ describe('Noctua extension in VS Code', function () {
       }
     } finally {
       await config.update('solution', undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  it('runs scans through a warm cqrslens --serve, and one-shot when serverMode is off', async () => {
+    assert.equal((await api.scan()).kind, 'ready');
+    assert.equal(api.lastRunVia, 'serve');
+    const config = vscode.workspace.getConfiguration('noctua');
+    await config.update('serverMode', 'off', vscode.ConfigurationTarget.Global);
+    try {
+      assert.equal((await api.scan()).kind, 'ready');
+      assert.equal(api.lastRunVia, 'one-shot');
+    } finally {
+      await config.update('serverMode', undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  it('rescans by itself after a scanned file is saved', async () => {
+    assert.equal((await api.scan()).kind, 'ready');
+    if (api.state.kind !== 'ready') return;
+    const result = api.state.result;
+    const anchor = result.report.requests.find((r) => r.location)?.location;
+    assert.ok(anchor);
+    const probe = path.join(result.locationRoot, path.dirname(anchor.file), 'NoctuaSaveProbe.cs');
+    writeFileSync(probe, 'namespace NoctuaProbe;\n');
+    try {
+      const document = await vscode.workspace.openTextDocument(probe);
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(document.uri, new vscode.Position(1, 0), 'public sealed record NoctuaSaveProbeQuery : MediatR.IRequest<int>;\n');
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      const before = api.scanCount;
+      assert.ok(await document.save());
+      for (let i = 0; i < 300 && api.scanCount === before; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(api.scanCount > before, 'no rescan after save');
+      assert.equal(api.state.kind, 'ready');
+      if (api.state.kind === 'ready') assert.ok(api.state.result.report.requests.some((r) => r.name === 'NoctuaSaveProbeQuery'));
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    } finally {
+      rmSync(probe, { force: true });
+      await api.scan();
     }
   });
 

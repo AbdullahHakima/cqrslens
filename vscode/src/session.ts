@@ -1,8 +1,8 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hotspotArgs, scanArgs, type CliCommand, type ScanSettings } from './cli/args';
-import { runCli } from './cli/runner';
+import { hotspotArgs, scanArgs, type ScanSettings } from './cli/args';
+import type { CliResult, RunOptions } from './cli/runner';
 import { locationRootFor } from './cli/target';
 import { parseHotspots, type HotspotSummary } from './model/hotspots';
 import { parseReport, type ScanReport } from './model/report';
@@ -22,8 +22,13 @@ export interface ScanResult {
   readonly elapsedMs: number;
 }
 
+/** Runs one CLI invocation: through `--serve` or a one-shot process (see cli/backend.ts). */
+export type CliRun = (args: readonly string[], options: RunOptions) => Promise<CliResult>;
+
 export interface ScanRequest {
-  readonly cli: CliCommand;
+  readonly run: CliRun;
+  /** How the CLI is shown in the log. */
+  readonly display: string;
   readonly target: string;
   readonly settings: ScanSettings;
   readonly timeoutMs: number;
@@ -39,13 +44,15 @@ export async function runScan(request: ScanRequest): Promise<ScanResult> {
     const output = join(dir, 'report.json');
     const args = scanArgs(request.target, output, request.settings);
     const hArgs = hotspotArgs(request.target, request.settings);
-    request.log(`$ ${request.cli.display} ${args.join(' ')}`);
-    request.log(`$ ${request.cli.display} ${hArgs.join(' ')}`);
-    // Both run at once; hotspots are decoration, so their failure is logged and never fails the scan.
+    request.log(`$ ${request.display} ${args.join(' ')}`);
+    request.log(`$ ${request.display} ${hArgs.join(' ')}`);
+    // The scan is sent first: through --serve the two runs queue in this order, so the hotspot run's own scan is a cache hit.
+    // Hotspots are decoration, so their failure is logged and never fails the scan.
+    const scanRun = request.run(args, { signal: request.signal, timeoutMs: request.timeoutMs });
     const hotspotAbort = new AbortController();
     const forwardAbort = (): void => hotspotAbort.abort();
     request.signal.addEventListener('abort', forwardAbort);
-    const hotspotRun = runCli(request.cli, hArgs, { signal: hotspotAbort.signal, timeoutMs: request.timeoutMs }).then(
+    const hotspotRun = request.run(hArgs, { signal: hotspotAbort.signal, timeoutMs: request.timeoutMs }).then(
       (result): HotspotSummary | undefined => {
         const parsed = parseHotspots(result.stdout);
         if (parsed === undefined) request.log('Hotspot output was not recognised; CodeLens shows no hotspot rank.');
@@ -58,7 +65,7 @@ export async function runScan(request: ScanRequest): Promise<ScanResult> {
     );
     let report: ScanReport | undefined;
     try {
-      const scan = await runCli(request.cli, args, { signal: request.signal, timeoutMs: request.timeoutMs });
+      const scan = await scanRun;
       if (scan.stdout.trim().length > 0) request.log(scan.stdout.trim());
       if (scan.stderr.trim().length > 0) request.log(scan.stderr.trim());
       report = parseReport(await readFile(output, 'utf8'));

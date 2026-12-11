@@ -15,6 +15,40 @@ internal static partial class FailureRaiseScanner {
         RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex RaiseRegex();
 
+    [GeneratedRegex(@"(?<![\w.])(?:this\s*\.\s*)?(?<recv>[A-Za-z_]\w*)\s*\??\s*\.\s*SaveChanges(?:Async)?\s*\(" +
+                    @"|\.\s*(?<linq>First|Single|Last)(?:Async)?\s*(?:<[^<>();]*>)?\s*\(" +
+                    @"|\.\s*(?<fv>ValidateAndThrow)(?:Async)?\s*(?:<[^<>();]*>)?\s*\(" +
+                    @"|\.\s*(?<http>EnsureSuccessStatusCode)\s*\(" +
+                    @"|(?<![\w.])(?<parse>int|long|short|byte|decimal|double|float|Int16|Int32|Int64|Byte|Decimal|Double|Single|Guid|DateTime|DateTimeOffset|TimeSpan)\s*\.\s*Parse\s*\(",
+        RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex FrameworkCallRegex();
+
+    /// <summary>
+    /// P5.3: exceptions documented as part of a framework call's contract (docs/design/failure-paths-2.md §4).
+    /// <paramref name="isDbContextMember"/> says whether a receiver name is a member typed as a DbContext, so a repository's own
+    /// <c>SaveChangesAsync</c> is not taken for EF Core's.
+    /// </summary>
+    internal static IEnumerable<RaiseSite> ScanFramework(string code, SourceMask mask, int start, int end, Func<string, bool> isDbContextMember) {
+        end = Math.Min(end, code.Length);
+        if (start < 0 || end <= start) yield break;
+        var sites = new List<RaiseSite>();
+        try {
+            for (var m = FrameworkCallRegex().Match(code, start, end - start); m.Success; m = m.NextMatch()) {
+                if (!mask.IsCode(m.Index)) continue;
+                if (m.Groups["recv"].Success) {
+                    if (!isDbContextMember(m.Groups["recv"].Value)) continue;
+                    sites.Add(new RaiseSite("DbUpdateException", "framework", m.Index));
+                    sites.Add(new RaiseSite("DbUpdateConcurrencyException", "framework", m.Index));
+                }
+                else if (m.Groups["linq"].Success) sites.Add(new RaiseSite("InvalidOperationException", "framework", m.Index));
+                else if (m.Groups["fv"].Success) sites.Add(new RaiseSite("ValidationException", "framework", m.Index));
+                else if (m.Groups["http"].Success) sites.Add(new RaiseSite("HttpRequestException", "framework", m.Index));
+                else if (m.Groups["parse"].Success) sites.Add(new RaiseSite("FormatException", "framework", m.Index));
+            }
+        } catch (RegexMatchTimeoutException) { }
+        foreach (var site in sites) yield return site;
+    }
+
     internal static IEnumerable<RaiseSite> Scan(string code, SourceMask mask, int start, int end) {
         end = Math.Min(end, code.Length);
         if (start < 0 || end <= start) yield break;

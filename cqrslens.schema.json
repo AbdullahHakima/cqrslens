@@ -79,13 +79,24 @@
     },
     "metrics": {
       "type": "object",
-      "description": "Optional handler metric limits. Each limit that is set turns on one warning (HandlerTooLong, HandlerTooManyDependencies, HandlerHighFanOut, HandlerTooComplex) for production handlers above it.",
+      "description": "Optional metric limits. Each handler limit that is set turns on one warning (HandlerTooLong, HandlerTooManyDependencies, HandlerHighFanOut, HandlerTooComplex) for production handlers above it; each limit under components does the same for that group of types (ComponentTooLong, ComponentTooManyDependencies, ComponentHighFanOut, ComponentTooComplex).",
       "additionalProperties": false,
       "properties": {
         "maxHandlerLines": { "type": "integer", "minimum": 1, "description": "Most lines of code a handler may have." },
         "maxConstructorDependencies": { "type": "integer", "minimum": 1, "description": "Most constructor parameters a handler may take." },
         "maxFanOut": { "type": "integer", "minimum": 1, "description": "Most distinct source-declared types a handler may use." },
-        "maxCyclomaticComplexity": { "type": "integer", "minimum": 1, "description": "Highest cyclomatic complexity any handler member may have." }
+        "maxCyclomaticComplexity": { "type": "integer", "minimum": 1, "description": "Highest cyclomatic complexity any handler member may have." },
+        "components": {
+          "type": "object",
+          "description": "Optional limits for non-handler types, per group. A group that is not set runs no check.",
+          "additionalProperties": false,
+          "properties": {
+            "service": { "$ref": "#/$defs/componentLimits", "description": "Services: resolved implementations of service interfaces." },
+            "entity": { "$ref": "#/$defs/componentLimits", "description": "Entities and aggregate roots." },
+            "endpoint": { "$ref": "#/$defs/componentLimits", "description": "Endpoint classes and controllers." },
+            "dbContext": { "$ref": "#/$defs/componentLimits", "description": "DbContexts." }
+          }
+        }
       }
     },
     "rules": {
@@ -108,11 +119,25 @@
         "HandlerTooLong": { "$ref": "#/$defs/severity" },
         "HandlerTooManyDependencies": { "$ref": "#/$defs/severity" },
         "HandlerHighFanOut": { "$ref": "#/$defs/severity" },
-        "HandlerTooComplex": { "$ref": "#/$defs/severity" }
+        "HandlerTooComplex": { "$ref": "#/$defs/severity" },
+        "ComponentTooLong": { "$ref": "#/$defs/severity" },
+        "ComponentTooManyDependencies": { "$ref": "#/$defs/severity" },
+        "ComponentHighFanOut": { "$ref": "#/$defs/severity" },
+        "ComponentTooComplex": { "$ref": "#/$defs/severity" }
       }
     }
   },
   "$defs": {
+    "componentLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxLines": { "type": "integer", "minimum": 1, "description": "Most lines of code the type may have." },
+        "maxConstructorDependencies": { "type": "integer", "minimum": 1, "description": "Most constructor parameters the type may take." },
+        "maxFanOut": { "type": "integer", "minimum": 1, "description": "Most distinct source-declared types the type may use." },
+        "maxCyclomaticComplexity": { "type": "integer", "minimum": 1, "description": "Highest cyclomatic complexity any member may have." }
+      }
+    },
     "architectureRule": {
       "type": "object",
       "additionalProperties": false,

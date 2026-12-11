@@ -3126,5 +3126,169 @@
         "column": 14
       }
     }
+  ],
+  "componentMetrics": [
+    {
+      "name": "TodoItem",
+      "fullName": "CleanArchitecture.Domain.Entities.TodoItem",
+      "kind": "entity",
+      "project": "Domain",
+      "location": {
+        "file": "src/Domain/Entities/TodoItem.cs",
+        "line": 3,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 21,
+        "constructorDependencies": 0,
+        "fanOut": 3,
+        "cyclomaticComplexity": 3,
+        "mostComplexMember": "Done"
+      }
+    },
+    {
+      "name": "TodoList",
+      "fullName": "CleanArchitecture.Domain.Entities.TodoList",
+      "kind": "entity",
+      "project": "Domain",
+      "location": {
+        "file": "src/Domain/Entities/TodoList.cs",
+        "line": 3,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 6,
+        "constructorDependencies": 0,
+        "fanOut": 3,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Title"
+      }
+    },
+    {
+      "name": "ApplicationDbContext",
+      "fullName": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "kind": "dbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 11,
+        "constructorDependencies": 1,
+        "fanOut": 4,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "TodoLists"
+      }
+    },
+    {
+      "name": "IdentityService",
+      "fullName": "CleanArchitecture.Infrastructure.Identity.IdentityService",
+      "kind": "service",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Identity/IdentityService.cs",
+        "line": 9,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 56,
+        "constructorDependencies": 3,
+        "fanOut": 3,
+        "cyclomaticComplexity": 2,
+        "mostComplexMember": "IsInRoleAsync"
+      }
+    },
+    {
+      "name": "TodoItems",
+      "fullName": "CleanArchitecture.Web.Endpoints.TodoItems",
+      "kind": "endpoint",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 9,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 42,
+        "constructorDependencies": 0,
+        "fanOut": 5,
+        "cyclomaticComplexity": 2,
+        "mostComplexMember": "UpdateTodoItem"
+      }
+    },
+    {
+      "name": "TodoLists",
+      "fullName": "CleanArchitecture.Web.Endpoints.TodoLists",
+      "kind": "endpoint",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 9,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 40,
+        "constructorDependencies": 0,
+        "fanOut": 6,
+        "cyclomaticComplexity": 2,
+        "mostComplexMember": "UpdateTodoList"
+      }
+    },
+    {
+      "name": "Users",
+      "fullName": "CleanArchitecture.Web.Endpoints.Users",
+      "kind": "endpoint",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/Users.cs",
+        "line": 8,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 19,
+        "constructorDependencies": 0,
+        "fanOut": 2,
+        "cyclomaticComplexity": 2,
+        "mostComplexMember": "Logout"
+      }
+    },
+    {
+      "name": "WeatherForecasts",
+      "fullName": "CleanArchitecture.Web.Endpoints.WeatherForecasts",
+      "kind": "endpoint",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/WeatherForecasts.cs",
+        "line": 6,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 15,
+        "constructorDependencies": 0,
+        "fanOut": 3,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Map"
+      }
+    },
+    {
+      "name": "CurrentUser",
+      "fullName": "CleanArchitecture.Web.Services.CurrentUser",
+      "kind": "service",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Services/CurrentUser.cs",
+        "line": 7,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 10,
+        "constructorDependencies": 1,
+        "fanOut": 1,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Id"
+      }
+    }
   ]
 }

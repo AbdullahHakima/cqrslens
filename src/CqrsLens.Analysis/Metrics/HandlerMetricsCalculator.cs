@@ -13,11 +13,14 @@ internal static class HandlerMetricsCalculator {
 
     /// <summary>Lines with at least one token. Trivia (comments, blank lines, directives) never adds a line; a token that spans lines adds each.</summary>
     internal static int CodeLines(SyntaxNode node) {
+        // Line lookups go straight to the line table: Location.GetLineSpan allocates per token and dominated the cost on large repos.
+        var text = node.SyntaxTree.GetText().Lines;
         var lines = new HashSet<int>();
         foreach (var token in node.DescendantTokens()) {
             if (token.IsKind(SyntaxKind.EndOfFileToken) || token.Span.IsEmpty) continue;
-            var span = token.GetLocation().GetLineSpan();
-            for (var line = span.StartLinePosition.Line; line <= span.EndLinePosition.Line; line++) lines.Add(line);
+            var first = text.GetLineFromPosition(token.SpanStart).LineNumber;
+            var end = text.GetLineFromPosition(token.Span.End).LineNumber;
+            for (var line = first; line <= end; line++) lines.Add(line);
         }
         return lines.Count;
     }

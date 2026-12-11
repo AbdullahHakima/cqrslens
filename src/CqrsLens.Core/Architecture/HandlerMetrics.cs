@@ -9,4 +9,6 @@ namespace CqrsLens;
 /// <param name="FanOut">Distinct source-declared types named in the handler, other than the handler and its nested types.</param>
 /// <param name="CyclomaticComplexity">Highest McCabe complexity of any member.</param>
 /// <param name="MostComplexMember">The member with that complexity; null when the handler has no members.</param>
-public sealed record HandlerMetrics(int Lines, int ConstructorDependencies, int FanOut, int CyclomaticComplexity, string? MostComplexMember);
+/// <param name="FrameworkFanOut">Roslyn mode only: distinct referenced types that bind to a type not declared in scanned source (BCL types and contract shims), C# keyword types excluded. A lower bound, because package types without shims do not bind. Null in text mode.</param>
+public sealed record HandlerMetrics(int Lines, int ConstructorDependencies, int FanOut, int CyclomaticComplexity, string? MostComplexMember,
+    int? FrameworkFanOut = null);

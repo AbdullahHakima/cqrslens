@@ -1,4 +1,5 @@
 import type { FailurePath, HandlerMetrics, ScanReport, SourceLocation } from './report';
+import { failureStatus } from './report';
 
 /** Node kinds; also used as the tree item's `contextValue`. */
 export type SliceNodeKind =
@@ -51,8 +52,7 @@ export function describeMetrics(metrics: HandlerMetrics | undefined): string | u
 }
 
 export function describeFailure(path: FailurePath): string {
-  const status = path.statusCode !== undefined ? ` → ${path.statusCode}` : ' → unmapped';
-  return `${path.failure}${status}`;
+  return `${path.failure} → ${failureStatus(path)}`;
 }
 
 /**

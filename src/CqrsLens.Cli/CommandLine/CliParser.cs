@@ -102,6 +102,7 @@ public static class CliParser {
                 case "--ascii": options.Ascii = true; break;
                 case "--unicode": options.Ascii = false; break;
                 case "--mcp": options.Mcp = true; break;
+                case "--serve": options.Serve = true; break;
                 case "--allow-root": options.AllowedRoots.Add(ReadNonEmptyValue(reader, "--allow-root", "a value, e.g. --allow-root ../shared")); break;
                 case "--allow-external-paths": options.AllowExternalPaths = true; break;
                 case "--profile": options.Profile = true; break;
@@ -116,6 +117,11 @@ public static class CliParser {
         }
         if (helpRequested) return new CliCommand(CliCommandKind.Help, options);
         if (versionRequested) return new CliCommand(CliCommandKind.Version, options);
+        if (options.Serve) {
+            if (args.Length != 1) throw new CliParseException("error: --serve takes no other arguments; send each scan as a run request.");
+            options.Path = Directory.GetCurrentDirectory();
+            return new CliCommand(CliCommandKind.Run, options);
+        }
         Validate(options);
         return new CliCommand(CliCommandKind.Run, options);
     }
@@ -326,6 +332,7 @@ public static class CliParser {
                     ("--mcp", "Start the built-in Model Context Protocol server over JSON-RPC 2.0 stdio."),
                     ("--allow-root DIR", "Allow an extra root directory for --mcp tool path arguments (repeatable)."),
                     ("--allow-external-paths", "Allow --mcp tool path arguments outside the workspace and configured roots."),
+                    ("--serve", "Long-lived mode for editors: runs CLI invocations sent as JSON-RPC over stdio, reusing the scan cache between them."),
                     ("-h, --help", "Show this help."), ("--version", "Print the tool version and exit."),
                 }),
             };

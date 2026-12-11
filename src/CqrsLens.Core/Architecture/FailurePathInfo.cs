@@ -5,10 +5,10 @@ public sealed class FailurePathInfo {
     /// <summary>Exception simple name (<c>NotFoundException</c>) or result factory (<c>Result.NotFound</c>, <c>Error.Conflict</c>).</summary>
     public required string Failure { get; init; }
 
-    /// <summary><c>exception</c>, <c>result</c> or <c>validation</c>.</summary>
+    /// <summary><c>exception</c>, <c>result</c>, <c>validation</c>, <c>framework</c> (documented framework-thrown) or <c>status</c> (returned by the endpoint).</summary>
     public required string Kind { get; init; }
 
-    /// <summary><c>handler</c>, <c>validator</c>, <c>service</c> or <c>domain</c>.</summary>
+    /// <summary><c>handler</c>, <c>validator</c>, <c>behavior</c>, <c>service</c> or <c>domain</c>.</summary>
     public required string Origin { get; init; }
 
     /// <summary>The member that raises it when it is not the handler itself, e.g. <c>DeleteContributorService.DeleteContributor</c>.</summary>

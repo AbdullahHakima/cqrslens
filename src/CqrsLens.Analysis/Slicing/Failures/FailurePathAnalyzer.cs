@@ -10,7 +10,14 @@ namespace CqrsLens;
 internal static partial class FailurePathAnalyzer {
     private const int MaxServiceDepth = 3;
 
+    /// <summary>Domain calls are followed from the handler or a service, then once more from the followed method (P5.3 §3).</summary>
+    private const int MaxDomainDepth = 2;
+
     private sealed record ClassSite(CSharpScanner.ClassDecl Decl, SourceFile File, SourceMask Mask);
+
+    /// <summary>A non-validation pipeline behavior's raises and the requests it is limited to (P5.3 §1).</summary>
+    private sealed record BehaviorRule(ClassSite Site, string? ProjectName, IReadOnlyList<FailureRaiseScanner.RaiseSite> Raises,
+        string? Attribute, IReadOnlyList<string> Constraints);
 
     [GeneratedRegex(@"\.\s*(?<name>[A-Z]\w*)\s*(?:<[^<>();]*>)?\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex MemberCallRegex();
@@ -18,9 +25,18 @@ internal static partial class FailurePathAnalyzer {
     [GeneratedRegex(@"(?<![\w.])(?:this\s*\.\s*)?(?<name>[A-Za-z_]\w*)\s*(?:<[^<>();]*>)?\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex LocalCallRegex();
 
-    [GeneratedRegex(@"(?:\b(?:public|internal|protected|private)\s+)(?:(?:static|virtual|override|sealed|async|new|abstract|partial|extern|unsafe|readonly)\s+)*(?:[A-Za-z_][\w.]*(?:\s*<(?:[^<>;{}]|<[^<>;{}]*>)*>)?(?:\s*\[\s*\])*\??\s+)(?<name>[A-Z]\w*)\s*(?:<[^<>();]*>)?\s*\(",
+    [GeneratedRegex(@"(?:\b(?:public|internal|protected|private)\s+)(?:(?:static|virtual|override|sealed|async|new|abstract|partial|extern|unsafe|readonly)\s+)*(?:[A-Za-z_][\w.]*(?:\s*<(?:[^<>;{}]|<(?:[^<>;{}]|<[^<>;{}]*>)*>)*>)?(?:\s*\[\s*\])*\??\s+)(?<name>[A-Z]\w*)\s*(?:<[^<>();]*>)?\s*\(",
         RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex MethodDeclarationRegex();
+
+    [GeneratedRegex(@"(?<![\w])Map(?:Get|Post|Put|Delete|Patch|Methods)?\s*(?:<[^<>();]*>)?\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex MapCallRegex();
+
+    [GeneratedRegex(@"^\s*(?:[A-Za-z_]\w*\s*\.\s*)*(?<name>[A-Za-z_]\w*)\s*$", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex MethodGroupRegex();
+
+    /// <summary>An error status an endpoint returns itself (P5.3 §2).</summary>
+    private sealed record EndpointStatus(string Via, ClassSite Site, EndpointStatusScanner.StatusSite Status);
 
     internal static void Analyze(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
         AnalysisResult result, TypeHierarchy hierarchy) {
@@ -34,12 +50,17 @@ internal static partial class FailurePathAnalyzer {
         var edgesByFrom = result.ServiceCallEdges.GroupBy(e => e.From, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var domainMethods = IndexDomainMethods(parsedFiles, result, handlersByFull);
         var resolver = new StatusResolver(result, hierarchy, classes);
+        var raises = new RaiseFinder(parsedFiles, result);
         var validationFailures = ValidationBehaviorFailures(result, classes);
+        var behaviorRules = BehaviorRules(result, classes, raises);
+        var reach = new ProjectReach(result.Projects);
+        var endpointStatuses = EndpointStatuses(result, classes);
         foreach (var request in result.Requests) {
             var paths = new List<FailurePathInfo>();
-            var seen = new HashSet<(string, string, string?)>();
+            var seen = new HashSet<(string, string, string, string?)>();
+            var domainVisited = new HashSet<string>(StringComparer.Ordinal);
             void Add(string failure, string kind, string origin, string? via, SourceFile file, int index) {
-                if (!seen.Add((failure, origin, via))) return;
+                if (!seen.Add((failure, kind, origin, via))) return;
                 paths.Add(new FailurePathInfo {
                     Failure = failure, Kind = kind, Origin = origin, Via = via,
                     Location = SourceLocation.Create(file.Path, result.RootPath, file.Code, index),
@@ -58,16 +79,40 @@ internal static partial class FailurePathAnalyzer {
                 var site = PickClass(classes, handlerName, handlers[0].ProjectName);
                 if (site is null) continue;
                 var (bodyStart, bodyEnd) = Body(site);
-                foreach (var raise in FailureRaiseScanner.Scan(site.File.Code, site.Mask, bodyStart, bodyEnd)) {
+                foreach (var raise in raises.Find(site.Decl, site.File, site.Mask, bodyStart, bodyEnd)) {
                     // Constructor guards (`?? throw new ArgumentNullException(nameof(repo))`) fail at DI resolution, not per request.
                     if (string.Equals(DeepSliceSyntax.FindEnclosingMember(site.File.Code, site.Mask, site.Decl, raise.Index), site.Decl.Name, StringComparison.Ordinal)) continue;
                     Add(raise.Failure, raise.Kind, "handler", null, site.File, raise.Index);
                 }
                 FollowServices(handlerName, bodyStart, bodyEnd, site.File, depth: 1, new HashSet<string>(StringComparer.Ordinal));
-                FollowDomain(site, bodyStart, bodyEnd);
+                FollowDomain(site, bodyStart, bodyEnd, depth: 1, domainVisited);
             }
+            AddBehaviorFailures(request);
             foreach (var path in paths) resolver.Resolve(path, request);
+            if (endpointStatuses.TryGetValue(request.FullName, out var statuses))
+                foreach (var (via, site, status) in statuses) {
+                    if (!seen.Add((status.Failure, "status", "endpoint", $"{via}#{status.StatusCode}"))) continue;
+                    paths.Add(new FailurePathInfo {
+                        Failure = status.Failure, Kind = "status", Origin = "endpoint", Via = via,
+                        StatusCode = status.StatusCode, StatusSource = FailureStatusSources.Direct,
+                        Location = SourceLocation.Create(site.File.Path, result.RootPath, site.File.Code, status.Index),
+                    });
+                }
             request.FailurePaths.AddRange(paths);
+
+            void AddBehaviorFailures(CqrsRequest target) {
+                if (behaviorRules.Count == 0 || PickClass(classes, target.FullName, target.ProjectName) is not { } requestSite) return;
+                HashSet<string>? attributes = null, typeNames = null;
+                foreach (var rule in behaviorRules) {
+                    // A behavior in another solution of a multi-solution repo never runs for this request.
+                    if (rule.ProjectName is not null && target.ProjectName is not null &&
+                        !reach.Reaches(rule.ProjectName, target.ProjectName) && !reach.Reaches(target.ProjectName, rule.ProjectName)) continue;
+                    if (rule.Attribute is { } attribute &&
+                        !(attributes ??= PipelineBehaviorScope.DeclaredAttributes(requestSite.File.Code, requestSite.Mask, requestSite.Decl)).Contains(attribute)) continue;
+                    if (rule.Constraints.Count > 0 && !rule.Constraints.All((typeNames ??= PipelineBehaviorScope.TypeNames(requestSite.Decl, hierarchy)).Contains)) continue;
+                    foreach (var raise in rule.Raises) Add(raise.Failure, raise.Kind, "behavior", rule.Site.Decl.Name, rule.Site.File, raise.Index);
+                }
+            }
 
             void FollowServices(string fromClass, int spanStart, int spanEnd, SourceFile spanFile, int depth, HashSet<string> visited) {
                 if (depth > MaxServiceDepth || !edgesByFrom.TryGetValue(fromClass, out var edges)) return;
@@ -77,30 +122,140 @@ internal static partial class FailurePathAnalyzer {
                     if (target is null) continue;
                     var via = $"{target.Decl.Name}.{edge.Method}";
                     foreach (var (start, end) in MethodBodiesWithLocalCalls(target, edge.Method)) {
-                        foreach (var raise in FailureRaiseScanner.Scan(target.File.Code, target.Mask, start, end))
+                        foreach (var raise in raises.Find(target.Decl, target.File, target.Mask, start, end))
                             Add(raise.Failure, raise.Kind, "service", via, target.File, raise.Index);
                         FollowServices(edge.To, start, end, target.File, depth + 1, visited);
+                        FollowDomain(target, start, end, depth: 1, domainVisited);
                     }
                 }
             }
 
-            void FollowDomain(ClassSite handler, int start, int end) {
-                if (domainMethods.Count == 0) return;
+            void FollowDomain(ClassSite from, int start, int end, int depth, HashSet<string> visited) {
+                if (domainMethods.Count == 0 || depth > MaxDomainDepth) return;
                 var called = new HashSet<string>(StringComparer.Ordinal);
                 try {
-                    for (var m = MemberCallRegex().Match(handler.File.Code, start, end - start); m.Success; m = m.NextMatch())
-                        if (handler.Mask.IsCode(m.Index)) called.Add(m.Groups["name"].Value);
+                    for (var m = MemberCallRegex().Match(from.File.Code, start, end - start); m.Success; m = m.NextMatch())
+                        if (from.Mask.IsCode(m.Index)) called.Add(m.Groups["name"].Value);
                 } catch (RegexMatchTimeoutException) { return; }
                 foreach (var name in called.Order(StringComparer.Ordinal)) {
                     // Fail-closed: follow only a method name that exactly one domain class declares.
                     if (!domainMethods.TryGetValue(name, out var owners) || owners.Count != 1) continue;
                     var owner = owners[0];
-                    foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name))
-                        foreach (var raise in FailureRaiseScanner.Scan(owner.File.Code, owner.Mask, bodyStart, bodyEnd))
+                    if (!visited.Add($"{owner.Decl.FullName}::{name}")) continue;
+                    foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name)) {
+                        foreach (var raise in raises.Find(owner.Decl, owner.File, owner.Mask, bodyStart, bodyEnd))
                             Add(raise.Failure, raise.Kind, "domain", $"{owner.Decl.Name}.{name}", owner.File, raise.Index);
+                        FollowDomain(owner, bodyStart, bodyEnd, depth + 1, visited);
+                    }
                 }
             }
         }
+    }
+
+    /// <summary>Request full name → the error statuses returned by the endpoints that dispatch it.</summary>
+    private static Dictionary<string, List<EndpointStatus>> EndpointStatuses(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
+        var byRequest = new Dictionary<string, List<EndpointStatus>>(StringComparer.Ordinal);
+        var targets = new List<(string Via, SourceLocation Location, IReadOnlyList<string> Requests)>();
+        foreach (var endpoint in result.Endpoints)
+            if (endpoint.Location is not null && endpoint.TargetRequestFullName is not null) targets.Add((endpoint.Name, endpoint.Location, [endpoint.TargetRequestFullName]));
+        foreach (var entry in result.SystemEntrypoints)
+            if (entry.Kind == SystemEntrypointKind.Http && entry.Location is not null && entry.TargetRequests.Count > 0) targets.Add((entry.Name, entry.Location, entry.TargetRequests));
+        if (targets.Count == 0) return byRequest;
+        var sitesByFile = classes.Values.SelectMany(v => v)
+            .GroupBy(s => s.File.Path, StringComparer.Ordinal)
+            .Select(g => (Relative: SourceLocation.Create(g.Key, result.RootPath, g.First().File.Code, 0)?.File, Sites: g.ToList()))
+            .Where(g => g.Relative is not null)
+            .GroupBy(g => g.Relative!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Sites, StringComparer.Ordinal);
+        var byLine = new Dictionary<(string, int), List<EndpointStatus>>();
+        foreach (var (via, location, requests) in targets) {
+            if (!byLine.TryGetValue((location.File, location.Line), out var statuses))
+                byLine[(location.File, location.Line)] = statuses = sitesByFile.TryGetValue(location.File, out var sites) ? ScanEndpoint(via, location.Line, sites) : [];
+            foreach (var request in requests) {
+                var list = byRequest.TryGetValue(request, out var existing) ? existing : byRequest[request] = new List<EndpointStatus>();
+                foreach (var status in statuses) if (!list.Contains(status)) list.Add(status);
+            }
+        }
+        return byRequest;
+    }
+
+    private static List<EndpointStatus> ScanEndpoint(string via, int line, List<ClassSite> sites) {
+        var file = sites[0].File;
+        var code = file.Code;
+        var lineStart = 0;
+        for (var current = 1; current < line && lineStart >= 0; current++) lineStart = code.IndexOf('\n', lineStart) is var nl && nl >= 0 ? nl + 1 : -1;
+        if (lineStart < 0) return [];
+        var lineEnd = code.IndexOf('\n', lineStart) is var end && end >= 0 ? end : code.Length;
+        var site = sites.Where(s => s.Decl.DeclarationIndex <= lineEnd && s.Decl.BodySpan.End >= lineStart).MaxBy(s => s.Decl.DeclarationIndex);
+        if (site is null) return [];
+        var isController = site.Decl.Name.EndsWith("Controller", StringComparison.Ordinal) ||
+                           site.Decl.BaseRawNames.Any(b => b is "Controller" or "ControllerBase" || b.EndsWith("Controller", StringComparison.Ordinal));
+        var handleBodies = MethodBodies(site, "HandleAsync").Concat(MethodBodies(site, "ExecuteAsync")).ToList();
+        var statuses = new List<EndpointStatus>();
+        foreach (var (start, stop) in EndpointSpans(via, site, sites, lineStart, lineEnd, handleBodies))
+            foreach (var status in EndpointStatusScanner.Scan(code, site.Mask, start, stop, isController, isFastEndpoint: handleBodies.Count > 0))
+                statuses.Add(new EndpointStatus(via, site, status));
+        return statuses;
+    }
+
+    /// <summary>
+    /// The endpoint's own code: an inline lambda or method group on its <c>Map*</c> line, the method declared on its line, or a
+    /// FastEndpoints class's <c>HandleAsync</c>/<c>ExecuteAsync</c> when the line is the class or its <c>Configure()</c>.
+    /// </summary>
+    private static List<(int Start, int End)> EndpointSpans(string via, ClassSite site, List<ClassSite> sites, int lineStart, int lineEnd,
+        List<(int Start, int End)> handleBodies) {
+        var code = site.File.Code;
+        var mask = site.Mask;
+        try {
+            for (var m = MapCallRegex().Match(code, lineStart, lineEnd - lineStart); m.Success; m = m.NextMatch()) {
+                if (!mask.IsCode(m.Index)) continue;
+                var open = m.Index + m.Length - 1;
+                var close = DeepSliceSyntax.FindMatchingParen(code, mask, open);
+                if (close < 0) continue;
+                var lastStart = LastTopLevelArgumentStart(code, mask, open, close);
+                var last = mask.CodeOnly(lastStart, close - lastStart);
+                if (last.Contains("=>", StringComparison.Ordinal)) return [(lastStart, close)];
+                if (MethodGroupRegex().Match(last) is { Success: true } group)
+                    return sites.Select(s => MethodBodies(s, group.Groups["name"].Value)).FirstOrDefault(b => b.Any())?.ToList() ?? [];
+            }
+            // The method declared on the endpoint's line (minimal-API handler methods, controller actions).
+            var method = via[(via.LastIndexOf('.') + 1)..];
+            // A FastEndpoints endpoint is named after its class: its (primary) constructor is not the endpoint's code.
+            if (string.Equals(method, site.Decl.Name, StringComparison.Ordinal)) return handleBodies;
+            // The line may be the first attribute of the declaration (`[HttpPut("{id}")]`): look up to the body.
+            var headerEnd = HeaderEnd(code, mask, lineStart, Body(site).End);
+            for (var m = LocalCallRegex().Match(code, lineStart, Math.Max(lineEnd, headerEnd) - lineStart); m.Success; m = m.NextMatch()) {
+                if (!mask.IsCode(m.Index) || !string.Equals(m.Groups["name"].Value, method, StringComparison.Ordinal)) continue;
+                var close = DeepSliceSyntax.FindMatchingParen(code, mask, m.Index + m.Length - 1);
+                if (close < 0) continue;
+                var (_, bodyEnd) = Body(site);
+                return [(close + 1, DeepSliceSyntax.FindMethodEnd(code, mask, close + 1, bodyEnd))];
+            }
+        } catch (RegexMatchTimeoutException) { return []; }
+        // FastEndpoints: the route is set in Configure() or the location is the class itself.
+        return handleBodies;
+    }
+
+    /// <summary>The first <c>{</c>, <c>;</c> or <c>=&gt;</c> in code at or after <paramref name="start"/>.</summary>
+    private static int HeaderEnd(string code, SourceMask mask, int start, int limit) {
+        for (var i = start; i < limit; i++) {
+            if (!mask.IsCode(i)) continue;
+            if (code[i] is '{' or ';' || (code[i] == '=' && i + 1 < limit && code[i + 1] == '>')) return i;
+        }
+        return limit;
+    }
+
+    private static int LastTopLevelArgumentStart(string code, SourceMask mask, int open, int close) {
+        var depth = 0;
+        var start = open + 1;
+        for (var i = open + 1; i < close; i++) {
+            if (!mask.IsCode(i)) continue;
+            switch (code[i]) {
+                case '(' or '[' or '{': depth++; break;
+                case ')' or ']' or '}': depth--; break;
+                case ',' when depth == 0: start = i + 1; break;
+            }
+        }
+        return start;
     }
 
     private static ClassSite? PickClass(Dictionary<string, List<ClassSite>> classes, string fullName, string? projectName) {
@@ -164,13 +319,8 @@ internal static partial class FailurePathAnalyzer {
     /// <summary>Exceptions a validation pipeline behavior throws; FluentValidation's <c>ValidationException</c> when none does.</summary>
     private static List<(string Failure, string Kind)> ValidationBehaviorFailures(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
         var failures = new List<(string Failure, string Kind)>();
-        var sitesByFileAndName = classes.Values.SelectMany(v => v)
-            .GroupBy(s => (s.File.Path, s.Decl.Name)).ToDictionary(g => g.Key, g => g.First());
-        foreach (var behavior in result.Behaviors) {
-            if (behavior.Location is null || !behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
-            var site = sitesByFileAndName.FirstOrDefault(kv => kv.Key.Name == behavior.Name &&
-                SourceLocation.Create(kv.Key.Path, result.RootPath, kv.Value.File.Code, 0)?.File == behavior.Location.File).Value;
-            if (site is null) continue;
+        foreach (var (behavior, site) in BehaviorSites(result, classes)) {
+            if (!behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
             var (start, end) = Body(site);
             // A thrown exception (MediatR templates, eShop) or a returned failure result (ErrorOr's Error.Validation).
             foreach (var raise in FailureRaiseScanner.Scan(site.File.Code, site.Mask, start, end))
@@ -179,6 +329,39 @@ internal static partial class FailurePathAnalyzer {
         }
         if (failures.Count == 0) failures.Add(("ValidationException", "exception"));
         return failures;
+    }
+
+    private static IEnumerable<(BehaviorInfo Behavior, ClassSite Site)> BehaviorSites(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
+        var sitesByFileAndName = classes.Values.SelectMany(v => v)
+            .GroupBy(s => (s.File.Path, s.Decl.Name)).ToDictionary(g => g.Key, g => g.First());
+        var seen = new HashSet<ClassSite>();
+        foreach (var behavior in result.Behaviors) {
+            if (behavior.Location is null) continue;
+            var site = sitesByFileAndName.FirstOrDefault(kv => kv.Key.Name == behavior.Name &&
+                SourceLocation.Create(kv.Key.Path, result.RootPath, kv.Value.File.Code, 0)?.File == behavior.Location.File).Value;
+            if (site is not null && seen.Add(site)) yield return (behavior, site);
+        }
+    }
+
+    /// <summary>
+    /// Raises of each non-validation behavior (authorization, ...) and its scope. Constructor guards and argument checks on
+    /// <c>next</c>/<c>request</c> are not per-request failures; a rethrow (<c>throw;</c>) is not a raise.
+    /// </summary>
+    private static List<BehaviorRule> BehaviorRules(AnalysisResult result, Dictionary<string, List<ClassSite>> classes, RaiseFinder raiseFinder) {
+        var rules = new List<BehaviorRule>();
+        foreach (var (behavior, site) in BehaviorSites(result, classes)) {
+            if (behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
+            var (start, end) = Body(site);
+            var raises = raiseFinder.Find(site.Decl, site.File, site.Mask, start, end)
+                .Where(r => !r.Failure.StartsWith("Argument", StringComparison.Ordinal) &&
+                            !string.Equals(DeepSliceSyntax.FindEnclosingMember(site.File.Code, site.Mask, site.Decl, r.Index), site.Decl.Name, StringComparison.Ordinal))
+                .ToList();
+            if (raises.Count == 0) continue;
+            rules.Add(new BehaviorRule(site, behavior.ProjectName ?? site.File.ProjectName, raises,
+                PipelineBehaviorScope.GatingAttribute(site.File.Code, site.Mask, start, end),
+                PipelineBehaviorScope.RequestConstraints(site.File.Code, site.Mask, site.Decl)));
+        }
+        return rules;
     }
 
     /// <summary>Method name → the domain classes that declare it (Domain-layer projects, excluding handlers).</summary>
@@ -211,14 +394,13 @@ internal static partial class FailurePathAnalyzer {
     private sealed class StatusResolver(AnalysisResult result, TypeHierarchy hierarchy, Dictionary<string, List<ClassSite>> classes) {
         private readonly Dictionary<string, List<ExceptionMappingInfo>> _mappings = result.ExceptionMappings
             .GroupBy(m => m.Failure, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
-        private readonly Dictionary<string, ProjectInfo> _projectsByName = result.Projects
-            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        private readonly ProjectReach _reach = new(result.Projects);
 
         internal void Resolve(FailurePathInfo path, CqrsRequest request) {
             var keys = path.Kind == "result" ? [path.Failure] : ExceptionAncestry(path.Failure);
             foreach (var key in keys) {
                 if (!_mappings.TryGetValue(key, out var candidates)) continue;
-                var reachable = candidates.Where(c => References(c.ProjectName, request.ProjectName)).ToList();
+                var reachable = candidates.Where(c => _reach.Reaches(c.ProjectName, request.ProjectName)).ToList();
                 var chosen = reachable.Count > 0 ? reachable : candidates;
                 var codes = chosen.Select(c => c.StatusCode).Distinct().ToList();
                 path.StatusSource = FailureStatusSources.Mapped;
@@ -249,20 +431,6 @@ internal static partial class FailurePathAnalyzer {
                 current = hierarchy.TryResolveClass(name, current.Namespace, current.Usings, current.ContainingTypes, args.Count, out _);
             }
             return chain;
-        }
-
-        /// <summary>True when <paramref name="mappingProject"/> is <paramref name="handlerProject"/> or references it transitively.</summary>
-        private bool References(string? mappingProject, string? handlerProject) {
-            if (mappingProject is null || handlerProject is null) return false;
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var stack = new Stack<string>([mappingProject]);
-            while (stack.Count > 0) {
-                var name = stack.Pop();
-                if (string.Equals(name, handlerProject, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!visited.Add(name) || !_projectsByName.TryGetValue(name, out var project)) continue;
-                foreach (var reference in project.ReferenceNames) stack.Push(reference);
-            }
-            return false;
         }
     }
 }

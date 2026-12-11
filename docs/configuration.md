@@ -56,7 +56,7 @@ unknown key or invalid value fails with exit code `1` instead of being ignored.
 | `layers` | Project-name to layer overrides; they replace the naming/folder classifier and feed the layer checks. |
 | `rules` | Per-rule severity: `off`, `warning`, or `error`. |
 | `architectureRules` | Your own dependency and naming rules; see [Custom architecture rules](#custom-architecture-rules). |
-| `metrics` | Optional handler size and complexity limits; see [Handler metric limits](#handler-metric-limits). |
+| `metrics` | Optional size and complexity limits for handlers and other types; see [Handler metric limits](#handler-metric-limits) and [Component metric limits](#component-metric-limits). |
 
 Glob patterns use `/` separators and are matched case-insensitively:
 
@@ -82,6 +82,8 @@ For example, `**/Generated/**` excludes generated source in every folder, while
 - `AmbiguousProjectName`
 - `HandlerTooLong`, `HandlerTooManyDependencies`, `HandlerHighFanOut`, `HandlerTooComplex` (only when the matching
   [metric limit](#handler-metric-limits) is set)
+- `ComponentTooLong`, `ComponentTooManyDependencies`, `ComponentHighFanOut`, `ComponentTooComplex` (only when a
+  [component limit](#component-metric-limits) is set)
 
 Turning a rule `off` removes its findings from the report and from `--strict`
 evaluation. Promoting a rule to `error` makes `--strict` fail when that finding
@@ -116,6 +118,47 @@ Limits are opt-in. Each one you set turns on one warning, raised when a producti
 
 Limits are inclusive: a handler exactly at the limit passes. Values must be positive whole numbers. Handlers in test
 projects are measured but never checked. Use `rules` to make a check an `error` for `--strict`, or turn it `off`.
+
+## Component metric limits
+
+Reports also measure services, domain entities and aggregate roots, endpoint classes and controllers, and DbContexts
+with the same four numbers (JSON `componentMetrics[]`, the "Component Metrics" report section). For entities,
+"constructor dependencies" is simply the largest constructor parameter count. How each kind is recognised is in
+[design/component-metrics.md](design/component-metrics.md).
+
+Limits are opt-in per group under `metrics.components`; a group you leave out runs no check:
+
+```json
+{
+  "metrics": {
+    "components": {
+      "service":   { "maxLines": 300, "maxConstructorDependencies": 8, "maxFanOut": 20, "maxCyclomaticComplexity": 15 },
+      "entity":    { "maxLines": 400, "maxCyclomaticComplexity": 12 },
+      "endpoint":  { "maxLines": 250, "maxConstructorDependencies": 6 },
+      "dbContext": { "maxLines": 500 }
+    }
+  }
+}
+```
+
+| Group | Applies to |
+| --- | --- |
+| `service` | Resolved implementations of service interfaces |
+| `entity` | Entities and aggregate roots |
+| `endpoint` | Endpoint classes and controllers |
+| `dbContext` | DbContexts |
+
+| Limit | Check code |
+| --- | --- |
+| `maxLines` | `ComponentTooLong` |
+| `maxConstructorDependencies` | `ComponentTooManyDependencies` |
+| `maxFanOut` | `ComponentHighFanOut` |
+| `maxCyclomaticComplexity` | `ComponentTooComplex` |
+
+The same rules as for handler limits apply: inclusive, positive whole numbers, test projects never checked, severity set
+through `rules`. `maxFanOut` compares the source-type fan-out, which is the same in text and Roslyn modes. Roslyn mode also
+reports `frameworkFanOut` (BCL and contract types that bind; package types without a reference are not counted), but no
+limit uses it.
 
 ## Custom architecture rules
 

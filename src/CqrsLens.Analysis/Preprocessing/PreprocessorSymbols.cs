@@ -25,6 +25,9 @@ internal sealed partial class PreprocessorSymbols {
         return symbols;
     }
 
+    /// <summary>Identity of the symbol set. A file's parse depends on it, so cached parses are reused only under the same signature.</summary>
+    public string Signature => (_frameworkKnown ? "1|" : "0|") + string.Join(";", _defined.OrderBy(d => d, StringComparer.Ordinal));
+
     public bool? IsDefined(string name) {
         if (_defined.Contains(name)) return true;
         if (!_frameworkKnown && FrameworkSymbolRegex().IsMatch(name)) return null;

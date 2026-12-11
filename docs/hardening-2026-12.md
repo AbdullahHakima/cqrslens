@@ -550,3 +550,157 @@ Changes:
 - Open: Roslyn mode and `noctua.configFile` are not driven end to end inside VS Code (argument unit tests cover them); Pick solution's quick
   pick is not driven by a test (the setting it writes is); scans start cold each time (the MCP server's warm cache is the follow-up); the
   Markdown files behind the slice-trace and impact previews stay in the OS temp folder.
+
+# Phase 5
+
+Approved by the owner on 11 December 2026. Same rules as before.
+
+## P5.1 Warm rescans: `cqrslens --serve`
+
+- Design note first: [docs/design/serve-mode.md](design/serve-mode.md). Decision: a dedicated `--serve` mode that runs ordinary CLI
+  invocations inside one long-lived process, so the existing in-process analysis cache (whole-result plus per-file parse reuse) survives
+  between scans. The MCP server is left unchanged; it is agent-facing, and the extension needs the CLI's own outputs. `run` executes the
+  same `CliRunner` code as a one-shot process, so warm and one-shot output can only differ through the cache, which the invalidation tests
+  compare byte for byte against cache-disabled scans.
+- Found by the new invalidation tests and fixed: per-file parse reuse ignored the project's preprocessor symbols, so after a
+  `DefineConstants` edit an unchanged file kept the parse of its old `#if` branches (warm and cold scans differed). Reuse now also
+  requires the same symbol-set signature. The stat walk now also tracks `.sln`/`.slnx`/`.slnf` and `.cqrslens.json`/`cqrslens.json`.
+- `--serve` implemented: `ServeSession` answers `initialize`, `$/cancelRequest` and `shutdown` at once and queues `run`s one at a time.
+  Cancellation is a `CancellationToken` from `CliRunner.Run` through `PreparedScan` into `AnalysisOptions`, checked at every phase
+  boundary and in the parallel read and parse loops. A cancelled scan throws, stores nothing, and the run answers `-32800`. While serving,
+  `Console.Out` is redirected to stderr so stray writes cannot corrupt the protocol.
+- Tests: `ScanCacheInvalidationTests` (8: edited handler, a same-size edit with the write time restored, an added file, a deleted file, a
+  csproj `DefineConstants` edit, a config change, and config/solution edits never served from cache; each warm result compared byte for
+  byte with a cache-disabled scan) and `ServeModeTests` (15: protocol, cancelling a running and a queued run, answers during a run, bad
+  requests, duplicate ids, shutdown, a real warm run against a cold one-shot after an edit, cancelled CLI and mid-scan cancellation).
+  Red checks: the DefineConstants case failed before the fix; removing the token checks fails the two cancellation tests.
+- Measured with `benchmarks/serve-bench.py` (median of 3, milliseconds, this box: 8 cores, .NET 8.0.34). "cold" is a new one-shot process;
+  "first" is the first run in a new `--serve` process; "unchanged" repeats it with no change (whole-result cache hit); "1 edit" follows
+  appending a comment to one handler file (a validator file on ABP, which has no handlers), so only that file is re-read and re-parsed and
+  the whole-program phases rerun.
+
+  | repo | mode | cold one-shot | serve first | serve unchanged | serve after 1 edit |
+  |---|---|---:|---:|---:|---:|
+  | jt-clean | text | 964 | 900 | 4 | 138 |
+  | eShop | text | 1875 | 1785 | 13 | 672 |
+  | ABP | text | 8119 | 8170 | 251 | 3720 |
+  | jt-clean | roslyn | 1708 | 1645 | 4 | 270 |
+  | eShop | roslyn | 3447 | 3534 | 12 | 1261 |
+  | ABP | roslyn | 21392 | 21189 | 254 | 8705 |
+
+  The unchanged rescan is the stat walk plus a result copy; on ABP (about 10,000 tracked files) the walk dominates its 251 ms. After an edit,
+  the saving is process start and JIT plus re-reading and re-parsing every other file; what remains is the whole-program phases, which
+  this design does not make incremental (open: phase-level incrementality).
+- Extension (dbfbb08): `noctua.serverMode` (`auto` default: one warm `cqrslens --serve` process per CLI command; `off`: a process per run).
+  A CLI without `--serve` (exit before `initialize`) switches the session to one-shot for good; a serve failure mid-run retries that run
+  one-shot unless it was cancelled. Cancel sends `$/cancelRequest` and kills the server if no answer arrives within 5 s. After a first scan,
+  saving a scanned input under the scanned root (`.cs`, `.razor`, `.cshtml`, project/props/targets, solution files, `.cqrslens.json`;
+  never `bin`/`obj`) rescans after `noctua.rescanOnSaveDelayMs` (600 ms debounce); a save during a scan cancels and restarts it. Only saved
+  files are scanned (unsaved buffers are open). The scan request is sent before the hotspot request so the hotspot run's internal scan is a
+  cache hit. Tests: 13 ServeClient unit tests against a fake server (fallback, retry, cancel, kill on no answer, stale child events),
+  `rescanTrigger` unit tests, and integration tests for the warm path, `serverMode: off`, and a save-triggered rescan that picks up a new
+  request. The MCP server still has no cancellation; it is unchanged by design.
+
+## P5.2 Metrics beyond handlers
+
+- Design note first: [docs/design/component-metrics.md](design/component-metrics.md). Decisions: one `componentMetrics[]` list with a
+  `kind`, each type measured once with the most specific kind (DbContext > controller > endpoint > aggregate root > entity > service);
+  the R3 syntax calculator unchanged so text and Roslyn agree; a separate Roslyn-only `frameworkFanOut` (a lower bound, because package
+  types without shims do not bind) instead of changing `fanOut`, so thresholds never depend on the mode; four `Component*` check codes
+  configured per group under `metrics.components`, all opt-in.
+
+- Found while building P5.2: two analyzer warnings (CS0114, CA1001) in the P5.1 serve test helpers (7cfe078). The full check had reported
+  0 warnings because its solution build was incremental and the test project had already been compiled by `dotnet test` without
+  `-warnaserror`. Fixed in 3e26336; the full-check harness now builds with `--no-incremental`, so every check compiles every project.
+- Component metrics implemented (`ComponentMetricsAnalyzer`, JSON `componentMetrics[]`). Candidates come from DbContexts, the classes that
+  declare HTTP/gRPC endpoints or entrypoints, EF entities and entity/aggregate base chains, and resolved service implementations; each
+  declaration is claimed once, after handlers, notification handlers, validators and behaviors have claimed theirs. Candidate files are
+  parsed in parallel and types measured in parallel (read-only walks); on ABP (1,195 components) the phase costs about 550 ms of an
+  8 s scan, 66 ms on eShop. `CodeLines` now reads the line table directly instead of allocating a `Location` per token (same numbers).
+  Testbeds: jt-clean 9 components, eShop 68, ardalis 44, ABP 1,195.
+- Framework fan-out (Roslyn mode): the scanner hands its compilation to the later passes through `RoslynSemanticContext`, which
+  `FrameworkFanOutAnalyzer` takes (and so releases) once handler and component metrics exist; a cached result never holds a compilation.
+  It counts distinct named types, by original definition, that bind to a type not declared in a scanned file, minus keyword types; method
+  and last-member names are not bound. Measured cost in Roslyn mode: about 1.1 s on ABP (21 s scan) and 0.5 s on eShop (3.4 s), mostly
+  the semantic binding of each measured type's members. `fanOut` and every threshold stay mode-independent. Tests: exact counts for each
+  kind and for handlers (`HandlerMetricsTests` now expects them in Roslyn mode), `null` in text mode, JSON presence only in Roslyn mode,
+  and the compilation released after analysis. Red check: without the hand-off the Roslyn expectations fail.
+- Component limits: `metrics.components.{service,entity,endpoint,dbContext}` with `maxLines`, `maxConstructorDependencies`, `maxFanOut`,
+  `maxCyclomaticComplexity`, four `Component*` codes (warnings; `rules` can change them), test projects skipped, unknown groups/keys and
+  non-positive values rejected. `MetricThresholds.ToString()` (the cache-key part) now includes every group. SARIF now carries rule
+  metadata for all eight metric codes; the handler codes previously fell back to a bare code. `cqrslens.schema.json` and
+  `docs/configuration.md` updated. Tests: per-group findings with inclusive limits, a test-project service skipped, a rule severity
+  override, config parsing and errors, the cache key for each group, SARIF rule metadata. Red check: dropping the groups from
+  `ToString()` fails the four cache-key cases.
+- Report surfaces: a "Component Metrics" section in Markdown and HTML (top 20 by complexity, then lines; kind column; breaches of the
+  group's limits marked), also for systems without CQRS; MCP `get_system_overview` gains "Most Complex Components" (top 10, respecting
+  its `service` focus); handler and component tables show `5 (+7 framework)` for fan-out in Roslyn mode. `check_architecture`, baselines
+  and `--strict` pick up the `Component*` findings like any check. Tests cover each surface, the no-CQRS layout and the Roslyn fan-out cell.
+- VS Code: the report model reads `componentMetrics[]` (unknown kinds from a newer CLI are skipped; a CLI without the section gives no
+  components) and `frameworkFanOut`; a component CodeLens shows `Aggregate root · 11 lines · 2 dependencies · fan-out 2 · CC 3`, and
+  handler and component lenses add `(+N framework)` in Roslyn mode. The jt-clean fixture gained only the `componentMetrics` section.
+  Tests: 67 unit tests (component lenses, framework fan-out text, old-CLI reports) and an integration test that a component lens is shown
+  on its declaration line (11 integration tests pass on SampleShop).
+
+## P5.3 Failure paths beyond handlers
+
+- Design note first: [docs/design/failure-paths-2.md](design/failure-paths-2.md). Decisions: non-validation behaviors attach to slices
+  only as far as the source shows they apply (attribute-gated → requests with that attribute; `where TRequest : X` → requests of X;
+  otherwise all); endpoint-written statuses are a new `kind: status` with `statusSource: direct` scanned only in the endpoint's own code
+  (helpers are mappings, already covered); domain calls go two levels, still only for method names exactly one domain class declares;
+  framework exceptions come from a short table of documented contracts, and `SaveChanges` only on members typed as a DbContext or an
+  interface resolved to one. The component-metrics design note is marked implemented, with its measurement limits written down.
+- Behaviors: every non-validation pipeline behavior with a raise (constructor guards, argument checks and `throw;` excluded) adds
+  `origin: behavior` paths, scoped by attribute read, `where TRequest` constraint and project reachability (a behavior in another
+  solution of the same repo does not apply). jt-clean: `GetTodosQuery` (the one `[Authorize]` request) gains
+  `UnauthorizedAccessException` 401 and `ForbiddenAccessException` 403 from `AuthorizationBehaviour`; no other request changes.
+  eShop's and ardalis' behaviors only log or rethrow, so they add nothing. `ProjectReach` is extracted from the status resolver
+  for reuse. Red checks: dropping the attribute gate, the constraint gate or the project gate each fails the new test.
+- Domain depth 2: unambiguous domain calls are now followed from a followed domain method once more, and from service methods reached
+  through resolved service calls; a visited set per request stops loops. eShop gains exactly the design example:
+  `CreateOrderCommand` and `CreateOrderDraftCommand` → `Order.AddOrderItem` → `OrderItem.AddUnits` / `OrderItem.SetNewDiscount` →
+  `OrderingDomainException` (OrderItem.cs:58 and :48, checked by hand). jt-clean and ardalis are unchanged. Known limit, kept from
+  R8: the follow is by method name, so a service method that shares a name with a unique domain method is matched as the domain
+  method (the test renames the service method to keep the service → domain hop distinct). Red checks: depth 1, depth 3 and no
+  service → domain hop each fail the new test.
+- Framework exceptions: `RaiseFinder` adds the curated table (`kind: framework`) wherever raises are scanned (handlers, followed
+  services and domain methods, behaviors). `SaveChanges(Async)` counts only on a field, property or constructor parameter typed as a
+  scanned DbContext or as an interface the service index resolves to one without ambiguity, so ardalis' and eShop's repository /
+  unit-of-work saves add nothing (their behavior depends on the implementation). jt-clean: the 7 write commands each gain
+  `DbUpdateException` (500, unmapped) and `DbUpdateConcurrencyException` (409, convention) at their `SaveChangesAsync` line. The
+  seen-key of a slice's paths now includes the kind, so a framework `InvalidOperationException` and a thrown one stay distinct. Red
+  checks: treating every receiver as a DbContext, or dropping interface resolution, each fails the new test.
+- Endpoint statuses: for each endpoint (and HTTP entrypoint) that dispatches a request, `EndpointStatusScanner` reads only the
+  endpoint's own code (inline lambda or method group on its `Map*` line; the method declared on or just after its line, attributes
+  skipped; for a FastEndpoints class, `HandleAsync`/`ExecuteAsync`, never its constructor or other methods) and adds `kind: status`,
+  `origin: endpoint`, `statusSource: direct` paths for 4xx/5xx it returns. `Problem` without a status is 500 (its documented
+  default); a computed status is `statusCode: null`, rendered "computed (direct)". Unqualified helpers count only in controllers,
+  FastEndpoints helpers only in FastEndpoints classes. Results, checked by hand against the source: jt-clean 3
+  (`TypedResults.BadRequest` in UpdateTodoItem/UpdateTodoItemDetail/UpdateTodoList), eShop 5 (BadRequest and
+  `Problem(statusCode: 500)` in OrdersApi), ardalis 12 (TypedResults NotFound/Problem/ValidationProblem in the MinimalClean
+  endpoints, `Send.NotFoundAsync`/`Send.ErrorsAsync(statusCode: 400)` in FastEndpoints ones). Ardalis' `result.ToGetByIdResult()`
+  helpers are not followed, by design. Red checks: no lambda scope, no attribute-line window, no FastEndpoints fallback (with the
+  constructor guard), Problem without a default, and no controller gate each fail the new test.
+- P5.3 verification (text and Roslyn, `failurePaths` compared field by field including locations: identical in all three):
+
+  | Repo | Paths before → after | New by origin | New by kind |
+  |---|---|---|---|
+  | jt-clean | 15 → 34 | behavior 2, endpoint 3 | framework 14, status 3 |
+  | eShop | 6 → 15 | domain +4 (depth 2), endpoint 5 | status 5 |
+  | ardalis | 16 → 28 | endpoint 12 | status 12 |
+
+  "Before" is the R8 count at 09d5131. Every new path was opened in the source. Cost of the "Failure paths" phase: eShop
+  137 → 186 ms; ABP (no MediatR requests, so only the mapping scan runs) unchanged within noise (740–950 → 860–1020 ms).
+
+## P5.4 Release artifacts
+
+- Extension version 0.2.0 (warm `--serve` scans and rescan on save, component CodeLens, direct/endpoint failure display).
+  `npm run package` → `/workspace/cqrslens-artifacts/noctua-vscode-0.2.0.vsix` (24 files, 33.9 KB, sha256 a6a6557cae5c6b3b…); only
+  `lib/` runtime files, `media/`, README and LICENSE are inside, no tests, fixtures or source maps. Not published anywhere.
+- Headless VS Code 1.150.0 integration suite: 11 passing on SampleShop, 11 passing on jt-clean (`NOCTUA_TEST_WORKSPACE`), and 11
+  passing against the installed .vsix (`npm run test:vsix`). The warm `--serve` test and the rescan-on-save test pass in all three.
+  Unit tests: 68.
+- Screenshot `/workspace/cqrslens-artifacts/noctua-vscode-0.2.0-jt-clean.png` (CreateTodoItemCommand slice, handler CodeLens,
+  Problems panel). The first capture had a stray "All installed extensions are temporarily disabled" toast: `--disable-extensions`
+  causes it. The screenshot run now isolates extensions with an empty `--extensions-dir` instead, and ffmpeg no longer draws the
+  mouse cursor. The test runs keep `--disable-extensions`. The 0.1.0 .vsix and screenshot are left in place for comparison.

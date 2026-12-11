@@ -45,7 +45,7 @@ describe('Noctua screenshot', () => {
 
     const display = process.env['DISPLAY'] ?? ':99';
     const size = process.env['NOCTUA_SCREEN_SIZE'] ?? '1600x1000';
-    const result = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'x11grab', '-video_size', size, '-i', display, '-frames:v', '1', output], { encoding: 'utf8' });
+    const result = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'x11grab', '-draw_mouse', '0', '-video_size', size, '-i', display, '-frames:v', '1', output], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   });
 });

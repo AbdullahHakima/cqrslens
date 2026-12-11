@@ -2,8 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { CliNotFoundError, impactArgs, resolveCli, sliceTraceArgs, type AnalysisMode, type CliCommand, type ScanSettings } from './cli/args';
-import { CliCancelledError, runCli } from './cli/runner';
+import { CliNotFoundError, impactArgs, resolveCli, sliceTraceArgs, type AnalysisMode, type ScanSettings } from './cli/args';
+import { createBackend, type CliBackend, type ServerMode } from './cli/backend';
+import { CliCancelledError } from './cli/runner';
+import { locationRootFor } from './cli/target';
+import { Debouncer, isRescanTrigger } from './rescanTrigger';
 import type { SourceLocation } from './model/report';
 import type { SliceNode } from './model/sliceTree';
 import { runScan, type ScanResult, type ScanState } from './session';
@@ -22,6 +25,10 @@ export interface NoctuaApi {
   readonly statusText: string;
   readonly tree: SliceTreeProvider;
   readonly treeView: vscode.TreeView<SliceNode>;
+  /** How the last CLI run was executed. */
+  readonly lastRunVia: 'serve' | 'one-shot' | undefined;
+  /** Completed scans (successful or not), so tests can wait for a save-triggered rescan. */
+  readonly scanCount: number;
 }
 
 interface Settings {
@@ -29,6 +36,9 @@ interface Settings {
   readonly scan: ScanSettings;
   readonly solution: string | undefined;
   readonly timeoutMs: number;
+  readonly serverMode: ServerMode;
+  readonly rescanOnSave: boolean;
+  readonly rescanOnSaveDelayMs: number;
 }
 
 function workspaceRoot(): string | undefined {
@@ -49,6 +59,9 @@ function readSettings(): Settings {
     scan: { analysis, configFile: absolute(config.get<string>('configFile') ?? '') },
     solution: absolute(config.get<string>('solution') ?? ''),
     timeoutMs: Math.max(10, config.get<number>('timeoutSeconds') ?? 600) * 1000,
+    serverMode: config.get<string>('serverMode') === 'off' ? 'off' : 'auto',
+    rescanOnSave: config.get<boolean>('rescanOnSave') ?? true,
+    rescanOnSaveDelayMs: Math.max(0, config.get<number>('rescanOnSaveDelayMs') ?? 600),
   };
 }
 
@@ -62,6 +75,9 @@ class Controller implements vscode.Disposable {
   private readonly status = new ScanStatusBar();
   private readonly diagnostics = vscode.languages.createDiagnosticCollection('noctua');
   private readonly output = vscode.window.createOutputChannel('Noctua');
+  private backend: { readonly key: string; readonly instance: CliBackend } | undefined;
+  private scans = 0;
+  private readonly saveRescan = new Debouncer(() => readSettings().rescanOnSaveDelayMs, () => void this.rescanLatest());
 
   register(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
@@ -74,6 +90,7 @@ class Controller implements vscode.Disposable {
       vscode.commands.registerCommand('noctua.showSliceTrace', (arg?: SliceNode | string) => this.showSliceTrace(arg)),
       vscode.commands.registerCommand('noctua.showImpact', (arg?: SliceNode | string) => this.showImpact(arg)),
       vscode.commands.registerCommand('noctua.openLocation', (root: string, location: SourceLocation) => openLocation(root, location)),
+      vscode.workspace.onDidSaveTextDocument((document) => this.onSaved(document)),
     );
   }
 
@@ -104,8 +121,43 @@ class Controller implements vscode.Disposable {
     return settings.solution ?? workspaceRoot();
   }
 
-  private cli(settings: Settings): CliCommand {
-    return resolveCli(settings.cliPath, workspaceRoot());
+  /** The CLI backend for the current settings; rebuilt (and the old server stopped) when the CLI path or server mode changes. */
+  private cliBackend(settings: Settings): { readonly backend: CliBackend; readonly display: string } {
+    const cli = resolveCli(settings.cliPath, workspaceRoot());
+    const key = `${cli.command}\u0000${cli.prefixArgs.join('\u0000')}\u0000${settings.serverMode}`;
+    if (this.backend?.key !== key) {
+      this.backend?.instance.dispose();
+      this.backend = { key, instance: createBackend(cli, settings.serverMode, (line) => this.log(line)) };
+    }
+    return { backend: this.backend.instance, display: cli.display };
+  }
+
+  get lastRunVia(): 'serve' | 'one-shot' | undefined {
+    return this.backend?.instance.lastRunVia;
+  }
+
+  get scanCount(): number {
+    return this.scans;
+  }
+
+  /** Rescan on save: only after a first scan, only for scanned inputs under the scanned root, debounced. */
+  private onSaved(document: vscode.TextDocument): void {
+    if (document.uri.scheme !== 'file' || this.stateValue.kind === 'idle') return;
+    const settings = readSettings();
+    if (!settings.rescanOnSave) return;
+    const target = this.target(settings);
+    if (target === undefined || !isRescanTrigger(document.uri.fsPath, locationRootFor(target))) return;
+    this.saveRescan.schedule();
+  }
+
+  /** Latest state wins: a save during a scan cancels it and scans again. */
+  private async rescanLatest(): Promise<void> {
+    if (this.current !== undefined) {
+      this.log('A file was saved during the scan; restarting it.');
+      this.cancel();
+      await this.current;
+    }
+    await this.scan();
   }
 
   scan(): Promise<ScanState> {
@@ -128,8 +180,10 @@ class Controller implements vscode.Disposable {
     this.running = controller;
     this.setState({ kind: 'scanning', target });
     try {
+      const { backend, display } = this.cliBackend(settings);
       const result = await runScan({
-        cli: this.cli(settings),
+        run: (args, options) => backend.run(args, options),
+        display,
         target,
         settings: settings.scan,
         timeoutMs: settings.timeoutMs,
@@ -144,6 +198,7 @@ class Controller implements vscode.Disposable {
       this.report(failure);
     } finally {
       this.running = undefined;
+      this.scans++;
     }
     return this.stateValue;
   }
@@ -247,15 +302,15 @@ class Controller implements vscode.Disposable {
     const dir = await mkdtemp(path.join(tmpdir(), 'noctua-md-'));
     const out = path.join(dir, `noctua-${what.replace(/\s+/g, '-')}.md`);
     try {
-      const cli = this.cli(settings);
+      const { backend, display } = this.cliBackend(settings);
       const args = build(target, out, settings.scan);
-      this.log(`$ ${cli.display} ${args.join(' ')}`);
+      this.log(`$ ${display} ${args.join(' ')}`);
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: `Noctua: building ${what}…`, cancellable: true },
         async (_progress, token) => {
           const controller = new AbortController();
           token.onCancellationRequested(() => controller.abort());
-          await runCli(cli, args, { signal: controller.signal, timeoutMs: settings.timeoutMs });
+          await backend.run(args, { signal: controller.signal, timeoutMs: settings.timeoutMs });
         },
       );
       await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(out));
@@ -266,7 +321,9 @@ class Controller implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.saveRescan.cancel();
     this.running?.abort();
+    this.backend?.instance.dispose();
     this.tree.dispose();
     this.lenses.dispose();
     this.status.dispose();
@@ -288,6 +345,12 @@ export function activate(context: vscode.ExtensionContext): NoctuaApi {
     },
     tree: controller.tree,
     treeView: controller.treeView,
+    get lastRunVia() {
+      return controller.lastRunVia;
+    },
+    get scanCount() {
+      return controller.scanCount;
+    },
   };
 }
 

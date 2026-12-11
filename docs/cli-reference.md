@@ -24,6 +24,7 @@ cqrslens <path-to-solution-folder> [--proposal FILE | --slice-design PATH | --dr
 
 # MCP server
 cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-external-paths]
+cqrslens --serve
 ```
 
 ## Scan Scope & Exit Codes
@@ -99,6 +100,7 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--watermark TEXT` | Renders a 5-row block ASCII watermark in the console and embeds a watermark across Markdown, HTML (floating overlay + ASCII header card), and JSON reports. |
 | `--profile` | Prints per-stage wall time and allocation totals to stderr without changing the report. See [Benchmarks](benchmarks.md). |
 | `--mcp` | Starts the read-only JSON-RPC 2.0 MCP server over stdio. |
+| `--serve` | Long-lived mode for editors: reads line-delimited JSON-RPC 2.0 (`initialize`, `run`, `$/cancelRequest`, `shutdown`) and runs each `run` request's arguments as a CLI invocation in the same process, so rescans reuse the analysis cache. Takes no other arguments. See [design/serve-mode.md](design/serve-mode.md). |
 | `--allow-root DIR` | Permits an extra directory for MCP `path`, `base`, and `testResultsPath` arguments (repeatable). |
 | `--allow-external-paths` | Disables workspace root confinement for MCP path arguments. |
 | `-h, --help` / `--version` | Shows CLI help or prints the tool version. |

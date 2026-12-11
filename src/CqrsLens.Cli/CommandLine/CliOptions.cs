@@ -23,7 +23,10 @@ public sealed class CliOptions {
     public bool HandlerMarkersSpecified { get; set; } public HashSet<string> HandlerMarkers { get; } = new(StringComparer.Ordinal);
     public string? Watermark { get; set; } public bool WatermarkSpecified { get; set; }
     public bool? Banner { get; set; } public bool? Color { get; set; }
-    public bool? Ascii { get; set; } public bool Mcp { get; set; }
+    public bool? Ascii { get; set; } public bool Mcp { get; set; } public bool Serve { get; set; }
+
+    /// <summary>Set by <c>--serve</c> for each run; never parsed from the command line. Flows into every scan's analysis options.</summary>
+    public CancellationToken CancellationToken { get; set; }
     public List<string> AllowedRoots { get; } = new(); public bool AllowExternalPaths { get; set; }
     public bool Profile { get; set; }
     public bool Hotspots { get; set; } public string? HotspotsSince { get; set; }

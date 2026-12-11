@@ -188,11 +188,19 @@ public static class ConfigurationLoader {
             if (metrics is null) return MetricThresholds.None;
             int? Positive(string property, int? value) => value is null or > 0 ? value
                 : throw Invalid(path, $"metrics.{property} must be a positive whole number, got {value}");
+            ComponentMetricLimits? Limits(string group, ComponentLimitsConfiguration? limits) => limits is null ? null : new ComponentMetricLimits {
+                MaxLines = Positive($"components.{group}.maxLines", limits.MaxLines),
+                MaxConstructorDependencies = Positive($"components.{group}.maxConstructorDependencies", limits.MaxConstructorDependencies),
+                MaxFanOut = Positive($"components.{group}.maxFanOut", limits.MaxFanOut),
+                MaxCyclomaticComplexity = Positive($"components.{group}.maxCyclomaticComplexity", limits.MaxCyclomaticComplexity),
+            };
             return new MetricThresholds {
                 MaxHandlerLines = Positive("maxHandlerLines", metrics.MaxHandlerLines),
                 MaxConstructorDependencies = Positive("maxConstructorDependencies", metrics.MaxConstructorDependencies),
                 MaxFanOut = Positive("maxFanOut", metrics.MaxFanOut),
                 MaxCyclomaticComplexity = Positive("maxCyclomaticComplexity", metrics.MaxCyclomaticComplexity),
+                Service = Limits("service", metrics.Components?.Service), Entity = Limits("entity", metrics.Components?.Entity),
+                Endpoint = Limits("endpoint", metrics.Components?.Endpoint), DbContext = Limits("dbContext", metrics.Components?.DbContext),
             };
         }
         private static List<RuleSelector> Selectors(string path, string id, string property, IReadOnlyList<string>? values) {
@@ -223,6 +231,17 @@ public static class ConfigurationLoader {
 
     internal sealed class MetricThresholdsConfiguration {
         public int? MaxHandlerLines { get; set; } public int? MaxConstructorDependencies { get; set; }
+        public int? MaxFanOut { get; set; } public int? MaxCyclomaticComplexity { get; set; }
+        public ComponentGroupsConfiguration? Components { get; set; }
+    }
+
+    internal sealed class ComponentGroupsConfiguration {
+        public ComponentLimitsConfiguration? Service { get; set; } public ComponentLimitsConfiguration? Entity { get; set; }
+        public ComponentLimitsConfiguration? Endpoint { get; set; } public ComponentLimitsConfiguration? DbContext { get; set; }
+    }
+
+    internal sealed class ComponentLimitsConfiguration {
+        public int? MaxLines { get; set; } public int? MaxConstructorDependencies { get; set; }
         public int? MaxFanOut { get; set; } public int? MaxCyclomaticComplexity { get; set; }
     }
 
@@ -263,6 +282,8 @@ public static class ConfigurationLoader {
             ArchitectureChecker.UnpublishedNotificationCode, ArchitectureChecker.CircularServiceDependencyCode,
             MetricThresholdChecks.HandlerTooLongCode, MetricThresholdChecks.HandlerTooManyDependenciesCode,
             MetricThresholdChecks.HandlerHighFanOutCode, MetricThresholdChecks.HandlerTooComplexCode,
+            MetricThresholdChecks.ComponentTooLongCode, MetricThresholdChecks.ComponentTooManyDependenciesCode,
+            MetricThresholdChecks.ComponentHighFanOutCode, MetricThresholdChecks.ComponentTooComplexCode,
         };
     }
 }
