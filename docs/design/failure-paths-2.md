@@ -53,7 +53,30 @@ it, one level deep. Now:
 - From a followed domain method, unambiguous domain calls are followed one more level (depth 2), e.g. `Order.AddOrderItem` →
   `OrderItem.AddUnits` → `OrderingDomainException`. `via` names the method that raises it.
 - Service methods reached through resolved service calls also follow unambiguous domain calls (depth 1 from the service, 2 at most).
-- The uniqueness rule is unchanged, and visited methods are not followed again.
+- ~~The uniqueness rule is unchanged~~ (replaced in P6.3, below), and visited methods are not followed again.
+
+### 3.1 Receiver-type-aware matching (P6.3)
+
+The name-only rule followed `_shipping.Ship(id)` into `Order.Ship` when `Order` was the only domain class with a `Ship` method, even
+though `_shipping` is an application service. Since P6.3 (`DomainCallResolver`) a call `receiver.Name(...)` is followed into the
+domain class that the receiver's type says is called, and into nothing when that type cannot be known for certain:
+
+- **Roslyn mode** asks the semantic model for the called method; its containing type (and that type's base classes) is matched
+  against the domain classes declaring `Name`. When the call does not bind, the receiver expression's type is used. Interfaces,
+  error types, `dynamic` and extension methods are not followed.
+- **Text mode** infers the receiver's type from what is declared in scope: typed locals and `var x = new T(...)`, parameters,
+  fields, properties and constructor-injected (also primary-constructor) parameters, a type name (static call), `new T(...).Name()`,
+  `var x = [await] recv.Method(...)` through the declared return type of `Method` on `recv`'s source type (`Task<T>`/`ValueTask<T>`
+  unwrapped, exactly one return type among the overloads), and `First/Single/Last/ElementAt/Find(...)` on a BCL sequence
+  (`List<T>`, `IEnumerable<T>`, `T[]`, ...). The type name is resolved with the scanner's hierarchy; when two classes match, the
+  using directives written inside the namespace declaration decide, as in C#. Inherited methods match through source-declared base
+  classes.
+- **Refuse to guess.** A chained or computed receiver (`a.b.Name()`, `x().Name()`), an unknown name, a name that resolves to two
+  classes, an interface-typed receiver, or the same full name declared in two projects means the call is not followed.
+- A known type removes the old uniqueness requirement: `order.Archive()` is followed into `Order.Archive` even when `Shipment` also
+  declares `Archive`.
+
+Text and Roslyn give identical failure paths on jt-clean (34), eShop (15) and ardalis (28), unchanged from P6.2.
 
 ## 4. Well-known framework-thrown exceptions
 

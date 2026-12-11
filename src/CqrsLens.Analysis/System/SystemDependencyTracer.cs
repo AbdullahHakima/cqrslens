@@ -148,7 +148,7 @@ internal static partial class SystemDependencyTracer {
         var summary = new SystemEntrypointDiscovery.CachedClassEffects();
         context.SetCachedClassEffects(svcDecl, summary);
         if (!context.FileByClass.TryGetValue(svcDecl, out var svcEntry)) return summary;
-        var svcDeps = new List<string>(context.GetClassDependencies(svcDecl, svcEntry.File.Code, svcEntry.Mask, svcEntry.Scan.Classes));
+        var svcDeps = new List<string>(SystemEntrypointDiscovery.Context.GetClassDependencies(svcDecl, svcEntry.File.Code, svcEntry.Mask, svcEntry.Scan.Classes));
         foreach (var prop in svcDecl.Properties)
             if (prop.Type.Length > 0) DeepSliceSyntax.AddUnique(svcDeps, prop.Type);
         var hasBody = svcDecl.BodySpan.End > svcDecl.BodySpan.Start;
@@ -233,10 +233,10 @@ internal static partial class SystemDependencyTracer {
             foreach (var (mName, mType) in methodIndex.MemberTypes)
                 if (referencedIdentifiers.Contains(mName)) Add(mType);
             if (!result.Any(t => !IsFrameworkOrRequestType(CSharpScanner.UnqualifiedTypeName(t), matchedRequests)) &&
-                context.GetClassDependencies(ownerClass, file.Code, mask, classes) is { Count: <= 3 } smallDeps)
+                SystemEntrypointDiscovery.Context.GetClassDependencies(ownerClass, file.Code, mask, classes) is { Count: <= 3 } smallDeps)
                 foreach (var dep in smallDeps) Add(dep);
         } else {
-            foreach (var dep in context.GetClassDependencies(ownerClass, file.Code, mask, classes)) Add(dep);
+            foreach (var dep in SystemEntrypointDiscovery.Context.GetClassDependencies(ownerClass, file.Code, mask, classes)) Add(dep);
             foreach (var prop in ownerClass.Properties)
                 if (prop.Attributes.Any(a => a.Contains("Inject", StringComparison.Ordinal)) || IsServicePropertyType(prop.Type, matchedRequests))
                     Add(prop.Type);
@@ -356,7 +356,7 @@ internal static partial class SystemDependencyTracer {
         SystemEntrypointDiscovery.Context context, CSharpScanner.ClassDecl? ownerClass, string fileCode,
         SourceMask mask, List<CSharpScanner.ClassDecl> classes, string parametersCode, string bodyCode) {
         var map = ownerClass is not null
-            ? new Dictionary<string, string>(context.GetClassMemberMap(ownerClass, fileCode, mask, classes), StringComparer.Ordinal)
+            ? new Dictionary<string, string>(SystemEntrypointDiscovery.Context.GetClassMemberMap(ownerClass, fileCode, mask, classes), StringComparer.Ordinal)
             : new Dictionary<string, string>(StringComparer.Ordinal);
         if (!string.IsNullOrWhiteSpace(parametersCode))
             foreach (var rawParam in CSharpScanner.SplitTopLevel(parametersCode))
@@ -402,7 +402,7 @@ internal static partial class SystemDependencyTracer {
             return false;
         if (ServiceNameSuffixes.Any(s => decl.Name.EndsWith(s, StringComparison.Ordinal))) return true;
         if (context.FileByClass.TryGetValue(decl, out var entry)) {
-            foreach (var dep in context.GetClassDependencies(decl, entry.File.Code, entry.Mask, entry.Scan.Classes)) {
+            foreach (var dep in SystemEntrypointDiscovery.Context.GetClassDependencies(decl, entry.File.Code, entry.Mask, entry.Scan.Classes)) {
                 var s = CSharpScanner.UnqualifiedTypeName(dep);
                 if (!IsFrameworkOrRequestType(s, []) &&
                     ((s.Length > 1 && s[0] == 'I' && char.IsUpper(s[1])) || context.DbContextBySimpleCandidate.ContainsKey(s) ||

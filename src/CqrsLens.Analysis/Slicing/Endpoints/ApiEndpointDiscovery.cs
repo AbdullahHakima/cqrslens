@@ -600,8 +600,9 @@ internal static partial class ApiEndpointDiscovery {
         foreach (var item in parsedFiles) filesByPath.TryAdd(item.File.Path, item);
         var handledCodeBehind = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(result.RootPath) && Directory.Exists(result.RootPath)) {
-            foreach (var razorPath in ProjectFileDiscovery.FindRazorFiles(result.RootPath)) {
-                if (!IsIncludedPath(pathFilter, result.RootPath, razorPath) || TryReadMarkupFile(razorPath) is not { } markup) continue;
+            var files = ScanFiles.For(result);
+            foreach (var razorPath in files.RazorFiles()) {
+                if (!IsIncludedPath(pathFilter, result.RootPath, razorPath) || files.ReadMarkup(razorPath) is not { } markup) continue;
                 var routes = FindPageRoutes(markup).Where(r => r.Length > 1 || r == "/").ToList();
                 if (routes.Count == 0) continue;
                 var cbPath = razorPath + ".cs";

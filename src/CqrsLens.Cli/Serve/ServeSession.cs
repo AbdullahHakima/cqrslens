@@ -17,7 +17,8 @@ internal sealed class ServeSession : IDisposable {
     /// <summary>Options that start another process-level mode or only print, which make no sense inside a run.</summary>
     private static readonly HashSet<string> RejectedRunArguments = new(StringComparer.Ordinal) { "--mcp", "--serve", "--help", "-h", "--version" };
 
-    internal delegate int Executor(string[] args, TextWriter stdout, TextWriter stderr, CancellationToken cancellationToken);
+    /// <param name="overlays">Unsaved editor buffers sent with the run (path → text); empty when none.</param>
+    internal delegate int Executor(string[] args, IReadOnlyDictionary<string, string> overlays, TextWriter stdout, TextWriter stderr, CancellationToken cancellationToken);
 
     private readonly TextWriter _protocol;
     private readonly TextWriter _log;
@@ -30,7 +31,7 @@ internal sealed class ServeSession : IDisposable {
     public ServeSession(TextWriter protocol, TextWriter log, Executor? execute = null) {
         _protocol = protocol;
         _log = log;
-        _execute = execute ?? CliRunner.Run;
+        _execute = execute ?? ((args, overlays, stdout, stderr, token) => CliRunner.Run(args, stdout, stderr, overlays, token));
     }
 
     public bool ShutdownRequested { get; private set; }
@@ -52,6 +53,8 @@ internal sealed class ServeSession : IDisposable {
                 if (id is not null) WriteResult(id, new JsonObject {
                     ["protocol"] = ProtocolVersion, ["version"] = ToolInfo.Version,
                     ["methods"] = new JsonArray("initialize", "run", "$/cancelRequest", "shutdown"),
+                    // Additive to protocol 1: `run` accepts params.overlays.
+                    ["capabilities"] = new JsonObject { ["overlays"] = true },
                 });
                 break;
             case "$/cancelRequest":
@@ -78,6 +81,14 @@ internal sealed class ServeSession : IDisposable {
             return;
         }
         var args = rawArgs.Select(a => a!.GetValue<string>()).ToArray();
+        var overlays = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (parameters["overlays"] is { } rawOverlays) {
+            if (rawOverlays is not JsonObject overlayObject || overlayObject.Any(kv => kv.Value is not JsonValue v || !v.TryGetValue<string>(out _))) {
+                WriteError(id, InvalidParams, "run params.overlays must be an object of absolute file path -> buffer text.");
+                return;
+            }
+            foreach (var (path, text) in overlayObject) overlays[path] = text!.GetValue<string>();
+        }
         if (args.FirstOrDefault(RejectedRunArguments.Contains) is { } rejected) {
             WriteError(id, InvalidParams, $"'{rejected}' cannot be used inside a run.");
             return;
@@ -92,7 +103,7 @@ internal sealed class ServeSession : IDisposable {
         Task? task = null;
         task = Task.Run(async () => {
             try {
-                await ExecuteRun(id, args, cts.Token).ConfigureAwait(false);
+                await ExecuteRun(id, args, overlays, cts.Token).ConfigureAwait(false);
             } finally {
                 _pending.TryRemove(key, out _);
                 cts.Dispose();
@@ -103,7 +114,7 @@ internal sealed class ServeSession : IDisposable {
         if (task.IsCompleted) _inFlight.TryRemove(task, out _);
     }
 
-    private async Task ExecuteRun(JsonNode id, string[] args, CancellationToken token) {
+    private async Task ExecuteRun(JsonNode id, string[] args, IReadOnlyDictionary<string, string> overlays, CancellationToken token) {
         try {
             await _runGate.WaitAsync(token).ConfigureAwait(false);
         } catch (OperationCanceledException) {
@@ -114,7 +125,7 @@ internal sealed class ServeSession : IDisposable {
             var watch = Stopwatch.StartNew();
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
-            var exitCode = _execute(args, stdout, stderr, token);
+            var exitCode = _execute(args, overlays, stdout, stderr, token);
             WriteResult(id, new JsonObject {
                 ["exitCode"] = exitCode, ["stdout"] = stdout.ToString(), ["stderr"] = stderr.ToString(), ["elapsedMs"] = watch.ElapsedMilliseconds,
             });

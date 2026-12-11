@@ -2,7 +2,7 @@
   "name": "noctua-vscode",
   "displayName": "Noctua (CqrsLens)",
   "description": "CQRS slice map, architecture checks, failure paths and metrics for .NET solutions, from the cqrslens CLI. No build needed.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "cqrslens",
   "private": true,
   "license": "MIT",
@@ -168,13 +168,24 @@
         "noctua.rescanOnSave": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "After a first scan, rescan when a scanned input (`.cs`, `.csproj`, `.props`, `.targets`, solution files, `.cqrslens.json`) under the scanned root is saved. Only saved files are scanned."
+          "markdownDescription": "After a first scan, rescan when a scanned input (`.cs`, `.csproj`, `.props`, `.targets`, solution files, `.cqrslens.json`) under the scanned root is saved."
         },
         "noctua.rescanOnSaveDelayMs": {
           "type": "number",
           "default": 600,
           "minimum": 0,
           "markdownDescription": "Wait this long after the last save before rescanning, so a burst of saves causes one scan."
+        },
+        "noctua.rescanOnChange": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "After a first scan, rescan while you edit a `.cs` file under the scanned root, without saving. Scans always see unsaved `.cs` buffers (overlaid on the files on disk); this setting only controls whether typing triggers a rescan. Needs cqrslens with `--overlays` (otherwise the saved files are scanned)."
+        },
+        "noctua.rescanOnChangeDelayMs": {
+          "type": "number",
+          "default": 1500,
+          "minimum": 0,
+          "markdownDescription": "Wait this long after the last edit before rescanning, so typing causes one scan per pause."
         }
       }
     }

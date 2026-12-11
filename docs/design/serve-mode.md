@@ -39,9 +39,12 @@ Line-delimited JSON-RPC 2.0 over stdin/stdout: one JSON object per line, UTF-8.
 | Method | Params | Result |
 |---|---|---|
 | `initialize` | none | `{ "protocol": 1, "version": "<tool version>", "methods": [...] }` |
-| `run` | `{ "args": ["<path>", "--format", "json", "-o", "<file>", ...] }` | `{ "exitCode", "stdout", "stderr", "elapsedMs" }` |
+| `run` | `{ "args": ["<path>", "--format", "json", "-o", "<file>", ...], "overlays"?: { "<abs path>": "<buffer text>" } }` | `{ "exitCode", "stdout", "stderr", "elapsedMs" }` |
 | `$/cancelRequest` | `{ "id": <request id> }` | notification; the cancelled request answers with error `-32800` |
 | `shutdown` | none | `null`; the process then exits. It also exits when stdin closes. |
+
+`initialize` also returns `capabilities: { "overlays": true }` (added in P6, additive to protocol 1): `run` then accepts unsaved
+editor buffers, see [unsaved-buffers.md](unsaved-buffers.md).
 
 `run` takes exactly the arguments a one-shot invocation takes and executes them through `CliRunner.Run` with captured writers.
 That makes parity with the one-shot path true by construction: the same parser, the same commands, the same report writers. Only

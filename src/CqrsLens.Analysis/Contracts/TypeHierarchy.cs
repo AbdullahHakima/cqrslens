@@ -47,6 +47,10 @@ internal sealed class TypeHierarchy {
         if (decl is not null) return CSharpScanner.TypeIdentity(decl.FullName, decl.TypeParameters.Count);
         return ambiguousCandidates.Count > 0 ? null : CSharpScanner.SimpleName(name);
     }
+    /// <summary>The interface declaration a reference resolves to from the given scope, or null (ambiguous candidates in <paramref name="ambiguousCandidates"/>).</summary>
+    public CSharpScanner.InterfaceDecl? TryResolveInterface(string name, string currentNamespace, IReadOnlyList<UsingDirective> usings,
+        IReadOnlyList<string> containingTypes, int arity, out IReadOnlyList<string> ambiguousCandidates)
+        => ResolveInterfaceDecl(name, currentNamespace, usings, containingTypes, arity, out ambiguousCandidates);
     public CSharpScanner.ClassDecl? TryResolveClass(string name, string currentNamespace, IReadOnlyList<UsingDirective> usings,
         IReadOnlyList<string> containingTypes, int arity, out IReadOnlyList<string> ambiguousCandidates)
         => ResolveClassDecl(name, currentNamespace, usings, containingTypes, arity, out ambiguousCandidates);

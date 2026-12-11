@@ -6,6 +6,7 @@ import { CliNotFoundError, impactArgs, resolveCli, sliceTraceArgs, type Analysis
 import { createBackend, type CliBackend, type ServerMode } from './cli/backend';
 import { CliCancelledError } from './cli/runner';
 import { locationRootFor } from './cli/target';
+import { collectOverlays, isOverlayCandidate, type SourceOverlays } from './cli/overlays';
 import { Debouncer, isRescanTrigger } from './rescanTrigger';
 import type { SourceLocation } from './model/report';
 import type { SliceNode } from './model/sliceTree';
@@ -39,6 +40,8 @@ interface Settings {
   readonly serverMode: ServerMode;
   readonly rescanOnSave: boolean;
   readonly rescanOnSaveDelayMs: number;
+  readonly rescanOnChange: boolean;
+  readonly rescanOnChangeDelayMs: number;
 }
 
 function workspaceRoot(): string | undefined {
@@ -62,6 +65,8 @@ function readSettings(): Settings {
     serverMode: config.get<string>('serverMode') === 'off' ? 'off' : 'auto',
     rescanOnSave: config.get<boolean>('rescanOnSave') ?? true,
     rescanOnSaveDelayMs: Math.max(0, config.get<number>('rescanOnSaveDelayMs') ?? 600),
+    rescanOnChange: config.get<boolean>('rescanOnChange') ?? true,
+    rescanOnChangeDelayMs: Math.max(0, config.get<number>('rescanOnChangeDelayMs') ?? 1500),
   };
 }
 
@@ -78,6 +83,9 @@ class Controller implements vscode.Disposable {
   private backend: { readonly key: string; readonly instance: CliBackend } | undefined;
   private scans = 0;
   private readonly saveRescan = new Debouncer(() => readSettings().rescanOnSaveDelayMs, () => void this.rescanLatest());
+  private readonly changeRescan = new Debouncer(() => readSettings().rescanOnChangeDelayMs, () => void this.rescanLatest());
+  /** Paths whose unsaved buffers the last scan used; closing one without saving must rescan from disk. */
+  private overlaidPaths = new Set<string>();
 
   register(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
@@ -91,6 +99,8 @@ class Controller implements vscode.Disposable {
       vscode.commands.registerCommand('noctua.showImpact', (arg?: SliceNode | string) => this.showImpact(arg)),
       vscode.commands.registerCommand('noctua.openLocation', (root: string, location: SourceLocation) => openLocation(root, location)),
       vscode.workspace.onDidSaveTextDocument((document) => this.onSaved(document)),
+      vscode.workspace.onDidChangeTextDocument((event) => this.onChanged(event)),
+      vscode.workspace.onDidCloseTextDocument((document) => this.onClosed(document)),
     );
   }
 
@@ -147,13 +157,34 @@ class Controller implements vscode.Disposable {
     if (!settings.rescanOnSave) return;
     const target = this.target(settings);
     if (target === undefined || !isRescanTrigger(document.uri.fsPath, locationRootFor(target))) return;
+    // The save covers any pending edit rescan.
+    this.changeRescan.cancel();
     this.saveRescan.schedule();
   }
 
-  /** Latest state wins: a save during a scan cancels it and scans again. */
+  /** Rescan as the user types (debounced): only after a first scan, only for `.cs` buffers under the scanned root. Reverts count too. */
+  private onChanged(event: vscode.TextDocumentChangeEvent): void {
+    const document = event.document;
+    if (event.contentChanges.length === 0 || document.uri.scheme !== 'file' || this.stateValue.kind === 'idle') return;
+    const settings = readSettings();
+    if (!settings.rescanOnChange) return;
+    const target = this.target(settings);
+    if (target === undefined || !isOverlayCandidate(document.uri.fsPath, locationRootFor(target))) return;
+    if (this.saveRescan.pending) return;
+    this.changeRescan.schedule();
+  }
+
+  /** A buffer the last scan used was closed without saving: the views must fall back to the disk content. */
+  private onClosed(document: vscode.TextDocument): void {
+    if (document.uri.scheme !== 'file' || !this.overlaidPaths.has(document.uri.fsPath)) return;
+    if (!readSettings().rescanOnChange) return;
+    this.changeRescan.schedule();
+  }
+
+  /** Latest state wins: a save or edit during a scan cancels it and scans again. */
   private async rescanLatest(): Promise<void> {
     if (this.current !== undefined) {
-      this.log('A file was saved during the scan; restarting it.');
+      this.log('A file changed during the scan; restarting it.');
       this.cancel();
       await this.current;
     }
@@ -181,7 +212,10 @@ class Controller implements vscode.Disposable {
     this.setState({ kind: 'scanning', target });
     try {
       const { backend, display } = this.cliBackend(settings);
+      const overlays = this.overlays(target);
+      this.overlaidPaths = new Set(Object.keys(overlays ?? {}));
       const result = await runScan({
+        overlays,
         run: (args, options) => backend.run(args, options),
         display,
         target,
@@ -201,6 +235,12 @@ class Controller implements vscode.Disposable {
       this.scans++;
     }
     return this.stateValue;
+  }
+
+  /** The unsaved `.cs` buffers under the scanned root (docs/design/unsaved-buffers.md). */
+  private overlays(target: string): SourceOverlays | undefined {
+    const documents = vscode.workspace.textDocuments.map((d) => ({ scheme: d.uri.scheme, fsPath: d.uri.fsPath, isDirty: d.isDirty, getText: () => d.getText() }));
+    return collectOverlays(documents, locationRootFor(target));
   }
 
   private apply(result: ScanResult): void {
@@ -310,7 +350,7 @@ class Controller implements vscode.Disposable {
         async (_progress, token) => {
           const controller = new AbortController();
           token.onCancellationRequested(() => controller.abort());
-          await backend.run(args, { signal: controller.signal, timeoutMs: settings.timeoutMs });
+          await backend.run(args, { signal: controller.signal, timeoutMs: settings.timeoutMs, overlays: this.overlays(target) });
         },
       );
       await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(out));
@@ -322,6 +362,7 @@ class Controller implements vscode.Disposable {
 
   dispose(): void {
     this.saveRescan.cancel();
+    this.changeRescan.cancel();
     this.running?.abort();
     this.backend?.instance.dispose();
     this.tree.dispose();

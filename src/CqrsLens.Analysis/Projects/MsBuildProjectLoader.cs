@@ -6,7 +6,17 @@ namespace CqrsLens;
 internal static class MsBuildProjectLoader {
     private static readonly char[] ItemSeparators = [';'];
     private static readonly char[] ConstantSeparators = [';', ','];
-    internal static List<ProjectInfo> Load(string root) {
+    internal static List<ProjectInfo> Load(string root) => Load(root, inputs: null);
+
+    /// <summary>What an evaluation read: every MSBuild file, and every build-file probe with its outcome.</summary>
+    internal sealed class EvaluationInputs {
+        public HashSet<string> Files { get; } = new(PathComparer.Ordinal);
+        public HashSet<(string Directory, string FileName, string? Found)> Probes { get; } = new();
+    }
+
+    /// <param name="inputs">When set, receives every file the evaluation reads and every build-file probe, so a later scan can tell
+    /// whether the evaluation is still current (<see cref="ProjectDiscoveryMemo"/>).</param>
+    internal static List<ProjectInfo> Load(string root, EvaluationInputs? inputs) {
         var files = ProjectFileDiscovery.FindProjectFiles(root);
         var fullRoot = Directory.Exists(root) ? Path.GetFullPath(root) : root;
         var byFullPath = new Dictionary<string, ProjectInfo>(StringComparer.OrdinalIgnoreCase);
@@ -17,16 +27,16 @@ internal static class MsBuildProjectLoader {
             var info = new ProjectInfo { Name = Path.GetFileNameWithoutExtension(file), FilePath = file, DirectoryPath = projectDir, };
             var hierarchyDirs = GetHierarchyDirectories(fullRoot, projectDir);
             foreach (var dir in hierarchyDirs) {
-                if (FindBuildFileCached(dir, "Directory.Build.props", buildFileCache) is { } propsPath)
-                    EvaluateMsBuildFile(propsPath, info, isCsproj: false, docCache);
+                if (FindBuildFileCached(dir, "Directory.Build.props", buildFileCache, inputs) is { } propsPath)
+                    EvaluateMsBuildFile(propsPath, info, isCsproj: false, docCache, inputs);
             }
-            EvaluateMsBuildFile(file, info, isCsproj: true, docCache);
+            EvaluateMsBuildFile(file, info, isCsproj: true, docCache, inputs);
             foreach (var dir in hierarchyDirs) {
-                if (FindBuildFileCached(dir, "Directory.Build.targets", buildFileCache) is { } targetsPath)
-                    EvaluateMsBuildFile(targetsPath, info, isCsproj: false, docCache);
+                if (FindBuildFileCached(dir, "Directory.Build.targets", buildFileCache, inputs) is { } targetsPath)
+                    EvaluateMsBuildFile(targetsPath, info, isCsproj: false, docCache, inputs);
             }
-            if (FindBuildFileCached(projectDir, "packages.config", buildFileCache) is { } packagesConfigPath)
-                EvaluatePackagesConfig(packagesConfigPath, info, docCache);
+            if (FindBuildFileCached(projectDir, "packages.config", buildFileCache, inputs) is { } packagesConfigPath)
+                EvaluatePackagesConfig(packagesConfigPath, info, docCache, inputs);
             info.PackageReferences.Sort(StringComparer.OrdinalIgnoreCase);
             byFullPath[Path.GetFullPath(file)] = info;
         }
@@ -51,21 +61,24 @@ internal static class MsBuildProjectLoader {
         dirs.Reverse();
         return dirs;
     }
-    private static string? FindBuildFileCached(string directory, string fileName, Dictionary<(string Dir, string FileName), string?> cache) {
+    private static string? FindBuildFileCached(string directory, string fileName, Dictionary<(string Dir, string FileName), string?> cache,
+        EvaluationInputs? inputs) {
         var key = (directory, fileName);
         if (cache.TryGetValue(key, out var cached)) return cached;
         var resolved = FindBuildFile(directory, fileName);
         cache[key] = resolved;
+        inputs?.Probes.Add((directory, fileName, resolved));
         return resolved;
     }
-    private static string? FindBuildFile(string directory, string fileName) {
+    internal static string? FindBuildFile(string directory, string fileName) {
         try {
             var candidate = Path.Combine(directory, fileName);
             if (File.Exists(candidate)) return candidate;
             return Directory.EnumerateFiles(directory).FirstOrDefault(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase));
         } catch { return null; }
     }
-    private static XDocument? LoadDocumentCached(string xmlPath, Dictionary<string, XDocument?>? docCache) {
+    private static XDocument? LoadDocumentCached(string xmlPath, Dictionary<string, XDocument?>? docCache, EvaluationInputs? inputs) {
+        inputs?.Files.Add(xmlPath);
         if (docCache is not null && docCache.TryGetValue(xmlPath, out var cached)) return cached;
         XDocument? loaded = null;
         try {
@@ -74,9 +87,10 @@ internal static class MsBuildProjectLoader {
         if (docCache is not null) docCache[xmlPath] = loaded;
         return loaded;
     }
-    private static void EvaluateMsBuildFile(string xmlPath, ProjectInfo info, bool isCsproj, Dictionary<string, XDocument?>? docCache = null) {
+    private static void EvaluateMsBuildFile(string xmlPath, ProjectInfo info, bool isCsproj, Dictionary<string, XDocument?>? docCache,
+        EvaluationInputs? inputs) {
         try {
-            var doc = LoadDocumentCached(xmlPath, docCache);
+            var doc = LoadDocumentCached(xmlPath, docCache, inputs);
             if (doc is null) return;
             var xmlDir = Path.GetDirectoryName(xmlPath) ?? info.DirectoryPath;
             if (isCsproj && doc.Root is { } rootEl) {
@@ -209,9 +223,9 @@ internal static class MsBuildProjectLoader {
             // A malformed MSBuild file should not abort the scan.
         }
     }
-    private static void EvaluatePackagesConfig(string xmlPath, ProjectInfo info, Dictionary<string, XDocument?>? docCache = null) {
+    private static void EvaluatePackagesConfig(string xmlPath, ProjectInfo info, Dictionary<string, XDocument?>? docCache, EvaluationInputs? inputs) {
         try {
-            var doc = LoadDocumentCached(xmlPath, docCache);
+            var doc = LoadDocumentCached(xmlPath, docCache, inputs);
             if (doc is null) return;
             foreach (var el in doc.Descendants()) {
                 if (!string.Equals(el.Name.LocalName, "package", StringComparison.Ordinal)) continue;

@@ -69,7 +69,25 @@ internal static partial class ReceiverTypeMapBuilder {
         }
         return map;
     }
+    /// <summary>Class-level declarations per class, in match order with duplicates: file-local, so kept across scans (docs/design/incremental-rescans.md).</summary>
+    private static readonly FileMemo<CSharpScanner.ClassDecl, (string Type, string Name)[]> ClassLevelDeclarations = new();
+
+    /// <summary>Constructor parameters (primary and explicit) per class, in emission order: file-local, so kept across scans.</summary>
+    private static readonly FileMemo<CSharpScanner.ClassDecl, (string Type, string? Name)[]> ConstructorParameters = new();
+
+    /// <summary>Adds the class's field and property declarations (type, name) to <paramref name="target"/>, skipping pairs already in it.
+    /// <paramref name="code"/>, <paramref name="mask"/> and <paramref name="classes"/> must be the class's own file.</summary>
     internal static void CollectClassLevelDeclarations(CSharpScanner.ClassDecl decl, string code, SourceMask mask,
+        List<CSharpScanner.ClassDecl> classes, List<(string Type, string Name)> target) {
+        foreach (var pair in ClassLevelDeclarations.Get(decl, d => {
+                     var found = new List<(string Type, string Name)>();
+                     FindClassLevelDeclarations(d, code, mask, classes, found);
+                     return found.ToArray();
+                 }))
+            if (!target.Contains(pair)) target.Add(pair);
+    }
+
+    private static void FindClassLevelDeclarations(CSharpScanner.ClassDecl decl, string code, SourceMask mask,
         List<CSharpScanner.ClassDecl> classes, List<(string Type, string Name)> target) {
         if (decl.BodySpan.End <= decl.BodySpan.Start) return;
         var limit = Math.Min(code.Length, decl.BodySpan.End);
@@ -99,7 +117,7 @@ internal static partial class ReceiverTypeMapBuilder {
             if (NonTypeWords.Contains(rawType) || !ReferenceEquals(DeepSliceSyntax.InnermostClass(classes, abs), decl)) continue;
             var name = m.Groups["name"].Value.TrimStart('@');
             var normalized = CompactWhitespace(rawType);
-            if (normalized.Length > 0 && name.Length > 0 && !target.Contains((normalized, name))) target.Add((normalized, name));
+            if (normalized.Length > 0 && name.Length > 0) target.Add((normalized, name));
         }
     }
     private static string? InferInitializerType(string initializer, Dictionary<string, string> receiverTypes, Dictionary<string, string> dbSetsByProperty,
@@ -172,6 +190,16 @@ internal static partial class ReceiverTypeMapBuilder {
             if (!string.IsNullOrEmpty(name) && !target.Contains((type, name))) target.Add((type, name));
         });
     private static void ExtractCore(CSharpScanner.ClassDecl decl, string code, SourceMask mask,
+        List<CSharpScanner.ClassDecl> classes, Action<string, string?> onParam) {
+        foreach (var (type, name) in ConstructorParameters.Get(decl, d => {
+                     var found = new List<(string Type, string? Name)>();
+                     FindConstructorParameters(d, code, mask, classes, (type, name) => found.Add((type, name)));
+                     return found.ToArray();
+                 }))
+            onParam(type, name);
+    }
+
+    private static void FindConstructorParameters(CSharpScanner.ClassDecl decl, string code, SourceMask mask,
         List<CSharpScanner.ClassDecl> classes, Action<string, string?> onParam) {
         if (!string.IsNullOrWhiteSpace(decl.PrimaryConstructorParameters)) {
             foreach (var raw in CSharpScanner.SplitTopLevel(decl.PrimaryConstructorParameters)) {

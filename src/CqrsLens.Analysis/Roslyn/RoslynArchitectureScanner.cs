@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace CqrsLens;
 
 /// <summary>Roslyn backend for shape discovery (orbiting compilation, symbol facts, CQRS/EF shape reading and unbound-contract diagnostics) before handing off to <see cref="EfCoreRoslynModelBuilder"/>.</summary>
-internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
+internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
     private static readonly ConditionalWeakTable<AnalysisResult, HashSet<string>> SeenBehaviors = new();
     private static readonly HashSet<string> ContractNames = new(StringComparer.Ordinal) {
         "IRequest", "IAsyncRequest", "IRequestHandler", "IAsyncRequestHandler", "RequestHandler", "AsyncRequestHandler",
@@ -25,6 +25,7 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         List<(SourceFile File, SyntaxTree Tree)>? parsed = null;
         Dictionary<string, List<(SourceFile File, SyntaxTree Tree)>>? parsedByProject = null;
         Compilation? compilation = null;
+        FactSession? facts = null;
         foreach (var project in allFiles.GroupBy(f => f.ProjectName ?? "", StringComparer.OrdinalIgnoreCase)) {
             var ownFiles = project.ToList();
             var projectLabel = string.IsNullOrEmpty(project.Key) ? "(no project)" : project.Key;
@@ -35,9 +36,10 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
                         .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
                 }
                 compilation ??= RoslynCompilationBuilder.CreateCompilation(parsed.Select(p => p.Tree));
+                facts ??= FactSession.Begin(result.RootPath, parsed, compilation, scansByPath, markers, handlerMarkers, handlerRoots);
                 var projectParsed = parsedByProject is not null && parsedByProject.TryGetValue(project.Key, out var list) ? list
                     : new List<(SourceFile File, SyntaxTree Tree)>();
-                ScanProject(projectParsed, compilation, scansByPath, hierarchy, markers, handlerMarkers, handlerRoots, result, projectLabel);
+                ScanProject(projectParsed, compilation, facts, scansByPath, hierarchy, markers, handlerMarkers, handlerRoots, result, projectLabel);
             } catch (Exception ex) {
                 foreach (var file in ownFiles) result.RecordSkippedFile(file.Path);
                 result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.RoslynScanFailureCode,
@@ -45,6 +47,7 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
                     ownFiles.Count > 0 ? SourceLocation.FromLine(ownFiles[0].Path, result.RootPath, 1, 1) : null, projectLabel));
             }
         }
+        facts?.Commit();
         if (compilation is not null) RoslynSemanticContext.Set(result, compilation);
         if (compilation is not null && parsed is not null && result.DbContexts.Count > 0) {
             var masks = new Dictionary<string, SourceMask>(PathComparer.Ordinal);
@@ -52,27 +55,24 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
             EfCoreRoslynModelBuilder.Build(compilation, parsed, ordered, hierarchy, result, masks);
         }
     }
+
+    /// <summary>
+    /// Scans one project: every file's facts are computed (or reused, see <see cref="FactSession"/>) before anything is added, then the
+    /// project's unbound-contract warning is recorded and each file's facts are applied in order. That is the order the scan always
+    /// used, so de-duplication against shapes already in the result sees the same state.
+    /// </summary>
     private static void ScanProject(IReadOnlyList<(SourceFile File, SyntaxTree Tree)> projectParsed,
-        Compilation compilation, IReadOnlyDictionary<string, CSharpScanner.FileScan> scansByPath, TypeHierarchy hierarchy, IReadOnlySet<string> markers,
-        IReadOnlySet<string> handlerMarkers, IReadOnlySet<string> handlerRoots, AnalysisResult result, string projectLabel) {
-        SemanticModel? GetModel(ref SemanticModel? slot, SyntaxTree tree) => slot ??= compilation.GetSemanticModel(tree, ignoreAccessibility: true);
+        Compilation compilation, FactSession facts, IReadOnlyDictionary<string, CSharpScanner.FileScan> scansByPath, TypeHierarchy hierarchy,
+        IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers, IReadOnlySet<string> handlerRoots, AnalysisResult result, string projectLabel) {
         var unresolved = new SortedSet<string>(StringComparer.Ordinal);
         SourceLocation? firstUnresolvedLoc = null;
-        var projectTrees = new (SourceFile File, SyntaxTree Tree, SemanticModel? Model)[projectParsed.Count];
+        var fileFacts = new FileFacts[projectParsed.Count];
         for (var i = 0; i < projectParsed.Count; i++) {
             var (file, tree) = projectParsed[i];
-            SemanticModel? model = null;
-            if (MayContainContractIdentifier(file.Code)) {
-                foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>()) {
-                    var text = name.Identifier.ValueText;
-                    if (!ContractNames.Contains(text)) continue;
-                    var info = GetModel(ref model, tree).GetSymbolInfo(name);
-                    if (info.Symbol is not null || info.CandidateSymbols.Length != 0) continue;
-                    unresolved.Add(text);
-                    firstUnresolvedLoc ??= LocationOf(name.GetLocation(), result.RootPath);
-                }
-            }
-            projectTrees[i] = (file, tree, model);
+            scansByPath.TryGetValue(file.Path, out var fileScan);
+            fileFacts[i] = facts.Get(tree, () => ComputeFileFacts(compilation, tree, file, fileScan, hierarchy, markers, handlerMarkers, result.RootPath));
+            unresolved.UnionWith(fileFacts[i].Unresolved);
+            firstUnresolvedLoc ??= fileFacts[i].FirstUnresolved;
         }
         // Loose files outside every project (dotnet-new templates, scripts) are never compiled, so a binding failure there is noise.
         var looseFiles = projectLabel == "(no project)" && result.Projects.Count > 0;
@@ -81,65 +81,96 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
                 AnalysisDiagnosticSeverity.Warning, $"Roslyn could not bind {string.Join(", ", unresolved)} in project `{projectLabel}`. " +
                 "Add the package/using or use text mode for a fallback scan.", firstUnresolvedLoc, projectLabel));
         }
-        for (var i = 0; i < projectTrees.Length; i++) {
-            var (file, tree, cachedModel) = projectTrees[i];
-            try {
-                scansByPath.TryGetValue(file.Path, out var fileScan);
-                ProcessTree(compilation, cachedModel, tree, file, fileScan, hierarchy, markers, handlerMarkers, handlerRoots, result);
-            } catch (Exception ex) {
+        for (var i = 0; i < projectParsed.Count; i++) {
+            var file = projectParsed[i].File;
+            scansByPath.TryGetValue(file.Path, out var fileScan);
+            var current = fileFacts[i];
+            foreach (var fact in current.Facts) ApplyFact(fact, file, fileScan, hierarchy, markers, handlerRoots, result);
+            if (current.Error is not null) {
                 result.RecordSkippedFile(file.Path);
                 result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.RoslynScanFailureCode,
-                    AnalysisDiagnosticSeverity.Error, $"Roslyn could not scan `{file.Path}`: {ex.Message}",
+                    AnalysisDiagnosticSeverity.Error, $"Roslyn could not scan `{file.Path}`: {current.Error}",
                     SourceLocation.FromLine(file.Path, result.RootPath, 1, 1), file.ProjectName));
             }
         }
     }
+
+    /// <summary>
+    /// Everything the scan reads from one file through the semantic model, as plain data and without touching the result: the contract
+    /// names that do not bind, and the shapes its type declarations would add. An exception in the binding pass propagates (the
+    /// project fails, as before); one while reading shapes keeps the facts found so far and records the error.
+    /// </summary>
+    private static FileFacts ComputeFileFacts(Compilation compilation, SyntaxTree tree, SourceFile file, CSharpScanner.FileScan? fileScan,
+        TypeHierarchy hierarchy, IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers, string rootPath) {
+        SemanticModel? model = null;
+        SemanticModel Model() => model ??= compilation.GetSemanticModel(tree, ignoreAccessibility: true);
+        var unresolved = new List<string>();
+        SourceLocation? firstUnresolved = null;
+        if (MayContainContractIdentifier(file.Code)) {
+            foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>()) {
+                var text = name.Identifier.ValueText;
+                if (!ContractNames.Contains(text)) continue;
+                var info = Model().GetSymbolInfo(name);
+                if (info.Symbol is not null || info.CandidateSymbols.Length != 0) continue;
+                unresolved.Add(text);
+                firstUnresolved ??= LocationOf(name.GetLocation(), rootPath);
+            }
+        }
+        var facts = new List<ShapeFact>();
+        string? error = null;
+        try {
+            CollectShapeFacts(tree, Model, file, fileScan, hierarchy, markers, handlerMarkers, rootPath, facts);
+        } catch (Exception ex) {
+            error = ex.Message;
+        }
+        return new FileFacts(unresolved.ToArray(), firstUnresolved, facts.ToArray(), error);
+    }
     private static bool MayContainContractIdentifier(string code) => code.Contains("Request", StringComparison.Ordinal) ||
            code.Contains("Validator", StringComparison.Ordinal) || code.Contains("Db", StringComparison.Ordinal) ||
            code.Contains("Behavior", StringComparison.Ordinal);
-    private static void ProcessTree(Compilation compilation, SemanticModel? model, SyntaxTree tree,
-        SourceFile file, CSharpScanner.FileScan? fileScan, TypeHierarchy hierarchy, IReadOnlySet<string> markers,
-        IReadOnlySet<string> handlerMarkers, IReadOnlySet<string> handlerRoots, AnalysisResult result) {
+    private static void CollectShapeFacts(SyntaxTree tree, Func<SemanticModel> getModel, SourceFile file, CSharpScanner.FileScan? fileScan,
+        TypeHierarchy hierarchy, IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers, string rootPath, List<ShapeFact> facts) {
         var declarations = tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().Where(d => d is not InterfaceDeclarationSyntax).ToList();
         if (declarations.Count == 0) return;
-        model ??= compilation.GetSemanticModel(tree, ignoreAccessibility: true);
+        var model = getModel();
         foreach (var declaration in declarations) {
             if (model.GetDeclaredSymbol(declaration) is not INamedTypeSymbol symbol) continue;
             var ns = NamespaceOf(symbol);
             var containingTypes = ContainingTypeNames(symbol);
-            var classDecl = fileScan?.Classes.FirstOrDefault(c => c.Name == symbol.Name &&
-                c.Namespace == ns && c.TypeParameters.Count == symbol.TypeParameters.Length && c.ContainingTypes.SequenceEqual(containingTypes));
+            var classDecl = FindClassDecl(fileScan, symbol.Name, ns, symbol.TypeParameters.Length, containingTypes);
             var usings = classDecl?.Usings ?? fileScan?.Usings;
             var interfaces = ImplementedInterfaces(symbol, declaration, model).ToList();
             if (!symbol.IsAbstract) {
-                AddRequest(symbol, declaration, model, classDecl, file.ProjectName, markers, hierarchy, result, interfaces);
-                AddHandlers(symbol, declaration, model, usings, file.ProjectName, handlerMarkers, hierarchy, result, interfaces);
-                AddNotification(symbol, declaration, model, classDecl, file.ProjectName, hierarchy, result, interfaces);
-                AddNotificationHandlers(symbol, declaration, model, usings, file.ProjectName, hierarchy, result, interfaces);
-                AddValidators(symbol, declaration, model, usings, file.ProjectName, result, hierarchy, interfaces);
-                AddBehavior(symbol, declaration, model, file.ProjectName, result, hierarchy, interfaces);
-                AddDbContext(symbol, declaration, file.ProjectName, result);
+                AddRequest(symbol, declaration, model, classDecl, file.ProjectName, markers, hierarchy, rootPath, interfaces, facts);
+                AddHandlers(symbol, declaration, model, usings, file.ProjectName, handlerMarkers, hierarchy, rootPath, interfaces, facts);
+                AddNotification(symbol, declaration, model, classDecl, file.ProjectName, hierarchy, rootPath, interfaces, facts);
+                AddNotificationHandlers(symbol, declaration, model, usings, file.ProjectName, hierarchy, rootPath, interfaces, facts);
+                AddValidators(symbol, declaration, model, usings, file.ProjectName, rootPath, hierarchy, interfaces, facts);
+                AddBehavior(symbol, declaration, model, file.ProjectName, rootPath, hierarchy, interfaces, facts);
+                AddDbContext(symbol, declaration, file.ProjectName, rootPath, facts);
             }
             if (!symbol.IsAbstract && classDecl is not null &&
                 HasErrorBaseType(symbol, declaration, model) && !HasUnresolvedBuiltInContract(declaration, model)) {
-                RecordUnboundContractDiagnostics(file, classDecl, hierarchy, markers, handlerRoots, result);
+                facts.Add(new UnboundCheckFact(symbol.Name, ns, symbol.TypeParameters.Length, containingTypes.ToArray()));
             }
         }
     }
+    private static CSharpScanner.ClassDecl? FindClassDecl(CSharpScanner.FileScan? fileScan, string name, string ns, int typeParameters,
+        IReadOnlyList<string> containingTypes) =>
+        fileScan?.Classes.FirstOrDefault(c => c.Name == name && c.Namespace == ns && c.TypeParameters.Count == typeParameters &&
+                                              c.ContainingTypes.SequenceEqual(containingTypes));
     private static void AddRequest(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, SemanticModel model,
         CSharpScanner.ClassDecl? classDecl, string? projectName, IReadOnlySet<string> markers,
-        TypeHierarchy hierarchy, AnalysisResult result, IReadOnlyList<INamedTypeSymbol> interfaces) {
+        TypeHierarchy hierarchy, string rootPath, IReadOnlyList<INamedTypeSymbol> interfaces, List<ShapeFact> facts) {
         var reqIface = interfaces.FirstOrDefault(i => i.Name is "IRequest" or "IAsyncRequest" && i.TypeArguments.Length > 0)
                        ?? interfaces.FirstOrDefault(i => i.Name is "IRequest" or "IAsyncRequest");
         var markerIface = interfaces.FirstOrDefault(i => markers.Contains(i.Name));
         var externalMarker = (reqIface is null && markerIface is null) ? FindUnboundMarker(declaration, model, classDecl, hierarchy, n => markers.Contains(n))
             : null;
         if (reqIface is null && markerIface is null && externalMarker is null) return;
-        if (symbol.TypeParameters.Length > 0) { result.NonConcreteRequestNames.Add(symbol.Name); return; }
+        if (symbol.TypeParameters.Length > 0) { facts.Add(new NonConcreteRequestFact(symbol.Name)); return; }
         var ns = NamespaceOf(symbol);
         var containing = ContainingTypeNames(symbol);
-        if (result.Requests.Any(r => r.Name == symbol.Name && r.ProjectName == projectName && r.Namespace == ns && r.ContainingTypes.SequenceEqual(containing)))
-            return;
         var effectiveMarker = markerIface ?? externalMarker;
         var viaMarker = effectiveMarker?.Name;
         if (viaMarker is null && reqIface is not null) {
@@ -151,19 +182,17 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         var response = reqIface?.TypeArguments.FirstOrDefault() ?? (effectiveMarker is { TypeArguments.Length: > 0 } ? effectiveMarker.TypeArguments[0] : null)
                        ?? interfaces.FirstOrDefault(i => i.TypeArguments.Length > 0 &&
                                                          (markers.Contains(i.Name) || AllBaseInterfaces(i).Any(x => markers.Contains(x.Name))))?.TypeArguments[0];
-        var request = new CqrsRequest {
-            Name = symbol.Name, Namespace = ns, ResponseType = response is null ? null : DisplayType(response), ProjectName = projectName,
-            ViaMarker = viaMarker, Location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath),
-        };
-        request.ContainingTypes.AddRange(containing);
-        if (viaMarker is not null && !request.Name.EndsWith("Command", StringComparison.Ordinal) && !request.Name.EndsWith("Query", StringComparison.Ordinal)) {
-            request.Kind = MarkerResolver.ClassifyMarkerRequest(request.Name, interfaces.Select(i => i.Name).Concat(BaseTypes(symbol).Select(b => b.Name))
+        string? kind = null;
+        if (viaMarker is not null && !symbol.Name.EndsWith("Command", StringComparison.Ordinal) && !symbol.Name.EndsWith("Query", StringComparison.Ordinal)) {
+            kind = MarkerResolver.ClassifyMarkerRequest(symbol.Name, interfaces.Select(i => i.Name).Concat(BaseTypes(symbol).Select(b => b.Name))
                     .Concat(effectiveMarker is null ? [] : [effectiveMarker.Name]));
         }
-        result.Requests.Add(request);
+        facts.Add(new RequestFact(symbol.Name, ns, containing.ToArray(), response is null ? null : DisplayType(response), projectName, viaMarker,
+            LocationOf(declaration.Identifier.GetLocation(), rootPath), kind));
     }
     private static void AddNotification(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, SemanticModel model,
-        CSharpScanner.ClassDecl? classDecl, string? projectName, TypeHierarchy hierarchy, AnalysisResult result, IReadOnlyList<INamedTypeSymbol> interfaces) {
+        CSharpScanner.ClassDecl? classDecl, string? projectName, TypeHierarchy hierarchy, string rootPath, IReadOnlyList<INamedTypeSymbol> interfaces,
+        List<ShapeFact> facts) {
         var notifIface = interfaces.FirstOrDefault(i => i.Name is "INotification" or "IAsyncNotification" && i.TypeArguments.Length == 0);
         var domIface = interfaces.FirstOrDefault(i => i.Name == "IDomainEvent" && i.TypeArguments.Length == 0);
         var extNotif = (notifIface is null && domIface is null)
@@ -171,8 +200,6 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         if (notifIface is null && domIface is null && extNotif is null) return;
         var ns = NamespaceOf(symbol);
         var containing = ContainingTypeNames(symbol);
-        if (result.Notifications.Any(n => n.Name == symbol.Name && n.ProjectName == projectName && n.Namespace == ns && n.ContainingTypes.SequenceEqual(containing)))
-            return;
         string? viaMarker = null;
         if (domIface is not null) {
             viaMarker = interfaces.FirstOrDefault(i => i.Name is not ("INotification" or "IAsyncNotification") &&
@@ -186,16 +213,11 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
                         ?? BaseTypes(symbol).FirstOrDefault(b => b.Name != "Object" &&
                                                                   AllBaseInterfaces(b).Any(x => x.Name is "INotification" or "IAsyncNotification"))?.Name;
         }
-        var notification = new CqrsNotification {
-            Name = symbol.Name, Namespace = ns, ProjectName = projectName, ViaMarker = viaMarker,
-            Location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath),
-        };
-        notification.ContainingTypes.AddRange(containing);
-        result.Notifications.Add(notification);
+        facts.Add(new NotificationFact(symbol.Name, ns, containing.ToArray(), projectName, viaMarker, LocationOf(declaration.Identifier.GetLocation(), rootPath)));
     }
     private static void AddHandlers(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, SemanticModel model,
         IReadOnlyList<UsingDirective>? usings, string? projectName, IReadOnlySet<string> handlerMarkers,
-        TypeHierarchy hierarchy, AnalysisResult result, IReadOnlyList<INamedTypeSymbol> interfaces) {
+        TypeHierarchy hierarchy, string rootPath, IReadOnlyList<INamedTypeSymbol> interfaces, List<ShapeFact> facts) {
         var targets = new List<ITypeSymbol>();
         targets.AddRange(interfaces.Where(i => (i.Name is "IRequestHandler" or "IAsyncRequestHandler" || handlerMarkers.Contains(i.Name)) && i.TypeArguments.Length >= 1).Select(i => i.TypeArguments[0]));
         targets.AddRange(BaseTypes(symbol).Where(b => (b.Name is "RequestHandler" or "AsyncRequestHandler" || handlerMarkers.Contains(b.Name)) && b.TypeArguments.Length >= 1).Select(b => b.TypeArguments[0]));
@@ -204,19 +226,12 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         foreach (var target in targets) {
             if (target.TypeKind == TypeKind.TypeParameter) continue;
             var (tName, tNs, hint, fullName) = TargetFacts(symbol, target);
-            if (result.Handlers.Any(h => h.FullName == fullName && h.ProjectName == projectName && h.RequestName == tName && h.RequestNamespace == tNs && h.RequestFullNameHint == hint))
-                continue;
-            var handler = new HandlerInfo {
-                Name = symbol.Name, Namespace = NamespaceOf(symbol), RequestName = tName, RequestNamespace = tNs,
-                RequestFullNameHint = hint, ProjectName = projectName, Location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath),
-            };
-            handler.ContainingTypes.AddRange(ContainingTypeNames(symbol));
-            if (usings is not null) CSharpScanner.AddImportedNamespaces(usings, handler.ImportedNamespaces);
-            result.Handlers.Add(handler);
+            facts.Add(new HandlerFact(TargetedFacts(symbol, declaration, usings, projectName, rootPath, fullName), tName, tNs, hint));
         }
     }
     private static void AddNotificationHandlers(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, SemanticModel model,
-        IReadOnlyList<UsingDirective>? usings, string? projectName, TypeHierarchy hierarchy, AnalysisResult result, IReadOnlyList<INamedTypeSymbol> interfaces)
+        IReadOnlyList<UsingDirective>? usings, string? projectName, TypeHierarchy hierarchy, string rootPath, IReadOnlyList<INamedTypeSymbol> interfaces,
+        List<ShapeFact> facts)
     {
         var targets = new List<ITypeSymbol>();
         targets.AddRange(interfaces.Where(i => i.Name is "INotificationHandler" or "IAsyncNotificationHandler" or "IDomainEventHandler" && i.TypeArguments.Length >= 1).Select(i => i.TypeArguments[0]));
@@ -226,19 +241,12 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         foreach (var target in targets) {
             if (target.TypeKind == TypeKind.TypeParameter) continue;
             var (tName, tNs, hint, fullName) = TargetFacts(symbol, target);
-            if (result.NotificationHandlers.Any(h => h.FullName == fullName && h.ProjectName == projectName && h.NotificationName == tName && h.NotificationNamespace == tNs && h.NotificationFullNameHint == hint))
-                continue;
-            var handler = new NotificationHandlerInfo {
-                Name = symbol.Name, Namespace = NamespaceOf(symbol), NotificationName = tName, NotificationNamespace = tNs,
-                NotificationFullNameHint = hint, ProjectName = projectName, Location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath),
-            };
-            handler.ContainingTypes.AddRange(ContainingTypeNames(symbol));
-            if (usings is not null) CSharpScanner.AddImportedNamespaces(usings, handler.ImportedNamespaces);
-            result.NotificationHandlers.Add(handler);
+            facts.Add(new NotificationHandlerFact(TargetedFacts(symbol, declaration, usings, projectName, rootPath, fullName), tName, tNs, hint));
         }
     }
     private static void AddValidators(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, SemanticModel model,
-        IReadOnlyList<UsingDirective>? usings, string? projectName, AnalysisResult result, TypeHierarchy hierarchy, IReadOnlyList<INamedTypeSymbol> interfaces)
+        IReadOnlyList<UsingDirective>? usings, string? projectName, string rootPath, TypeHierarchy hierarchy, IReadOnlyList<INamedTypeSymbol> interfaces,
+        List<ShapeFact> facts)
     {
         var targets = new List<ITypeSymbol>();
         if (FindBaseType(symbol, "AbstractValidator") is { TypeArguments.Length: >= 1 } vBase) targets.Add(vBase.TypeArguments[0]);
@@ -249,29 +257,24 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
         foreach (var target in targets.Where(t => t.TypeKind != TypeKind.TypeParameter)
                      .GroupBy(t => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).Select(g => g.First())) {
             var (tName, tNs, hint, fullName) = TargetFacts(symbol, target);
-            if (result.Validators.Any(v => v.FullName == fullName && v.ProjectName == projectName && v.TargetType == tName && v.TargetNamespace == tNs && v.TargetFullNameHint == hint))
-                continue;
-            var validator = new ValidatorInfo {
-                Name = symbol.Name, Namespace = NamespaceOf(symbol), TargetType = tName, TargetNamespace = tNs,
-                TargetFullNameHint = hint, ProjectName = projectName, Location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath),
-            };
-            validator.ContainingTypes.AddRange(ContainingTypeNames(symbol));
-            if (usings is not null) CSharpScanner.AddImportedNamespaces(usings, validator.ImportedNamespaces);
-            result.Validators.Add(validator);
+            facts.Add(new ValidatorFact(TargetedFacts(symbol, declaration, usings, projectName, rootPath, fullName), tName, tNs, hint));
         }
     }
+    private static OwnerFacts TargetedFacts(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, IReadOnlyList<UsingDirective>? usings,
+        string? projectName, string rootPath, string fullName) {
+        var imported = new List<string>();
+        if (usings is not null) CSharpScanner.AddImportedNamespaces(usings, imported);
+        return new OwnerFacts(symbol.Name, NamespaceOf(symbol), ContainingTypeNames(symbol).ToArray(), fullName, projectName,
+            LocationOf(declaration.Identifier.GetLocation(), rootPath), imported.ToArray());
+    }
     private static void AddBehavior(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, SemanticModel model,
-        string? projectName, AnalysisResult result, TypeHierarchy hierarchy, IReadOnlyList<INamedTypeSymbol> interfaces) {
+        string? projectName, string rootPath, TypeHierarchy hierarchy, IReadOnlyList<INamedTypeSymbol> interfaces, List<ShapeFact> facts) {
         var match = interfaces.Any(i => i.Name == "IPipelineBehavior" && i.TypeArguments.Length == 2) ||
                     ErrorBaseTypes(declaration, model).Any(err => err.Name == "IPipelineBehavior" && err.TypeArguments.Length == 2 && !hierarchy.HasInterface(err.Name));
         if (!match) return;
-        var seen = SeenBehaviors.GetOrCreateValue(result);
-        if (!seen.Add($"{projectName ?? ""}\u001f{FullName(symbol)}")) return;
-        var location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath);
-        if (result.Behaviors.Any(b => b.Name == symbol.Name && b.ProjectName == projectName && b.Location?.File == location?.File)) return;
-        result.Behaviors.Add(new BehaviorInfo { Name = symbol.Name, ProjectName = projectName, Location = location });
+        facts.Add(new BehaviorFact($"{projectName ?? ""}\u001f{FullName(symbol)}", symbol.Name, projectName, LocationOf(declaration.Identifier.GetLocation(), rootPath)));
     }
-    private static void AddDbContext(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, string? projectName, AnalysisResult result) {
+    private static void AddDbContext(INamedTypeSymbol symbol, TypeDeclarationSyntax declaration, string? projectName, string rootPath, List<ShapeFact> facts) {
         var isDbContext = false;
         for (var cur = symbol.BaseType; cur is not null; cur = cur.BaseType) {
             if (cur.Name == "DbContext" || (cur.Name.EndsWith("DbContext", StringComparison.Ordinal) && !(cur.Name.Length > 1 && cur.Name[0] == 'I' && char.IsUpper(cur.Name[1]))))
@@ -281,19 +284,103 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
             }
         }
         if (!isDbContext) return;
-        var ns = NamespaceOf(symbol);
-        var containing = ContainingTypeNames(symbol);
-        if (result.DbContexts.Any(c => c.Name == symbol.Name && c.ProjectName == projectName && c.Namespace == ns && c.ContainingTypes.SequenceEqual(containing)))
-            return;
-        var context = new DbContextInfo {
-            Name = symbol.Name, Namespace = ns, ProjectName = projectName, Location = LocationOf(declaration.Identifier.GetLocation(), result.RootPath),
-        };
-        context.ContainingTypes.AddRange(containing);
+        var dbSets = new List<DbSetInfo>();
         foreach (var prop in symbol.GetMembers().OfType<IPropertySymbol>()) {
             if (prop.Type is INamedTypeSymbol { Name: "DbSet", TypeArguments.Length: 1 } pt)
-                context.DbSets.Add(new DbSetInfo(DisplayType(pt.TypeArguments[0]), prop.Name));
+                dbSets.Add(new DbSetInfo(DisplayType(pt.TypeArguments[0]), prop.Name));
         }
-        result.DbContexts.Add(context);
+        facts.Add(new DbContextFact(symbol.Name, NamespaceOf(symbol), ContainingTypeNames(symbol).ToArray(), projectName,
+            LocationOf(declaration.Identifier.GetLocation(), rootPath), dbSets.ToArray()));
+    }
+
+    /// <summary>Adds one fact to the result, skipping shapes the result already has, exactly as the scan always did when it found them.</summary>
+    private static void ApplyFact(ShapeFact fact, SourceFile file, CSharpScanner.FileScan? fileScan, TypeHierarchy hierarchy,
+        IReadOnlySet<string> markers, IReadOnlySet<string> handlerRoots, AnalysisResult result) {
+        switch (fact) {
+            case NonConcreteRequestFact f:
+                result.NonConcreteRequestNames.Add(f.Name);
+                break;
+            case RequestFact f: {
+                if (result.Requests.Any(r => r.Name == f.Name && r.ProjectName == f.ProjectName && r.Namespace == f.Namespace && r.ContainingTypes.SequenceEqual(f.ContainingTypes)))
+                    break;
+                var request = new CqrsRequest {
+                    Name = f.Name, Namespace = f.Namespace, ResponseType = f.ResponseType, ProjectName = f.ProjectName, ViaMarker = f.ViaMarker, Location = f.Location,
+                };
+                request.ContainingTypes.AddRange(f.ContainingTypes);
+                if (f.Kind is not null) request.Kind = f.Kind;
+                result.Requests.Add(request);
+                break;
+            }
+            case NotificationFact f: {
+                if (result.Notifications.Any(n => n.Name == f.Name && n.ProjectName == f.ProjectName && n.Namespace == f.Namespace && n.ContainingTypes.SequenceEqual(f.ContainingTypes)))
+                    break;
+                var notification = new CqrsNotification { Name = f.Name, Namespace = f.Namespace, ProjectName = f.ProjectName, ViaMarker = f.ViaMarker, Location = f.Location };
+                notification.ContainingTypes.AddRange(f.ContainingTypes);
+                result.Notifications.Add(notification);
+                break;
+            }
+            case HandlerFact f: {
+                var o = f.Owner;
+                if (result.Handlers.Any(h => h.FullName == o.FullName && h.ProjectName == o.ProjectName && h.RequestName == f.TargetName && h.RequestNamespace == f.TargetNamespace && h.RequestFullNameHint == f.TargetHint))
+                    break;
+                var handler = new HandlerInfo {
+                    Name = o.Name, Namespace = o.Namespace, RequestName = f.TargetName, RequestNamespace = f.TargetNamespace,
+                    RequestFullNameHint = f.TargetHint, ProjectName = o.ProjectName, Location = o.Location,
+                };
+                handler.ContainingTypes.AddRange(o.ContainingTypes);
+                handler.ImportedNamespaces.AddRange(o.ImportedNamespaces);
+                result.Handlers.Add(handler);
+                break;
+            }
+            case NotificationHandlerFact f: {
+                var o = f.Owner;
+                if (result.NotificationHandlers.Any(h => h.FullName == o.FullName && h.ProjectName == o.ProjectName && h.NotificationName == f.TargetName && h.NotificationNamespace == f.TargetNamespace && h.NotificationFullNameHint == f.TargetHint))
+                    break;
+                var handler = new NotificationHandlerInfo {
+                    Name = o.Name, Namespace = o.Namespace, NotificationName = f.TargetName, NotificationNamespace = f.TargetNamespace,
+                    NotificationFullNameHint = f.TargetHint, ProjectName = o.ProjectName, Location = o.Location,
+                };
+                handler.ContainingTypes.AddRange(o.ContainingTypes);
+                handler.ImportedNamespaces.AddRange(o.ImportedNamespaces);
+                result.NotificationHandlers.Add(handler);
+                break;
+            }
+            case ValidatorFact f: {
+                var o = f.Owner;
+                if (result.Validators.Any(v => v.FullName == o.FullName && v.ProjectName == o.ProjectName && v.TargetType == f.TargetName && v.TargetNamespace == f.TargetNamespace && v.TargetFullNameHint == f.TargetHint))
+                    break;
+                var validator = new ValidatorInfo {
+                    Name = o.Name, Namespace = o.Namespace, TargetType = f.TargetName, TargetNamespace = f.TargetNamespace,
+                    TargetFullNameHint = f.TargetHint, ProjectName = o.ProjectName, Location = o.Location,
+                };
+                validator.ContainingTypes.AddRange(o.ContainingTypes);
+                validator.ImportedNamespaces.AddRange(o.ImportedNamespaces);
+                result.Validators.Add(validator);
+                break;
+            }
+            case BehaviorFact f: {
+                var seen = SeenBehaviors.GetOrCreateValue(result);
+                if (!seen.Add(f.Key)) break;
+                if (result.Behaviors.Any(b => b.Name == f.Name && b.ProjectName == f.ProjectName && b.Location?.File == f.Location?.File)) break;
+                result.Behaviors.Add(new BehaviorInfo { Name = f.Name, ProjectName = f.ProjectName, Location = f.Location });
+                break;
+            }
+            case DbContextFact f: {
+                if (result.DbContexts.Any(c => c.Name == f.Name && c.ProjectName == f.ProjectName && c.Namespace == f.Namespace && c.ContainingTypes.SequenceEqual(f.ContainingTypes)))
+                    break;
+                var context = new DbContextInfo { Name = f.Name, Namespace = f.Namespace, ProjectName = f.ProjectName, Location = f.Location };
+                context.ContainingTypes.AddRange(f.ContainingTypes);
+                context.DbSets.AddRange(f.DbSets);
+                result.DbContexts.Add(context);
+                break;
+            }
+            case UnboundCheckFact f:
+                if (FindClassDecl(fileScan, f.Name, f.Namespace, f.TypeParameters, f.ContainingTypes) is { } classDecl)
+                    RecordUnboundContractDiagnostics(file, classDecl, hierarchy, markers, handlerRoots, result);
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown shape fact {fact.GetType().Name}.");
+        }
     }
     private static INamedTypeSymbol? FindUnboundMarker(TypeDeclarationSyntax declaration, SemanticModel model, CSharpScanner.ClassDecl? classDecl,
         TypeHierarchy hierarchy, Func<string, bool> predicate) {

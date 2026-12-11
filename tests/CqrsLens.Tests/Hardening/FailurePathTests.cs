@@ -48,7 +48,7 @@ public sealed class FailurePathTests
                       Guard.Against.NotFound(request.Id, list);
                       if (list.Title == "locked") throw new TodoListNotFoundException();
                       list.Rename(request.Title);
-                      list.Archive(); // `Archive` is declared by two domain classes: not followed
+                      list.Archive(); // declared by two domain classes; `list` is a TodoList (P6.3)
                       // throw new CommentedOutException();
                       var text = "throw new InStringException()";
                   }
@@ -95,6 +95,8 @@ public sealed class FailurePathTests
                 ("NotFoundException", "handler", null, 404, "mapped"),
                 // Mapped through its source-declared base class.
                 ("TodoListNotFoundException", "handler", null, 404, "mapped"),
+                // The receiver's type picks TodoList.Archive over the other domain class's Archive (P6.3).
+                ("ArchivedException", "domain", "TodoList.Archive", 500, "unmapped"),
                 // Followed into the private helper; nothing maps it, so ASP.NET Core answers 500.
                 ("TitleTooLongException", "domain", "TodoList.Rename", 500, "unmapped"),
             ],

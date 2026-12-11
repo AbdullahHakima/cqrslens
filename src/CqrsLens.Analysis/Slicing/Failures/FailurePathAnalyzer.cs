@@ -13,7 +13,7 @@ internal static partial class FailurePathAnalyzer {
     /// <summary>Domain calls are followed from the handler or a service, then once more from the followed method (P5.3 §3).</summary>
     private const int MaxDomainDepth = 2;
 
-    private sealed record ClassSite(CSharpScanner.ClassDecl Decl, SourceFile File, SourceMask Mask);
+    private sealed record ClassSite(CSharpScanner.ClassDecl Decl, SourceFile File, SourceMask Mask, List<CSharpScanner.ClassDecl> FileClasses);
 
     /// <summary>A non-validation pipeline behavior's raises and the requests it is limited to (P5.3 §1).</summary>
     private sealed record BehaviorRule(ClassSite Site, string? ProjectName, IReadOnlyList<FailureRaiseScanner.RaiseSite> Raises,
@@ -45,10 +45,11 @@ internal static partial class FailurePathAnalyzer {
         var classes = new Dictionary<string, List<ClassSite>>(StringComparer.Ordinal);
         foreach (var (file, scan, mask) in parsedFiles)
             foreach (var decl in scan.Classes)
-                (classes.TryGetValue(decl.FullName, out var list) ? list : classes[decl.FullName] = new List<ClassSite>()).Add(new ClassSite(decl, file, mask));
+                (classes.TryGetValue(decl.FullName, out var list) ? list : classes[decl.FullName] = new List<ClassSite>()).Add(new ClassSite(decl, file, mask, scan.Classes));
         var handlersByFull = result.Handlers.GroupBy(h => h.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var edgesByFrom = result.ServiceCallEdges.GroupBy(e => e.From, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var domainMethods = IndexDomainMethods(parsedFiles, result, handlersByFull);
+        var domainCalls = domainMethods.Count == 0 ? null : new DomainCallResolver(parsedFiles, hierarchy, RoslynSemanticContext.Peek(result));
         var resolver = new StatusResolver(result, hierarchy, classes);
         var raises = new RaiseFinder(parsedFiles, result);
         var validationFailures = ValidationBehaviorFailures(result, classes);
@@ -131,21 +132,35 @@ internal static partial class FailurePathAnalyzer {
             }
 
             void FollowDomain(ClassSite from, int start, int end, int depth, HashSet<string> visited) {
-                if (domainMethods.Count == 0 || depth > MaxDomainDepth) return;
-                var called = new HashSet<string>(StringComparer.Ordinal);
+                if (domainCalls is null || depth > MaxDomainDepth) return;
+                var calls = new List<(string Name, int Dot, int NameIndex)>();
                 try {
                     for (var m = MemberCallRegex().Match(from.File.Code, start, end - start); m.Success; m = m.NextMatch())
-                        if (from.Mask.IsCode(m.Index)) called.Add(m.Groups["name"].Value);
+                        if (from.Mask.IsCode(m.Index)) calls.Add((m.Groups["name"].Value, m.Index, m.Groups["name"].Index));
                 } catch (RegexMatchTimeoutException) { return; }
-                foreach (var name in called.Order(StringComparer.Ordinal)) {
-                    // Fail-closed: follow only a method name that exactly one domain class declares.
-                    if (!domainMethods.TryGetValue(name, out var owners) || owners.Count != 1) continue;
-                    var owner = owners[0];
-                    if (!visited.Add($"{owner.Decl.FullName}::{name}")) continue;
-                    foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name)) {
-                        foreach (var raise in raises.Find(owner.Decl, owner.File, owner.Mask, bodyStart, bodyEnd))
-                            Add(raise.Failure, raise.Kind, "domain", $"{owner.Decl.Name}.{name}", owner.File, raise.Index);
-                        FollowDomain(owner, bodyStart, bodyEnd, depth + 1, visited);
+                foreach (var group in calls.GroupBy(c => c.Name, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)) {
+                    var name = group.Key;
+                    if (!domainMethods.TryGetValue(name, out var owners)) continue;
+                    // P6.3: follow the domain class the receiver's type says is called, and nothing when that is not known for certain.
+                    var targets = new List<ClassSite>();
+                    foreach (var (_, dot, nameIndex) in group) {
+                        if (domainCalls.ReceiverTypeChain(from.Decl, from.FileClasses, from.File, from.Mask, dot, nameIndex) is not { } chain) continue;
+                        foreach (var type in chain) {
+                            var matches = owners.Where(o => string.Equals(o.Decl.FullName, type, StringComparison.Ordinal)).ToList();
+                            if (matches.Count == 0) continue;
+                            // The same full name declared in two projects is ambiguous; partial parts of one class are not.
+                            if (matches.Select(o => o.File.ProjectName ?? "").Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+                                foreach (var match in matches) if (!targets.Contains(match)) targets.Add(match);
+                            break;
+                        }
+                    }
+                    foreach (var owner in targets) {
+                        if (!visited.Add($"{owner.Decl.FullName}::{name}::{owner.File.Path}")) continue;
+                        foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name)) {
+                            foreach (var raise in raises.Find(owner.Decl, owner.File, owner.Mask, bodyStart, bodyEnd))
+                                Add(raise.Failure, raise.Kind, "domain", $"{owner.Decl.Name}.{name}", owner.File, raise.Index);
+                            FollowDomain(owner, bodyStart, bodyEnd, depth + 1, visited);
+                        }
                     }
                 }
             }
@@ -376,7 +391,7 @@ internal static partial class FailurePathAnalyzer {
             if (file.ProjectName is null || !domainProjects.Contains(file.ProjectName)) continue;
             foreach (var decl in scan.Classes) {
                 if (handlersByFull.ContainsKey(decl.FullName)) continue;
-                var site = new ClassSite(decl, file, mask);
+                var site = new ClassSite(decl, file, mask, scan.Classes);
                 var (start, end) = Body(site);
                 var names = new HashSet<string>(StringComparer.Ordinal);
                 try {

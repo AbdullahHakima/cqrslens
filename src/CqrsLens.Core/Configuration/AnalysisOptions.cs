@@ -39,6 +39,13 @@ public sealed class AnalysisOptions {
     public MetricThresholds MetricThresholds { get; init; } = MetricThresholds.None;
 
     /// <summary>
+    /// Unsaved editor buffers: full path → text that replaces the file's content on disk for this scan. Only existing <c>.cs</c> files
+    /// under the scan root are overlaid; other entries are ignored. The analysis cache tells overlaid and on-disk content apart by
+    /// content hash. Design: docs/design/unsaved-buffers.md.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> SourceOverlays { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
     /// Cancels the scan cooperatively: checked at every phase boundary and inside the parallel read and parse loops. A cancelled scan
     /// throws <see cref="OperationCanceledException"/> and stores nothing in the analysis cache.
     /// </summary>

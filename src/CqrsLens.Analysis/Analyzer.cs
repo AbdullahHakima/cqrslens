@@ -28,9 +28,10 @@ public static class Analyzer {
             nameof(TextArchitectureScanner) => "text", nameof(RoslynArchitectureScanner) => "roslyn", var name => name,
         };
         var cacheKey = AnalysisWorkspaceCache.BuildKey(root, scannerName, options);
+        var overlays = SourceOverlays.Create(root, options.SourceOverlays);
         AnalysisResult? cachedHit = null;
         var preScanStats = AnalysisWorkspaceCache.IsDisabled ? null
-            : AnalysisWorkspaceCache.TryGet(cacheKey, root, options, stopwatch, totalAllocatedStart, out cachedHit);
+            : AnalysisWorkspaceCache.TryGet(cacheKey, root, overlays, options, stopwatch, totalAllocatedStart, out cachedHit);
         if (preScanStats is null && cachedHit is not null) return cachedHit;
         var priorParsed = preScanStats is null ? null : AnalysisWorkspaceCache.GetPriorParsed(root);
         var markerSet = options.Markers;
@@ -41,13 +42,14 @@ public static class Analyzer {
             HasSourceFilters = options.Include.Count > 0 || options.Exclude.Count > 0,
         };
         options.CancellationToken.ThrowIfCancellationRequested();
+        ScanFiles.Register(result, root, preScanStats);
         var phases = new PhaseRecorder(result, options.CancellationToken);
-        DiscoverProjects(root, options, result);
+        DiscoverProjects(root, options, result, preScanStats);
         phases.Record("Discover projects");
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
         var tryReuse = priorParsed is null || preScanStats is null ? null
             : AnalysisWorkspaceCache.CreateReuseLookup(priorParsed, preScanStats);
-        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options));
+        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options, preScanStats), overlays);
         var cleanUsings = preScanStats is null ? null : AnalysisWorkspaceCache.CaptureCleanUsings(workspace);
         ScanShapes(workspace, scanner, markerSet, options, result);
         phases.Record("Scan shapes");
@@ -118,12 +120,12 @@ public static class Analyzer {
         stopwatch.Stop();
         result.ElapsedMilliseconds = options.GeneratedAt is null ? stopwatch.ElapsedMilliseconds : 0;
         result.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: false) - totalAllocatedStart;
-        if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, preScanStats, result, workspace, cleanUsings);
+        if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, overlays, preScanStats, result, workspace, cleanUsings);
         return result;
     }
-    private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result) {
+    private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result, AnalysisWorkspaceCache.StatEntry[]? stats) {
         options.Progress?.Invoke(new ScanProgress("Discovering projects", 0, 4));
-        var projects = CsprojParser.LoadProjects(root);
+        var projects = ProjectDiscoveryMemo.Load(root, stats);
         result.Projects.AddRange(options.ProjectScope is { } scope ? projects.Where(p => scope.Contains(Path.GetFullPath(p.FilePath))) : projects);
         if (options.ProjectScope is { } listed) {
             foreach (var missing in listed.Where(p => !File.Exists(p)).OrderBy(p => p, StringComparer.Ordinal))
@@ -150,9 +152,9 @@ public static class Analyzer {
     }
     /// <summary>With a project scope, a source file is scanned only when its owning project (judged against every project
     /// under the root, so files of an unlisted nested project are not credited to a listed parent) is in scope.</summary>
-    private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options) {
+    private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options, AnalysisWorkspaceCache.StatEntry[]? stats) {
         if (options.ProjectScope is not { } scope) return null;
-        var ownership = new CompileItemOwnership(CsprojParser.LoadProjects(root));
+        var ownership = new CompileItemOwnership(ProjectDiscoveryMemo.Load(root, stats));
         return file => ownership.TryResolve(file, out var owner) && owner is not null && scope.Contains(Path.GetFullPath(owner.FilePath));
     }
     private static void RecordSkippedSourceDiagnostics(string root, AnalysisResult result) {
@@ -221,9 +223,9 @@ public static class Analyzer {
             return sb.ToString();
         }
 
-        internal static StatEntry[]? TryGet(string key, string root, AnalysisOptions opts, Stopwatch sw, long allocStart, out AnalysisResult? hit) {
+        internal static StatEntry[]? TryGet(string key, string root, SourceOverlays overlays, AnalysisOptions opts, Stopwatch sw, long allocStart, out AnalysisResult? hit) {
             hit = null;
-            var currentStats = CaptureStats(root, out var nowTicks);
+            var currentStats = CaptureStats(root, overlays, out var nowTicks);
             CacheEntry? entry = null;
             lock (Gate) {
                 var idx = Entries.FindIndex(e => string.Equals(e.Key, key, StringComparison.Ordinal));
@@ -278,9 +280,9 @@ public static class Analyzer {
             };
         }
 
-        internal static void Store(string key, string root, StatEntry[] stats, AnalysisResult result, SourceWorkspace workspace,
+        internal static void Store(string key, string root, SourceOverlays overlays, StatEntry[] stats, AnalysisResult result, SourceWorkspace workspace,
             Dictionary<string, UsingDirective[]>? cleanUsings) {
-            var checkNow = CaptureStats(root, out var checkTicks);
+            var checkNow = CaptureStats(root, overlays, out var checkTicks);
             if (!StatsMatch(checkNow, stats, checkTicks)) return;
             var byPath = new Dictionary<string, StatEntry>(stats.Length, PathComparer.Ordinal);
             foreach (var s in stats) byPath[s.FullPath] = s;
@@ -306,7 +308,19 @@ public static class Analyzer {
             }
         }
 
-        private static StatEntry[] CaptureStats(string root, out long nowTicks) {
+        /// <summary>
+        /// The tracked inputs' identity. An overlaid file is identified by its buffer's hash alone (length -1, write time 0), so it
+        /// never matches its on-disk identity or an earlier, different buffer.
+        /// </summary>
+        private static StatEntry[] CaptureStats(string root, SourceOverlays overlays, out long nowTicks) {
+            var stats = CaptureDiskStats(root, out nowTicks);
+            if (overlays.Count == 0) return stats;
+            for (var i = 0; i < stats.Length; i++)
+                if (overlays.TryGet(stats[i].FullPath, out var overlay)) stats[i] = new StatEntry(stats[i].FullPath, -1, 0, overlay.Hash);
+            return stats;
+        }
+
+        private static StatEntry[] CaptureDiskStats(string root, out long nowTicks) {
             nowTicks = DateTime.UtcNow.Ticks;
             var cutoff = nowTicks;
             var list = new List<StatEntry>();
@@ -355,12 +369,14 @@ public static class Analyzer {
                 // tracking them too means an edit can never be missed through an option the key does not cover.
                 || ext.Equals(".sln", StringComparison.OrdinalIgnoreCase) || ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)) return true;
+                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)
+                // Project evaluation reads packages.config next to a project (MsBuildProjectLoader); P6.2 found an added one went unseen.
+                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
 
-        private static bool StatsMatch(StatEntry[] current, StatEntry[] prev, long nowTicks) {
+        internal static bool StatsMatch(StatEntry[] current, StatEntry[] prev, long nowTicks) {
             if (current.Length != prev.Length) return false;
             for (var i = 0; i < current.Length; i++) {
                 var c = current[i]; var p = prev[i];

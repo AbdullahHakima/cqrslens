@@ -18,7 +18,10 @@ internal static class ScanPreparer {
                 : settings.RenderMode ?? options.RenderMode, options.MarkersSpecified ? options.Markers : settings.Markers,
             options.HandlerMarkersSpecified ? options.HandlerMarkers : settings.HandlerMarkers,
             options.WatermarkSpecified ? options.Watermark : settings.Watermark, options.GeneratedAt, options.CqrsMapSplitSpecified ? options.CqrsMapSplit
-                : settings.CqrsMapSplit ?? options.CqrsMapSplit) { ProjectScope = projectScope, CancellationToken = options.CancellationToken };
+                : settings.CqrsMapSplit ?? options.CqrsMapSplit) {
+            ProjectScope = projectScope, CancellationToken = options.CancellationToken,
+            SourceOverlays = options.SourceOverlays ?? (options.OverlaysPath is { } overlays ? SourceOverlayFile.Read(overlays) : SourceOverlayFile.Empty),
+        };
     }
 
     /// <summary>
