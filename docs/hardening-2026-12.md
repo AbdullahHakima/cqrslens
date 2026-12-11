@@ -656,3 +656,10 @@ Approved by the owner on 11 December 2026. Same rules as before.
   `UnauthorizedAccessException` 401 and `ForbiddenAccessException` 403 from `AuthorizationBehaviour`; no other request changes.
   eShop's and ardalis' behaviors only log or rethrow, so they add nothing. `ProjectReach` is extracted from the status resolver
   for reuse. Red checks: dropping the attribute gate, the constraint gate or the project gate each fails the new test.
+- Domain depth 2: unambiguous domain calls are now followed from a followed domain method once more, and from service methods reached
+  through resolved service calls; a visited set per request stops loops. eShop gains exactly the design example:
+  `CreateOrderCommand` and `CreateOrderDraftCommand` → `Order.AddOrderItem` → `OrderItem.AddUnits` / `OrderItem.SetNewDiscount` →
+  `OrderingDomainException` (OrderItem.cs:58 and :48, checked by hand). jt-clean and ardalis are unchanged. Known limit, kept from
+  R8: the follow is by method name, so a service method that shares a name with a unique domain method is matched as the domain
+  method (the test renames the service method to keep the service → domain hop distinct). Red checks: depth 1, depth 3 and no
+  service → domain hop each fail the new test.

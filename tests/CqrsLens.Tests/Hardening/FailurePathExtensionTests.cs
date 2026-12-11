@@ -112,4 +112,72 @@ public sealed class FailurePathExtensionTests
         var forbidden = result.Requests.Single(r => r.Name == "DeleteUserCommand").FailurePaths.Single(f => f.Failure == "ForbiddenAccessException");
         Assert.Equal(("App/Behaviors.cs", 17), (forbidden.Location!.File, forbidden.Location.Line));
     }
+
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void UnambiguousDomainCalls_AreFollowedTwoLevels_FromHandlersAndServices(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture("failure-domain-depth");
+        fx.Project("Domain", sdk: "Microsoft.NET.Sdk")
+          .File("Domain/Order.cs", """
+              namespace Shop.Domain;
+              public sealed class Order
+              {
+                  private readonly List<OrderLine> _lines = new();
+                  public void AddLine(int productId, int units)
+                  {
+                      var line = new OrderLine();
+                      line.AddUnits(units);   // level 2
+                      line.Check();           // `Check` is declared twice: not followed
+                      _lines.Add(line);
+                  }
+                  public void Cancel() { if (_lines.Count == 0) throw new EmptyOrderException(); }
+                  public void Check() => throw new AmbiguousException();
+              }
+              public sealed class OrderLine
+              {
+                  public int Units { get; private set; }
+                  public void AddUnits(int units)
+                  {
+                      if (units < 0) throw new InvalidUnitsException();
+                      new Stock().Reserve(units); // level 3: not followed
+                      Units += units;
+                  }
+                  public void Check() => throw new AmbiguousException();
+              }
+              public sealed class Stock { public void Reserve(int units) => throw new OutOfStockException(); }
+              public sealed class InvalidUnitsException : Exception { }
+              public sealed class EmptyOrderException : Exception { }
+              public sealed class OutOfStockException : Exception { }
+              public sealed class AmbiguousException : Exception { }
+              """)
+          .Project("App", extraItems: """<ProjectReference Include="../Domain/Domain.csproj" />""", sdk: "Microsoft.NET.Sdk.Web")
+          .File("App/Orders.cs", """
+              using Shop.Domain;
+              namespace App;
+              public sealed record AddLineCommand(int ProductId, int Units) : IRequest;
+              public sealed class AddLineHandler : IRequestHandler<AddLineCommand>
+              {
+                  public Task Handle(AddLineCommand request, CancellationToken ct) { new Order().AddLine(request.ProductId, request.Units); return Task.CompletedTask; }
+              }
+              public sealed record CancelOrderCommand(int Id) : IRequest;
+              public sealed class CancelOrderHandler(ICancellation cancellation) : IRequestHandler<CancelOrderCommand>
+              {
+                  public Task Handle(CancelOrderCommand request, CancellationToken ct) => cancellation.Execute(request.Id);
+              }
+              public interface ICancellation { Task Execute(int id); }
+              public sealed class Cancellation : ICancellation
+              {
+                  public Task Execute(int id) { var order = new Order(); order.Cancel(); return Task.CompletedTask; }
+              }
+              """)
+          .File("App/Program.cs", "var builder = WebApplication.CreateBuilder(args); builder.Services.AddScoped<ICancellation, Cancellation>(); builder.Build().Run();");
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+
+        Assert.Equal([("InvalidUnitsException", "exception", "domain", "OrderLine.AddUnits", 500, "unmapped")], Paths(result, "AddLineCommand"));
+        // Handler → service → domain.
+        Assert.Equal([("EmptyOrderException", "exception", "domain", "Order.Cancel", 500, "unmapped")], Paths(result, "CancelOrderCommand"));
+    }
 }

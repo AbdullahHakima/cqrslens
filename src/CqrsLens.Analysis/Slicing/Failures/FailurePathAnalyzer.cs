@@ -10,6 +10,9 @@ namespace CqrsLens;
 internal static partial class FailurePathAnalyzer {
     private const int MaxServiceDepth = 3;
 
+    /// <summary>Domain calls are followed from the handler or a service, then once more from the followed method (P5.3 §3).</summary>
+    private const int MaxDomainDepth = 2;
+
     private sealed record ClassSite(CSharpScanner.ClassDecl Decl, SourceFile File, SourceMask Mask);
 
     /// <summary>A non-validation pipeline behavior's raises and the requests it is limited to (P5.3 §1).</summary>
@@ -44,6 +47,7 @@ internal static partial class FailurePathAnalyzer {
         foreach (var request in result.Requests) {
             var paths = new List<FailurePathInfo>();
             var seen = new HashSet<(string, string, string?)>();
+            var domainVisited = new HashSet<string>(StringComparer.Ordinal);
             void Add(string failure, string kind, string origin, string? via, SourceFile file, int index) {
                 if (!seen.Add((failure, origin, via))) return;
                 paths.Add(new FailurePathInfo {
@@ -70,7 +74,7 @@ internal static partial class FailurePathAnalyzer {
                     Add(raise.Failure, raise.Kind, "handler", null, site.File, raise.Index);
                 }
                 FollowServices(handlerName, bodyStart, bodyEnd, site.File, depth: 1, new HashSet<string>(StringComparer.Ordinal));
-                FollowDomain(site, bodyStart, bodyEnd);
+                FollowDomain(site, bodyStart, bodyEnd, depth: 1, domainVisited);
             }
             AddBehaviorFailures(request);
             foreach (var path in paths) resolver.Resolve(path, request);
@@ -101,24 +105,28 @@ internal static partial class FailurePathAnalyzer {
                         foreach (var raise in FailureRaiseScanner.Scan(target.File.Code, target.Mask, start, end))
                             Add(raise.Failure, raise.Kind, "service", via, target.File, raise.Index);
                         FollowServices(edge.To, start, end, target.File, depth + 1, visited);
+                        FollowDomain(target, start, end, depth: 1, domainVisited);
                     }
                 }
             }
 
-            void FollowDomain(ClassSite handler, int start, int end) {
-                if (domainMethods.Count == 0) return;
+            void FollowDomain(ClassSite from, int start, int end, int depth, HashSet<string> visited) {
+                if (domainMethods.Count == 0 || depth > MaxDomainDepth) return;
                 var called = new HashSet<string>(StringComparer.Ordinal);
                 try {
-                    for (var m = MemberCallRegex().Match(handler.File.Code, start, end - start); m.Success; m = m.NextMatch())
-                        if (handler.Mask.IsCode(m.Index)) called.Add(m.Groups["name"].Value);
+                    for (var m = MemberCallRegex().Match(from.File.Code, start, end - start); m.Success; m = m.NextMatch())
+                        if (from.Mask.IsCode(m.Index)) called.Add(m.Groups["name"].Value);
                 } catch (RegexMatchTimeoutException) { return; }
                 foreach (var name in called.Order(StringComparer.Ordinal)) {
                     // Fail-closed: follow only a method name that exactly one domain class declares.
                     if (!domainMethods.TryGetValue(name, out var owners) || owners.Count != 1) continue;
                     var owner = owners[0];
-                    foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name))
+                    if (!visited.Add($"{owner.Decl.FullName}::{name}")) continue;
+                    foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name)) {
                         foreach (var raise in FailureRaiseScanner.Scan(owner.File.Code, owner.Mask, bodyStart, bodyEnd))
                             Add(raise.Failure, raise.Kind, "domain", $"{owner.Decl.Name}.{name}", owner.File, raise.Index);
+                        FollowDomain(owner, bodyStart, bodyEnd, depth + 1, visited);
+                    }
                 }
             }
         }
