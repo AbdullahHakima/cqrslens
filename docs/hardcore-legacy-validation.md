@@ -1,5 +1,7 @@
 # Hardcore Open-Source & Legacy Codebase Validation
 
+> Historical record. The parity result below is for these 10 repositories at the time of that run. The current text/Roslyn parity statement, over the 18-repository December 2026 testbed, is in [competitive-analysis-and-security-audit.md](competitive-analysis-and-security-audit.md#1-grounded-capability-baseline).
+
 > Stress-testing and hardening report executed with [`scripts/hardcore-legacy-test.py`](../scripts/hardcore-legacy-test.py) against **10 pinned open-source .NET repositories** spanning legacy .NET Framework 4.x / MSBuild 2003 / EF6 / MediatR v2–v3, vertical-slice Razor Pages, Feature Folders, multi-tenant Identity / Blazor Clean Architecture, DDD / Event Sourcing, WolverineFx modular monoliths, legacy `eShopOnContainers`, modern `.NET Aspire` `dotnet/eShop`, and 41-project `nopCommerce`.
 
 ---

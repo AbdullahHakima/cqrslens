@@ -5,6 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- Run on .NET 8 when it is installed, otherwise on the next installed major (for example a machine with only .NET 10).
+         The tests still compile against net8.0, the product's target; see docs/ci.md. -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <ItemGroup>

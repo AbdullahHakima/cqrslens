@@ -1,0 +1,3130 @@
+{
+  "schemaVersion": 1,
+  "toolVersion": "1.1.0",
+  "scanner": "text",
+  "generatedAt": "2026-12-06T00:00:00Z",
+  "elapsedMilliseconds": 0,
+  "rootName": "jt-clean",
+  "discoveredFileCount": 110,
+  "fileCount": 110,
+  "architectureStyles": [
+    "Clean Architecture",
+    "CQRS / Mediator",
+    "Minimal API"
+  ],
+  "exceptionMappings": [
+    {
+      "failure": "ValidationException",
+      "statusCode": 400,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+        "line": 19,
+        "column": 13
+      }
+    },
+    {
+      "failure": "NotFoundException",
+      "statusCode": 404,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+        "line": 24,
+        "column": 13
+      }
+    },
+    {
+      "failure": "UnauthorizedAccessException",
+      "statusCode": 401,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+        "line": 31,
+        "column": 13
+      }
+    },
+    {
+      "failure": "ForbiddenAccessException",
+      "statusCode": 403,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+        "line": 37,
+        "column": 13
+      }
+    }
+  ],
+  "baselineApplied": false,
+  "canRunStrictChecks": true,
+  "summary": {
+    "projects": 13,
+    "requests": 11,
+    "handlers": 11,
+    "validators": 6,
+    "behaviors": 4,
+    "dbContexts": 1,
+    "notifications": 1,
+    "notificationHandlers": 1,
+    "endpoints": 9,
+    "errors": 0,
+    "warnings": 5,
+    "knownFindings": 0,
+    "diagnostics": 0,
+    "flowEdges": 20,
+    "dispatchCallSites": 41,
+    "unresolvedDispatches": 3
+  },
+  "projects": [
+    {
+      "name": "AppHost",
+      "layer": "src",
+      "references": [
+        "Shared",
+        "Web"
+      ],
+      "packages": [
+        "Aspire.Hosting.Azure.AppContainers",
+        "Aspire.Hosting.Azure.PostgreSQL",
+        "Aspire.Hosting.Azure.Sql",
+        "Aspire.Hosting.JavaScript",
+        "CommunityToolkit.Aspire.Hosting.SQLite"
+      ]
+    },
+    {
+      "name": "Application",
+      "layer": "Application",
+      "references": [
+        "Domain"
+      ],
+      "packages": [
+        "Ardalis.GuardClauses",
+        "AutoMapper",
+        "FluentValidation.DependencyInjectionExtensions",
+        "MediatR",
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.Extensions.Hosting"
+      ]
+    },
+    {
+      "name": "Application.FunctionalTests",
+      "layer": "Tests",
+      "references": [
+        "Shared",
+        "TestAppHost",
+        "Web"
+      ],
+      "packages": [
+        "Aspire.Hosting.Testing",
+        "coverlet.collector",
+        "Microsoft.AspNetCore.Mvc.Testing",
+        "Microsoft.NET.Test.Sdk",
+        "Moq",
+        "nunit",
+        "NUnit.Analyzers",
+        "NUnit3TestAdapter",
+        "Respawn",
+        "Shouldly",
+        "System.IdentityModel.Tokens.Jwt"
+      ]
+    },
+    {
+      "name": "Application.UnitTests",
+      "layer": "Tests",
+      "references": [
+        "Application",
+        "Infrastructure"
+      ],
+      "packages": [
+        "Azure.Identity",
+        "coverlet.collector",
+        "Microsoft.NET.Test.Sdk",
+        "Moq",
+        "nunit",
+        "NUnit.Analyzers",
+        "NUnit3TestAdapter",
+        "Shouldly"
+      ]
+    },
+    {
+      "name": "Domain",
+      "layer": "Domain",
+      "references": [],
+      "packages": [
+        "MediatR.Contracts"
+      ]
+    },
+    {
+      "name": "Domain.UnitTests",
+      "layer": "Tests",
+      "references": [
+        "Domain"
+      ],
+      "packages": [
+        "coverlet.collector",
+        "Microsoft.NET.Test.Sdk",
+        "nunit",
+        "NUnit.Analyzers",
+        "NUnit3TestAdapter",
+        "Shouldly"
+      ]
+    },
+    {
+      "name": "Infrastructure",
+      "layer": "Infrastructure",
+      "references": [
+        "Application",
+        "Shared"
+      ],
+      "packages": [
+        "Aspire.Microsoft.EntityFrameworkCore.SqlServer",
+        "Aspire.Npgsql.EntityFrameworkCore.PostgreSQL",
+        "Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore",
+        "Microsoft.AspNetCore.Identity.EntityFrameworkCore",
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.EntityFrameworkCore.Sqlite",
+        "Npgsql.EntityFrameworkCore.PostgreSQL"
+      ]
+    },
+    {
+      "name": "Infrastructure.IntegrationTests",
+      "layer": "Tests",
+      "references": [],
+      "packages": [
+        "coverlet.collector",
+        "Microsoft.NET.Test.Sdk",
+        "NUnit",
+        "NUnit.Analyzers",
+        "NUnit3TestAdapter"
+      ]
+    },
+    {
+      "name": "ServiceDefaults",
+      "layer": "src",
+      "references": [],
+      "packages": [
+        "Microsoft.Extensions.Http.Resilience",
+        "Microsoft.Extensions.ServiceDiscovery",
+        "OpenTelemetry.Exporter.OpenTelemetryProtocol",
+        "OpenTelemetry.Extensions.Hosting",
+        "OpenTelemetry.Instrumentation.AspNetCore",
+        "OpenTelemetry.Instrumentation.Http",
+        "OpenTelemetry.Instrumentation.Runtime"
+      ]
+    },
+    {
+      "name": "Shared",
+      "layer": "src",
+      "references": [],
+      "packages": []
+    },
+    {
+      "name": "TestAppHost",
+      "layer": "Tests",
+      "references": [
+        "Shared"
+      ],
+      "packages": [
+        "Aspire.Hosting.Azure.PostgreSQL",
+        "Aspire.Hosting.Azure.Sql",
+        "CommunityToolkit.Aspire.Hosting.SQLite"
+      ]
+    },
+    {
+      "name": "Web",
+      "layer": "Web",
+      "references": [
+        "Application",
+        "Infrastructure",
+        "ServiceDefaults"
+      ],
+      "packages": [
+        "Azure.Extensions.AspNetCore.Configuration.Secrets",
+        "Azure.Identity",
+        "Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore",
+        "Microsoft.AspNetCore.Identity.EntityFrameworkCore",
+        "Microsoft.AspNetCore.OpenApi",
+        "Microsoft.EntityFrameworkCore.Design",
+        "Microsoft.Extensions.ApiDescription.Server",
+        "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore",
+        "Scalar.AspNetCore"
+      ]
+    },
+    {
+      "name": "Web.AcceptanceTests",
+      "layer": "Tests",
+      "references": [
+        "AppHost",
+        "Shared"
+      ],
+      "packages": [
+        "Aspire.Hosting.Testing",
+        "Microsoft.NET.Test.Sdk",
+        "Microsoft.Playwright",
+        "nunit",
+        "NUnit3TestAdapter",
+        "Reqnroll.NUnit",
+        "Shouldly"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "CleanArchitectureUseCaseCommand",
+      "namespace": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase",
+      "fullName": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommand",
+      "kind": "Command",
+      "responseType": "TReturnType",
+      "handlers": [
+        "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandHandler"
+      ],
+      "validators": [
+        "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandValidator"
+      ],
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 6,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "ValidationException",
+          "kind": "validation",
+          "origin": "validator",
+          "via": "CleanArchitectureUseCaseCommandValidator",
+          "statusCode": 400,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 19,
+            "column": 13
+          },
+          "location": {
+            "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+            "line": 13,
+            "column": 14
+          }
+        },
+        {
+          "failure": "NotImplementedException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 500,
+          "statusSource": "unmapped",
+          "location": {
+            "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+            "line": 36,
+            "column": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "CleanArchitectureUseCaseQuery",
+      "namespace": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase",
+      "fullName": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQuery",
+      "kind": "Query",
+      "responseType": "TReturnType",
+      "handlers": [
+        "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryHandler"
+      ],
+      "validators": [
+        "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryValidator"
+      ],
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 6,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "ValidationException",
+          "kind": "validation",
+          "origin": "validator",
+          "via": "CleanArchitectureUseCaseQueryValidator",
+          "statusCode": 400,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 19,
+            "column": 13
+          },
+          "location": {
+            "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+            "line": 13,
+            "column": 14
+          }
+        },
+        {
+          "failure": "NotImplementedException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 500,
+          "statusSource": "unmapped",
+          "location": {
+            "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+            "line": 36,
+            "column": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "CreateTodoItemCommand",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "kind": "Command",
+      "responseType": "int",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler"
+      ],
+      "validators": [
+        "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandValidator"
+      ],
+      "properties": [
+        {
+          "name": "ListId",
+          "type": "int"
+        },
+        {
+          "name": "Title",
+          "type": "string?"
+        }
+      ],
+      "entrypoints": [
+        "POST /api/TodoItems _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "location": {
+        "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs",
+        "line": 6,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "ValidationException",
+          "kind": "validation",
+          "origin": "validator",
+          "via": "CreateTodoItemCommandValidator",
+          "statusCode": 400,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 19,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItemCommandValidator.cs",
+            "line": 3,
+            "column": 14
+          }
+        }
+      ]
+    },
+    {
+      "name": "CreateTodoListCommand",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "kind": "Command",
+      "responseType": "int",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler"
+      ],
+      "validators": [
+        "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandValidator"
+      ],
+      "properties": [
+        {
+          "name": "Title",
+          "type": "string?"
+        },
+        {
+          "name": "Colour",
+          "type": "string?"
+        }
+      ],
+      "entrypoints": [
+        "POST /api/TodoLists _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "location": {
+        "file": "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoList.cs",
+        "line": 7,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "ValidationException",
+          "kind": "validation",
+          "origin": "validator",
+          "via": "CreateTodoListCommandValidator",
+          "statusCode": 400,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 19,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoListCommandValidator.cs",
+            "line": 5,
+            "column": 14
+          }
+        },
+        {
+          "failure": "UnsupportedColourException",
+          "kind": "exception",
+          "origin": "domain",
+          "via": "Colour.From",
+          "statusCode": 500,
+          "statusSource": "unmapped",
+          "location": {
+            "file": "src/Domain/ValueObjects/Colour.cs",
+            "line": 11,
+            "column": 13
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeleteTodoItemCommand",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "kind": "Command",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler"
+      ],
+      "validators": [],
+      "properties": [
+        {
+          "name": "Id",
+          "type": "int"
+        }
+      ],
+      "entrypoints": [
+        "DELETE /api/TodoItems/{id} _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "location": {
+        "file": "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs",
+        "line": 5,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "NotFoundException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 404,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 24,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs",
+            "line": 21,
+            "column": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeleteTodoListCommand",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "kind": "Command",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler"
+      ],
+      "validators": [],
+      "properties": [
+        {
+          "name": "Id",
+          "type": "int"
+        }
+      ],
+      "entrypoints": [
+        "DELETE /api/TodoLists/{id} _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "location": {
+        "file": "src/Application/TodoLists/Commands/DeleteTodoList/DeleteTodoList.cs",
+        "line": 5,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "NotFoundException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 404,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 24,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoLists/Commands/DeleteTodoList/DeleteTodoList.cs",
+            "line": 22,
+            "column": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "GetTodosQuery",
+      "namespace": "CleanArchitecture.Application.TodoLists.Queries.GetTodos",
+      "fullName": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "kind": "Query",
+      "responseType": "TodosVm",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler"
+      ],
+      "validators": [],
+      "entrypoints": [
+        "GET /api/TodoLists _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "location": {
+        "file": "src/Application/TodoLists/Queries/GetTodos/GetTodos.cs",
+        "line": 10,
+        "column": 15
+      }
+    },
+    {
+      "name": "GetWeatherForecastsQuery",
+      "namespace": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts",
+      "fullName": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery",
+      "kind": "Query",
+      "responseType": "IEnumerable<WeatherForecast>",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQueryHandler"
+      ],
+      "validators": [],
+      "entrypoints": [
+        "GET /api/WeatherForecasts _(inferred)_"
+      ],
+      "location": {
+        "file": "src/Application/WeatherForecasts/Queries/GetWeatherForecasts/GetWeatherForecastsQuery.cs",
+        "line": 3,
+        "column": 15
+      }
+    },
+    {
+      "name": "UpdateTodoItemCommand",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "kind": "Command",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler"
+      ],
+      "validators": [
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandValidator"
+      ],
+      "properties": [
+        {
+          "name": "Id",
+          "type": "int"
+        },
+        {
+          "name": "Title",
+          "type": "string?"
+        },
+        {
+          "name": "Done",
+          "type": "bool"
+        }
+      ],
+      "entrypoints": [
+        "PUT /api/TodoItems/{id} _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "publishedNotifications": [
+        "CleanArchitecture.Domain.Events.TodoItemCompletedEvent"
+      ],
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItem.cs",
+        "line": 5,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "ValidationException",
+          "kind": "validation",
+          "origin": "validator",
+          "via": "UpdateTodoItemCommandValidator",
+          "statusCode": 400,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 19,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItemCommandValidator.cs",
+            "line": 3,
+            "column": 14
+          }
+        },
+        {
+          "failure": "NotFoundException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 404,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 24,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItem.cs",
+            "line": 28,
+            "column": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "UpdateTodoItemDetailCommand",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "kind": "Command",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler"
+      ],
+      "validators": [],
+      "properties": [
+        {
+          "name": "Id",
+          "type": "int"
+        },
+        {
+          "name": "ListId",
+          "type": "int"
+        },
+        {
+          "name": "Priority",
+          "type": "PriorityLevel"
+        },
+        {
+          "name": "Note",
+          "type": "string?"
+        }
+      ],
+      "entrypoints": [
+        "PATCH /api/TodoItems/UpdateDetail/{id} _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs",
+        "line": 6,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "NotFoundException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 404,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 24,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs",
+            "line": 31,
+            "column": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "UpdateTodoListCommand",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "kind": "Command",
+      "project": "Application",
+      "handlers": [
+        "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler"
+      ],
+      "validators": [
+        "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandValidator"
+      ],
+      "properties": [
+        {
+          "name": "Id",
+          "type": "int"
+        },
+        {
+          "name": "Title",
+          "type": "string?"
+        },
+        {
+          "name": "Colour",
+          "type": "string?"
+        }
+      ],
+      "entrypoints": [
+        "PUT /api/TodoLists/{id} _(inferred)_"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "location": {
+        "file": "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoList.cs",
+        "line": 6,
+        "column": 15
+      },
+      "failurePaths": [
+        {
+          "failure": "ValidationException",
+          "kind": "validation",
+          "origin": "validator",
+          "via": "UpdateTodoListCommandValidator",
+          "statusCode": 400,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 19,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoListCommandValidator.cs",
+            "line": 5,
+            "column": 14
+          }
+        },
+        {
+          "failure": "NotFoundException",
+          "kind": "exception",
+          "origin": "handler",
+          "statusCode": 404,
+          "statusSource": "mapped",
+          "mappingLocation": {
+            "file": "src/Web/Infrastructure/ProblemDetailsExceptionHandler.cs",
+            "line": 24,
+            "column": 13
+          },
+          "location": {
+            "file": "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoList.cs",
+            "line": 29,
+            "column": 9
+          }
+        },
+        {
+          "failure": "UnsupportedColourException",
+          "kind": "exception",
+          "origin": "domain",
+          "via": "Colour.From",
+          "statusCode": 500,
+          "statusSource": "unmapped",
+          "location": {
+            "file": "src/Domain/ValueObjects/Colour.cs",
+            "line": 11,
+            "column": 13
+          }
+        }
+      ]
+    }
+  ],
+  "handlers": [
+    {
+      "name": "CleanArchitectureUseCaseCommandHandler",
+      "namespace": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase",
+      "fullName": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandHandler",
+      "requestName": "CleanArchitectureUseCaseCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 21,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 1,
+        "constructorDependencies": 0,
+        "fanOut": 1,
+        "cyclomaticComplexity": 0
+      }
+    },
+    {
+      "name": "CleanArchitectureUseCaseQueryHandler",
+      "namespace": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase",
+      "fullName": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryHandler",
+      "requestName": "CleanArchitectureUseCaseQuery",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 21,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 1,
+        "constructorDependencies": 0,
+        "fanOut": 1,
+        "cyclomaticComplexity": 0
+      }
+    },
+    {
+      "name": "CreateTodoItemCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler",
+      "requestName": "CreateTodoItemCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs",
+        "line": 13,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 20,
+        "constructorDependencies": 1,
+        "fanOut": 4,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "DeleteTodoItemCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler",
+      "requestName": "DeleteTodoItemCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs",
+        "line": 7,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 16,
+        "constructorDependencies": 1,
+        "fanOut": 3,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "UpdateTodoItemCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler",
+      "requestName": "UpdateTodoItemCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "publishedNotifications": [
+        "CleanArchitecture.Domain.Events.TodoItemCompletedEvent"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItem.cs",
+        "line": 14,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 17,
+        "constructorDependencies": 1,
+        "fanOut": 3,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "UpdateTodoItemDetailCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler",
+      "requestName": "UpdateTodoItemDetailCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs",
+        "line": 17,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 18,
+        "constructorDependencies": 1,
+        "fanOut": 3,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "CreateTodoListCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler",
+      "requestName": "CreateTodoListCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoList.cs",
+        "line": 14,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 19,
+        "constructorDependencies": 1,
+        "fanOut": 5,
+        "cyclomaticComplexity": 2,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "DeleteTodoListCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler",
+      "requestName": "DeleteTodoListCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/DeleteTodoList/DeleteTodoList.cs",
+        "line": 7,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 17,
+        "constructorDependencies": 1,
+        "fanOut": 3,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "UpdateTodoListCommandHandler",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler",
+      "requestName": "UpdateTodoListCommand",
+      "dependencies": [
+        "IApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoList.cs",
+        "line": 15,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 20,
+        "constructorDependencies": 1,
+        "fanOut": 4,
+        "cyclomaticComplexity": 2,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "GetTodosQueryHandler",
+      "namespace": "CleanArchitecture.Application.TodoLists.Queries.GetTodos",
+      "fullName": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler",
+      "requestName": "GetTodosQuery",
+      "dependencies": [
+        "IApplicationDbContext",
+        "IMapper"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Queries/GetTodos/GetTodos.cs",
+        "line": 12,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 35,
+        "constructorDependencies": 2,
+        "fanOut": 8,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    },
+    {
+      "name": "GetWeatherForecastsQueryHandler",
+      "namespace": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts",
+      "fullName": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQueryHandler",
+      "requestName": "GetWeatherForecastsQuery",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/WeatherForecasts/Queries/GetWeatherForecasts/GetWeatherForecastsQuery.cs",
+        "line": 5,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 17,
+        "constructorDependencies": 0,
+        "fanOut": 2,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    }
+  ],
+  "validators": [
+    {
+      "name": "CleanArchitectureUseCaseCommandValidator",
+      "namespace": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase",
+      "fullName": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandValidator",
+      "targetType": "CleanArchitectureUseCaseCommand",
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 13,
+        "column": 14
+      }
+    },
+    {
+      "name": "CleanArchitectureUseCaseQueryValidator",
+      "namespace": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase",
+      "fullName": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryValidator",
+      "targetType": "CleanArchitectureUseCaseQuery",
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 13,
+        "column": 14
+      }
+    },
+    {
+      "name": "CreateTodoItemCommandValidator",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandValidator",
+      "targetType": "CreateTodoItemCommand",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItemCommandValidator.cs",
+        "line": 3,
+        "column": 14
+      }
+    },
+    {
+      "name": "UpdateTodoItemCommandValidator",
+      "namespace": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandValidator",
+      "targetType": "UpdateTodoItemCommand",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItemCommandValidator.cs",
+        "line": 3,
+        "column": 14
+      }
+    },
+    {
+      "name": "CreateTodoListCommandValidator",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandValidator",
+      "targetType": "CreateTodoListCommand",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoListCommandValidator.cs",
+        "line": 5,
+        "column": 14
+      }
+    },
+    {
+      "name": "UpdateTodoListCommandValidator",
+      "namespace": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandValidator",
+      "targetType": "UpdateTodoListCommand",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoListCommandValidator.cs",
+        "line": 5,
+        "column": 14
+      }
+    }
+  ],
+  "behaviors": [
+    {
+      "name": "AuthorizationBehaviour",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/Common/Behaviours/AuthorizationBehaviour.cs",
+        "line": 8,
+        "column": 14
+      }
+    },
+    {
+      "name": "PerformanceBehaviour",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/Common/Behaviours/PerformanceBehaviour.cs",
+        "line": 7,
+        "column": 14
+      }
+    },
+    {
+      "name": "UnhandledExceptionBehaviour",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/Common/Behaviours/UnhandledExceptionBehaviour.cs",
+        "line": 5,
+        "column": 14
+      }
+    },
+    {
+      "name": "ValidationBehaviour",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/Common/Behaviours/ValidationBehaviour.cs",
+        "line": 5,
+        "column": 14
+      }
+    }
+  ],
+  "dbContexts": [
+    {
+      "name": "ApplicationDbContext",
+      "namespace": "CleanArchitecture.Infrastructure.Data",
+      "fullName": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      },
+      "dbSets": [
+        {
+          "property": "TodoLists",
+          "entity": "TodoList",
+          "entityFullName": "CleanArchitecture.Domain.Entities.TodoList"
+        },
+        {
+          "property": "TodoItems",
+          "entity": "TodoItem",
+          "entityFullName": "CleanArchitecture.Domain.Entities.TodoItem"
+        }
+      ],
+      "entities": [
+        {
+          "name": "TodoItem",
+          "namespace": "CleanArchitecture.Domain.Entities",
+          "fullName": "CleanArchitecture.Domain.Entities.TodoItem",
+          "project": "Domain",
+          "location": {
+            "file": "src/Domain/Entities/TodoItem.cs",
+            "line": 3,
+            "column": 8
+          },
+          "properties": [
+            {
+              "name": "Id",
+              "type": "int",
+              "isKey": true,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Common/BaseEntity.cs",
+                "line": 9,
+                "column": 5
+              }
+            },
+            {
+              "name": "Created",
+              "type": "DateTimeOffset",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 5,
+                "column": 5
+              }
+            },
+            {
+              "name": "CreatedBy",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 7,
+                "column": 5
+              }
+            },
+            {
+              "name": "LastModified",
+              "type": "DateTimeOffset",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 9,
+                "column": 5
+              }
+            },
+            {
+              "name": "LastModifiedBy",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 11,
+                "column": 5
+              }
+            },
+            {
+              "name": "List",
+              "type": "TodoList",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": true,
+              "isCollection": false,
+              "targetEntity": "CleanArchitecture.Domain.Entities.TodoList",
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoItem.cs",
+                "line": 28,
+                "column": 5
+              }
+            },
+            {
+              "name": "ListId",
+              "type": "int",
+              "isKey": false,
+              "isForeignKey": true,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Entities/TodoItem.cs",
+                "line": 5,
+                "column": 5
+              }
+            },
+            {
+              "name": "Note",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoItem.cs",
+                "line": 9,
+                "column": 5
+              }
+            },
+            {
+              "name": "Priority",
+              "type": "PriorityLevel",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoItem.cs",
+                "line": 11,
+                "column": 5
+              }
+            },
+            {
+              "name": "Title",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoItem.cs",
+                "line": 7,
+                "column": 5
+              }
+            }
+          ]
+        },
+        {
+          "name": "TodoList",
+          "namespace": "CleanArchitecture.Domain.Entities",
+          "fullName": "CleanArchitecture.Domain.Entities.TodoList",
+          "project": "Domain",
+          "location": {
+            "file": "src/Domain/Entities/TodoList.cs",
+            "line": 3,
+            "column": 8
+          },
+          "properties": [
+            {
+              "name": "Id",
+              "type": "int",
+              "isKey": true,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Common/BaseEntity.cs",
+                "line": 9,
+                "column": 5
+              }
+            },
+            {
+              "name": "Colour",
+              "type": "Colour",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoList.cs",
+                "line": 7,
+                "column": 5
+              }
+            },
+            {
+              "name": "Created",
+              "type": "DateTimeOffset",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 5,
+                "column": 5
+              }
+            },
+            {
+              "name": "CreatedBy",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 7,
+                "column": 5
+              }
+            },
+            {
+              "name": "Items",
+              "type": "IList<TodoItem>",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": true,
+              "isCollection": true,
+              "targetEntity": "CleanArchitecture.Domain.Entities.TodoItem",
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoList.cs",
+                "line": 9,
+                "column": 5
+              }
+            },
+            {
+              "name": "LastModified",
+              "type": "DateTimeOffset",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": true,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 9,
+                "column": 5
+              }
+            },
+            {
+              "name": "LastModifiedBy",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Common/BaseAuditableEntity.cs",
+                "line": 11,
+                "column": 5
+              }
+            },
+            {
+              "name": "Title",
+              "type": "string?",
+              "isKey": false,
+              "isForeignKey": false,
+              "isNavigation": false,
+              "isCollection": false,
+              "isRequired": false,
+              "location": {
+                "file": "src/Domain/Entities/TodoList.cs",
+                "line": 5,
+                "column": 5
+              }
+            }
+          ]
+        }
+      ],
+      "relationships": [
+        {
+          "principalEntity": "CleanArchitecture.Domain.Entities.TodoList",
+          "dependentEntity": "CleanArchitecture.Domain.Entities.TodoItem",
+          "principalNavigation": "Items",
+          "dependentNavigation": "List",
+          "foreignKey": "ListId",
+          "isRequired": true,
+          "kind": "oneToMany",
+          "configuredBy": "navigation"
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "code": "CommandWithoutValidator",
+      "severity": "warning",
+      "message": "Command `CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand` has no validator.",
+      "target": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "project": "Application",
+      "known": false,
+      "location": {
+        "file": "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs",
+        "line": 5,
+        "column": 15
+      }
+    },
+    {
+      "code": "CommandWithoutValidator",
+      "severity": "warning",
+      "message": "Command `CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand` has no validator.",
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "project": "Application",
+      "known": false,
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "code": "CommandWithoutValidator",
+      "severity": "warning",
+      "message": "Command `CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand` has no validator.",
+      "target": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "project": "Application",
+      "known": false,
+      "location": {
+        "file": "src/Application/TodoLists/Commands/DeleteTodoList/DeleteTodoList.cs",
+        "line": 5,
+        "column": 15
+      }
+    },
+    {
+      "code": "UnreachableRequest",
+      "severity": "warning",
+      "message": "Request `CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommand` has 1 handler(s) but no production call site. 1 unresolved dispatch call(s) in the solution could not be resolved and are not counted as call sites.",
+      "target": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommand",
+      "known": false,
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "code": "UnreachableRequest",
+      "severity": "warning",
+      "message": "Request `CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQuery` has 1 handler(s) but no production call site. 1 unresolved dispatch call(s) in the solution could not be resolved and are not counted as call sites.",
+      "target": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQuery",
+      "known": false,
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 6,
+        "column": 15
+      }
+    }
+  ],
+  "diagnostics": [],
+  "skippedFiles": [],
+  "notifications": [
+    {
+      "name": "TodoItemCompletedEvent",
+      "namespace": "CleanArchitecture.Domain.Events",
+      "fullName": "CleanArchitecture.Domain.Events.TodoItemCompletedEvent",
+      "viaMarker": "BaseEvent",
+      "project": "Domain",
+      "handlers": [
+        "CleanArchitecture.Application.TodoItems.EventHandlers.LogTodoItemCompleted"
+      ],
+      "location": {
+        "file": "src/Domain/Events/TodoItemCompletedEvent.cs",
+        "line": 3,
+        "column": 14
+      }
+    }
+  ],
+  "notificationHandlers": [
+    {
+      "name": "LogTodoItemCompleted",
+      "namespace": "CleanArchitecture.Application.TodoItems.EventHandlers",
+      "fullName": "CleanArchitecture.Application.TodoItems.EventHandlers.LogTodoItemCompleted",
+      "notificationName": "TodoItemCompletedEvent",
+      "dependencies": [
+        "ILogger<LogTodoItemCompleted>"
+      ],
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/EventHandlers/LogTodoItemCompleted.cs",
+        "line": 6,
+        "column": 14
+      },
+      "metrics": {
+        "lines": 13,
+        "constructorDependencies": 1,
+        "fanOut": 1,
+        "cyclomaticComplexity": 1,
+        "mostComplexMember": "Handle"
+      }
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "TodoItems.CreateTodoItem",
+      "httpMethod": "POST",
+      "route": "/api/TodoItems",
+      "targetRequest": "CreateTodoItemCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 23,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoItems.UpdateTodoItemDetail",
+      "httpMethod": "PATCH",
+      "route": "/api/TodoItems/UpdateDetail/{id}",
+      "targetRequest": "UpdateTodoItemDetailCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 44,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoItems.DeleteTodoItem",
+      "httpMethod": "DELETE",
+      "route": "/api/TodoItems/{id}",
+      "targetRequest": "DeleteTodoItemCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 55,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoItems.UpdateTodoItem",
+      "httpMethod": "PUT",
+      "route": "/api/TodoItems/{id}",
+      "targetRequest": "UpdateTodoItemCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 32,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoLists.GetTodoLists",
+      "httpMethod": "GET",
+      "route": "/api/TodoLists",
+      "targetRequest": "GetTodosQuery",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 23,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoLists.CreateTodoList",
+      "httpMethod": "POST",
+      "route": "/api/TodoLists",
+      "targetRequest": "CreateTodoListCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 32,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoLists.DeleteTodoList",
+      "httpMethod": "DELETE",
+      "route": "/api/TodoLists/{id}",
+      "targetRequest": "DeleteTodoListCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 52,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoLists.UpdateTodoList",
+      "httpMethod": "PUT",
+      "route": "/api/TodoLists/{id}",
+      "targetRequest": "UpdateTodoListCommand",
+      "targetRequestFullName": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 41,
+        "column": 5
+      }
+    },
+    {
+      "name": "WeatherForecasts.GetWeatherForecasts",
+      "httpMethod": "GET",
+      "route": "/api/WeatherForecasts",
+      "targetRequest": "GetWeatherForecastsQuery",
+      "targetRequestFullName": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery",
+      "inferred": true,
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/WeatherForecasts.cs",
+        "line": 17,
+        "column": 5
+      }
+    }
+  ],
+  "flowEdges": [
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoItems.CreateTodoItem",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 23,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoItems.DeleteTodoItem",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 55,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoItems.UpdateTodoItem",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 32,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoItems.UpdateTodoItemDetail",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 44,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoLists.CreateTodoList",
+      "to": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 32,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoLists.DeleteTodoList",
+      "to": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 52,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoLists.GetTodoLists",
+      "to": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 23,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "TodoLists.UpdateTodoList",
+      "to": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 41,
+        "column": 5
+      }
+    },
+    {
+      "kind": "endpointToRequest",
+      "from": "WeatherForecasts.GetWeatherForecasts",
+      "to": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery",
+      "project": "Web",
+      "location": {
+        "file": "src/Web/Endpoints/WeatherForecasts.cs",
+        "line": 17,
+        "column": 5
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommand",
+      "to": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandHandler",
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQuery",
+      "to": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryHandler",
+      "location": {
+        "file": "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs",
+        "line": 5,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItem.cs",
+        "line": 5,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "to": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "to": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoList.cs",
+        "line": 7,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "to": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/DeleteTodoList/DeleteTodoList.cs",
+        "line": 5,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "to": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoList.cs",
+        "line": 6,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "to": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/TodoLists/Queries/GetTodos/GetTodos.cs",
+        "line": 10,
+        "column": 15
+      }
+    },
+    {
+      "kind": "requestToHandler",
+      "from": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery",
+      "to": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQueryHandler",
+      "project": "Application",
+      "location": {
+        "file": "src/Application/WeatherForecasts/Queries/GetWeatherForecasts/GetWeatherForecastsQuery.cs",
+        "line": 3,
+        "column": 15
+      }
+    }
+  ],
+  "resolvedEdges": [
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    },
+    {
+      "kind": "handlerToDbContextResolved",
+      "from": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler",
+      "via": "CleanArchitecture.Application.Common.Interfaces.IApplicationDbContext",
+      "to": "CleanArchitecture.Infrastructure.Data.ApplicationDbContext",
+      "project": "Infrastructure",
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    }
+  ],
+  "dispatchCallSites": [
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.CreateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/CreateTodoItemTests.cs",
+        "line": 15,
+        "column": 67
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.CreateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/CreateTodoItemTests.cs",
+        "line": 34,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.DeleteTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/DeleteTodoItemTests.cs",
+        "line": 26,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemDetailTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemDetailTests.cs",
+        "line": 30,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemTests.cs",
+        "line": 27,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoItems",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 25,
+        "column": 30
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.DeleteTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/DeleteTodoItemTests.cs",
+        "line": 15,
+        "column": 65
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.DeleteTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/DeleteTodoItemTests.cs",
+        "line": 32,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoItems",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 57,
+        "column": 21
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemDetailTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemDetailTests.cs",
+        "line": 17,
+        "column": 65
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemTests.cs",
+        "line": 14,
+        "column": 65
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemTests.cs",
+        "line": 39,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoItems",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 37,
+        "column": 21
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemDetailTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemDetailTests.cs",
+        "line": 44,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoItems",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 48,
+        "column": 21
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.CreateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/CreateTodoItemTests.cs",
+        "line": 23,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.DeleteTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/DeleteTodoItemTests.cs",
+        "line": 21,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemDetailTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemDetailTests.cs",
+        "line": 25,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoItems.Commands.UpdateTodoItemTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemTests.cs",
+        "line": 22,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.CreateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/CreateTodoListTests.cs",
+        "line": 13,
+        "column": 67
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.CreateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/CreateTodoListTests.cs",
+        "line": 19,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.CreateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/CreateTodoListTests.cs",
+        "line": 29,
+        "column": 67
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.CreateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/CreateTodoListTests.cs",
+        "line": 42,
+        "column": 31
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.DeleteTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/DeleteTodoListTests.cs",
+        "line": 19,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.UpdateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/UpdateTodoListTests.cs",
+        "line": 20,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.UpdateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/UpdateTodoListTests.cs",
+        "line": 25,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.UpdateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/UpdateTodoListTests.cs",
+        "line": 47,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoLists",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 34,
+        "column": 30
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.DeleteTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/DeleteTodoListTests.cs",
+        "line": 13,
+        "column": 65
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.DeleteTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/DeleteTodoListTests.cs",
+        "line": 24,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoLists",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 54,
+        "column": 21
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.UpdateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/UpdateTodoListTests.cs",
+        "line": 14,
+        "column": 65
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.UpdateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/UpdateTodoListTests.cs",
+        "line": 36,
+        "column": 76
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Commands.UpdateTodoListTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Commands/UpdateTodoListTests.cs",
+        "line": 58,
+        "column": 22
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoLists",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 45,
+        "column": 21
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Queries.GetTodosTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Queries/GetTodosTests.cs",
+        "line": 16,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Queries.GetTodosTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Queries/GetTodosTests.cs",
+        "line": 44,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Application.FunctionalTests.TodoLists.Queries.GetTodosTests",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/TodoLists/Queries/GetTodosTests.cs",
+        "line": 55,
+        "column": 35
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.TodoLists",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 25,
+        "column": 30
+      }
+    },
+    {
+      "target": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery",
+      "targetKind": "request",
+      "sender": "CleanArchitecture.Web.Endpoints.WeatherForecasts",
+      "project": "Web",
+      "testProject": false,
+      "location": {
+        "file": "src/Web/Endpoints/WeatherForecasts.cs",
+        "line": 19,
+        "column": 37
+      }
+    },
+    {
+      "target": "CleanArchitecture.Domain.Events.TodoItemCompletedEvent",
+      "targetKind": "notification",
+      "sender": "CleanArchitecture.Domain.Entities.TodoItem",
+      "project": "Domain",
+      "testProject": false,
+      "location": {
+        "file": "src/Domain/Entities/TodoItem.cs",
+        "line": 21,
+        "column": 17
+      }
+    }
+  ],
+  "unresolvedDispatches": [
+    {
+      "method": "Send",
+      "receiver": "mediator",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/Infrastructure/TestApp.cs",
+        "line": 22,
+        "column": 30
+      }
+    },
+    {
+      "method": "Send",
+      "receiver": "mediator",
+      "project": "Application.FunctionalTests",
+      "testProject": true,
+      "location": {
+        "file": "tests/Application.FunctionalTests/Infrastructure/TestApp.cs",
+        "line": 31,
+        "column": 23
+      }
+    },
+    {
+      "method": "Publish",
+      "receiver": "_mediator",
+      "project": "Infrastructure",
+      "testProject": false,
+      "location": {
+        "file": "src/Infrastructure/Data/Interceptors/DispatchDomainEventsInterceptor.cs",
+        "line": 48,
+        "column": 28
+      }
+    }
+  ],
+  "systemEntrypoints": [
+    {
+      "name": "TodoItems.UpdateTodoItemDetail",
+      "kind": "http",
+      "executionStyle": "cqrs",
+      "method": "PATCH",
+      "routeOrTrigger": "/api/TodoItems/UpdateDetail/{id}",
+      "project": "Web",
+      "inferred": true,
+      "targetRequests": [
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand"
+      ],
+      "touchedDbContexts": [
+        "CleanArchitecture.Infrastructure.Data.ApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 44,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoItems.DeleteTodoItem",
+      "kind": "http",
+      "executionStyle": "cqrs",
+      "method": "DELETE",
+      "routeOrTrigger": "/api/TodoItems/{id}",
+      "project": "Web",
+      "inferred": true,
+      "targetRequests": [
+        "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand"
+      ],
+      "touchedDbContexts": [
+        "CleanArchitecture.Infrastructure.Data.ApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 55,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoItems.UpdateTodoItem",
+      "kind": "http",
+      "executionStyle": "cqrs",
+      "method": "PUT",
+      "routeOrTrigger": "/api/TodoItems/{id}",
+      "project": "Web",
+      "inferred": true,
+      "targetRequests": [
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand"
+      ],
+      "touchedDbContexts": [
+        "CleanArchitecture.Infrastructure.Data.ApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoItems (TodoItem)"
+      ],
+      "publishedMessages": [
+        "CleanArchitecture.Domain.Events.TodoItemCompletedEvent"
+      ],
+      "location": {
+        "file": "src/Web/Endpoints/TodoItems.cs",
+        "line": 32,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoLists.DeleteTodoList",
+      "kind": "http",
+      "executionStyle": "cqrs",
+      "method": "DELETE",
+      "routeOrTrigger": "/api/TodoLists/{id}",
+      "project": "Web",
+      "inferred": true,
+      "targetRequests": [
+        "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand"
+      ],
+      "touchedDbContexts": [
+        "CleanArchitecture.Infrastructure.Data.ApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 52,
+        "column": 5
+      }
+    },
+    {
+      "name": "TodoLists.UpdateTodoList",
+      "kind": "http",
+      "executionStyle": "cqrs",
+      "method": "PUT",
+      "routeOrTrigger": "/api/TodoLists/{id}",
+      "project": "Web",
+      "inferred": true,
+      "targetRequests": [
+        "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand"
+      ],
+      "touchedDbContexts": [
+        "CleanArchitecture.Infrastructure.Data.ApplicationDbContext"
+      ],
+      "touchedEntities": [
+        "TodoLists (TodoList)"
+      ],
+      "location": {
+        "file": "src/Web/Endpoints/TodoLists.cs",
+        "line": 41,
+        "column": 5
+      }
+    },
+    {
+      "name": "Users.Logout",
+      "kind": "http",
+      "executionStyle": "direct",
+      "method": "POST",
+      "routeOrTrigger": "/api/Users/logout",
+      "project": "Web",
+      "inferred": true,
+      "location": {
+        "file": "src/Web/Endpoints/Users.cs",
+        "line": 19,
+        "column": 5
+      }
+    }
+  ],
+  "serviceProfiles": [
+    {
+      "projectName": "AppHost",
+      "layer": "src",
+      "runtimeRole": "orchestrator",
+      "technologies": [
+        ".NET Aspire",
+        "SQLite"
+      ],
+      "entryFiles": [
+        "src/AppHost/Program.cs",
+        "src/AppHost/Extensions.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Application",
+      "layer": "Application",
+      "runtimeRole": "library",
+      "technologies": [
+        "EF Core",
+        "FluentValidation",
+        "MediatR"
+      ],
+      "entryFiles": [
+        "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs",
+        "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs",
+        "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItem.cs",
+        "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs",
+        "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoList.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 9,
+      "dbContextCount": 0,
+      "publishedEventCount": 1,
+      "consumedEventCount": 1
+    },
+    {
+      "projectName": "Application.FunctionalTests",
+      "layer": "Tests",
+      "runtimeRole": "tests",
+      "technologies": [
+        ".NET Aspire",
+        "ASP.NET Core",
+        "EF Core",
+        "MediatR",
+        "Moq",
+        "NUnit",
+        "SQLite",
+        "Shouldly"
+      ],
+      "entryFiles": [
+        "tests/Application.FunctionalTests/FunctionalTestSetup.cs",
+        "tests/Application.FunctionalTests/Infrastructure/DatabaseResetter.cs",
+        "tests/Application.FunctionalTests/Infrastructure/TestApp.cs",
+        "tests/Application.FunctionalTests/Infrastructure/TestBase.cs",
+        "tests/Application.FunctionalTests/Infrastructure/WebApiFactory.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Application.UnitTests",
+      "layer": "Tests",
+      "runtimeRole": "tests",
+      "technologies": [
+        "FluentValidation",
+        "Moq",
+        "NUnit",
+        "Shouldly"
+      ],
+      "entryFiles": [
+        "tests/Application.UnitTests/Common/Behaviours/RequestLoggerTests.cs",
+        "tests/Application.UnitTests/Common/Exceptions/ValidationExceptionTests.cs",
+        "tests/Application.UnitTests/Common/Mappings/MappingTests.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Domain",
+      "layer": "Domain",
+      "runtimeRole": "library",
+      "technologies": [
+        "MediatR"
+      ],
+      "entryFiles": [
+        "src/Domain/Common/BaseAuditableEntity.cs",
+        "src/Domain/Common/BaseEntity.cs",
+        "src/Domain/Common/BaseEvent.cs",
+        "src/Domain/Common/ValueObject.cs",
+        "src/Domain/Constants/Roles.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 1,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Domain.UnitTests",
+      "layer": "Tests",
+      "runtimeRole": "tests",
+      "technologies": [
+        "NUnit",
+        "Shouldly"
+      ],
+      "entryFiles": [
+        "tests/Domain.UnitTests/ValueObjects/ColourTests.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Infrastructure",
+      "layer": "Infrastructure",
+      "runtimeRole": "library",
+      "technologies": [
+        ".NET Aspire",
+        "ASP.NET Core",
+        "EF Core",
+        "MediatR",
+        "PostgreSQL",
+        "SQL Server",
+        "SQLite"
+      ],
+      "entryFiles": [
+        "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "src/Infrastructure/DependencyInjection.cs",
+        "src/Infrastructure/Identity/IdentityResultExtensions.cs",
+        "src/Infrastructure/Data/ApplicationDbContextInitialiser.cs",
+        "src/Infrastructure/Data/Interceptors/AuditableEntityInterceptor.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 1,
+      "dataStoreCount": 1,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Infrastructure.IntegrationTests",
+      "layer": "Tests",
+      "runtimeRole": "tests",
+      "technologies": [
+        "NUnit"
+      ],
+      "entryFiles": [
+        "tests/Infrastructure.IntegrationTests/GlobalUsings.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "ServiceDefaults",
+      "layer": "src",
+      "runtimeRole": "library",
+      "technologies": [
+        ".NET Aspire"
+      ],
+      "entryFiles": [
+        "src/ServiceDefaults/Extensions.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Shared",
+      "layer": "src",
+      "runtimeRole": "library",
+      "technologies": [],
+      "entryFiles": [
+        "src/Shared/Services.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "TestAppHost",
+      "layer": "Tests",
+      "runtimeRole": "tests",
+      "technologies": [
+        ".NET Aspire",
+        "SQLite"
+      ],
+      "entryFiles": [
+        "tests/TestAppHost/Program.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Web",
+      "layer": "Web",
+      "runtimeRole": "api",
+      "technologies": [
+        ".NET Aspire",
+        "ASP.NET Core",
+        "EF Core",
+        "MediatR",
+        "Minimal API"
+      ],
+      "entryFiles": [
+        "src/Web/Program.cs",
+        "src/Web/Endpoints/TodoItems.cs",
+        "src/Web/Endpoints/TodoLists.cs",
+        "src/Web/Endpoints/Users.cs",
+        "src/Web/DependencyInjection.cs"
+      ],
+      "httpEndpointCount": 6,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    },
+    {
+      "projectName": "Web.AcceptanceTests",
+      "layer": "Tests",
+      "runtimeRole": "tests",
+      "technologies": [
+        ".NET Aspire",
+        "NUnit",
+        "Shouldly"
+      ],
+      "entryFiles": [
+        "tests/Web.AcceptanceTests/AspireSetup.cs",
+        "tests/Web.AcceptanceTests/Pages/BasePage.cs",
+        "tests/Web.AcceptanceTests/Pages/CounterPage.cs",
+        "tests/Web.AcceptanceTests/Pages/HomePage.cs",
+        "tests/Web.AcceptanceTests/Pages/LoginPage.cs"
+      ],
+      "httpEndpointCount": 0,
+      "grpcEndpointCount": 0,
+      "workerCount": 0,
+      "messageConsumerCount": 0,
+      "requestCount": 0,
+      "dbContextCount": 0,
+      "publishedEventCount": 0,
+      "consumedEventCount": 0
+    }
+  ],
+  "dataStores": [
+    {
+      "name": "ApplicationDbContext",
+      "kind": "efCore",
+      "technology": "EF Core",
+      "provider": "PostgreSQL",
+      "project": "Infrastructure",
+      "entities": [
+        "TodoItem",
+        "TodoList"
+      ],
+      "accessedBy": [
+        "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommandHandler",
+        "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQueryHandler",
+        "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommandHandler",
+        "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommandHandler",
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommandHandler",
+        "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommandHandler",
+        "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommandHandler",
+        "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommandHandler",
+        "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommandHandler",
+        "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQueryHandler",
+        "CleanArchitecture.Infrastructure.Data.ApplicationDbContextInitialiser",
+        "TodoItems.DeleteTodoItem",
+        "TodoItems.UpdateTodoItem",
+        "TodoItems.UpdateTodoItemDetail",
+        "TodoLists.DeleteTodoList",
+        "TodoLists.UpdateTodoList"
+      ],
+      "location": {
+        "file": "src/Infrastructure/Data/ApplicationDbContext.cs",
+        "line": 10,
+        "column": 14
+      }
+    }
+  ]
+}
