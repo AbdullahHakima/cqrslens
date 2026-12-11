@@ -97,13 +97,15 @@ internal static partial class SourceFileScanner {
                     var baseTypeNames = CSharpSyntax.ExtractBaseTypeNames(baseList);
                     var baseRawNames = baseTypeNames.Select(CSharpSyntax.SimpleName).ToList();
                     var isRecord = m.Groups["kind"].Value.StartsWith("record", StringComparison.Ordinal);
-                    scan.Classes.Add(new CSharpScanner.ClassDecl {
+                    var classDecl = new CSharpScanner.ClassDecl {
                         Name = typeName, Namespace = namespaces.NamespaceAt(m.Index), BaseList = baseList, BaseTypeNames = baseTypeNames,
                         BaseRawNames = baseRawNames, TypeParameters = CSharpSyntax.ParseTypeParameters(m.Groups["typeparams"].Value),
                         Usings = scan.Usings, IsAbstract = CSharpSyntax.IsAbstractDeclaration(code, m.Index, mask), IsRecord = isRecord, BodySpan = span,
                         BodyOpenIndex = openBrace, DeclarationIndex = m.Index,
                         NameIndex = m.Groups["name"].Index, PrimaryConstructorParameters = m.Groups["params"].Success ? m.Groups["params"].Value : null,
-                    });
+                    };
+                    AddLeadingAttributes(code, maskedCode, m.Index, classDecl.Attributes);
+                    scan.Classes.Add(classDecl);
                 }
             } catch (RegexMatchTimeoutException) { }
         }
@@ -196,6 +198,26 @@ internal static partial class SourceFileScanner {
         } catch (RegexMatchTimeoutException) { }
     }
 
+    /// <summary>The written type of the instance field <paramref name="member"/> declared directly in <paramref name="owner"/>'s body in this file, or <see langword="null"/>.</summary>
+    internal static string? FindFieldType(string code, SourceMask mask, CSharpScanner.ClassDecl owner, string member) {
+        if (owner.BodyOpenIndex < 0 || owner.BodySpan.End <= owner.BodyOpenIndex || !BareMemberNameRegex().IsMatch(member)) return null;
+        var end = Math.Min(owner.BodySpan.End, code.Length);
+        var body = mask.CodeOnly(0, end);
+        try {
+            var regex = new Regex(@"(?<![A-Za-z0-9_.])(?<type>(?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*(?:\s*<[^;{}()=]*>)?(?:\s*\[\s*\])*\??)\s+" +
+                                  Regex.Escape(member) + @"\s*[;=]", RegexOptions.None, TimeSpan.FromSeconds(2));
+            for (var match = regex.Match(body, owner.BodyOpenIndex + 1); match.Success; match = match.NextMatch()) {
+                if (!mask.IsCode(match.Index) || !IsDirectMember(body, owner.BodyOpenIndex, match.Index)) continue;
+                var type = match.Groups["type"].Value;
+                if (type is "return" or "var" or "new" or "await" or "const" or "static") continue;
+                return NormalizeTypeSpacing(type);
+            }
+        } catch (RegexMatchTimeoutException) { }
+        return null;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z_]\w*$", RegexOptions.None, matchTimeoutMilliseconds: 2000)] private static partial Regex BareMemberNameRegex();
+
     /// <summary>True when the text before <paramref name="index"/> ends a previous member or opens the body (so the match is not inside an expression).</summary>
     private static bool StartsMemberDeclaration(string maskedCode, int index) {
         var i = index - 1;
@@ -217,6 +239,40 @@ internal static partial class SourceFileScanner {
         }
         return braces == 0 && parens == 0;
     }
+    private static readonly HashSet<string> TypeModifiers = new(StringComparer.Ordinal) {
+        "public", "internal", "private", "protected", "sealed", "abstract", "static", "partial", "file", "readonly", "unsafe", "new", "ref",
+    };
+
+    /// <summary>Adds the attributes written before the type declaration at <paramref name="declarationIndex"/> (across modifiers), in source order.</summary>
+    internal static void AddLeadingAttributes(string code, string maskedCode, int declarationIndex, List<string> target) {
+        var found = new List<string>();
+        var i = declarationIndex - 1;
+        while (i >= 0) {
+            while (i >= 0 && char.IsWhiteSpace(maskedCode[i])) i--;
+            if (i < 0) break;
+            if (maskedCode[i] == ']') {
+                var depth = 0;
+                var open = -1;
+                for (var j = i; j >= 0; j--) {
+                    if (maskedCode[j] == ']') depth++;
+                    else if (maskedCode[j] == '[' && --depth == 0) { open = j; break; }
+                }
+                if (open < 0) break;
+                var attribute = code.Substring(open, i - open + 1);
+                var inner = attribute[1..].TrimStart();
+                if (inner.StartsWith("assembly:", StringComparison.Ordinal) || inner.StartsWith("module:", StringComparison.Ordinal)) break;
+                found.Add(attribute);
+                i = open - 1;
+                continue;
+            }
+            if (!char.IsLetter(maskedCode[i])) break;
+            var end = i;
+            while (i >= 0 && (char.IsLetterOrDigit(maskedCode[i]) || maskedCode[i] == '_')) i--;
+            if (!TypeModifiers.Contains(maskedCode[(i + 1)..(end + 1)])) break;
+        }
+        for (var k = found.Count - 1; k >= 0; k--) AddSplitAttributes(found[k], target);
+    }
+
     /// <summary>The text of the accessor block opening at <paramref name="open"/> with nested accessor bodies removed, or <see langword="null"/> when the block does not close.</summary>
     internal static string? TopLevelAccessorText(string maskedCode, int open) {
         if (open < 0 || open >= maskedCode.Length || maskedCode[open] != '{') return null;

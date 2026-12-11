@@ -57,13 +57,17 @@ internal sealed class EfCoreRoslynModelBuilder {
         var queue = new Queue<EntityDecl>();
         foreach (var root in orderedRoots)
             if (entityDecls.TryAdd(root.FullName, root)) queue.Enqueue(root);
+        var owned = new Dictionary<(string Owner, string Navigation), (bool IsMany, bool IsComplex)>();
         while (queue.Count > 0) {
             var declaration = queue.Dequeue();
             foreach (var (property, declaring) in MappedProperties(declaration)) {
                 if (!property.IsPublic || property.IsStatic || EfCoreTextModelBuilder.IsIgnoredProperty(property.Attributes)) continue;
                 var target = ResolveNavigationTarget(declaring, property);
                 if (target is null) continue;
-                if (!roots.Contains(target.FullName) && GetKeyNames(target).Count == 0) continue;
+                var isCollection = TryGetCollectionElement(property, out _, out _);
+                var ownership = EfOwnership.Classify(declaration.FullName, declaring.FullName, property.Name, target.FullName, isCollection, target.Attributes, _fluent);
+                if (ownership is { } ownedKind) owned[(declaration.FullName, property.Name)] = ownedKind;
+                else if (!roots.Contains(target.FullName) && GetKeyNames(target).Count == 0) continue;
                 if (entityDecls.TryAdd(target.FullName, target)) queue.Enqueue(target);
             }
         }
@@ -73,6 +77,7 @@ internal sealed class EfCoreRoslynModelBuilder {
         context.Entities.Sort(EfCoreTextModelBuilder.CompareEntityByFullName);
         var relationshipConfigs = _configuredRelationships
             .Where(r => contextEntityNames.Contains(r.PrincipalEntity) && contextEntityNames.Contains(r.DependentEntity)).ToList();
+        relationshipConfigs.InsertRange(0, EfOwnership.Relationships(context, owned));
         EfCoreTextModelBuilder.BuildRelationships(context, relationshipConfigs, _result);
     }
     private EntityInfo CreateEntity(EntityDecl declaration, IReadOnlySet<string> entityNames) {
@@ -91,14 +96,27 @@ internal sealed class EfCoreRoslynModelBuilder {
             mapped.Add(new EfCoreTextModelBuilder.MappedProperty(property.Name, property.Type, property.IsPublic, property.IsStatic,
                 isCollection, property.IsNullable, target?.FullName, property.Location, property.Attributes));
         }
-        return EfCoreTextModelBuilder.CreateEntityInfo(declaration.Symbol.Name,
+        var entity = EfCoreTextModelBuilder.CreateEntityInfo(declaration.Symbol.Name,
             RoslynArchitectureScanner.NamespaceOf(declaration.Symbol), RoslynArchitectureScanner.ContainingTypeNames(declaration.Symbol),
             declaration.File.ProjectName, RoslynArchitectureScanner.LocationOf(declaration.Symbol, _result.RootPath), mapped, GetKeyNames(declaration));
+        EfCoreTextModelBuilder.ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, _keys, member => FindFieldType(declaration, member));
+        return entity;
+    }
+    private string? FindFieldType(EntityDecl declaration, string member) {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var current = declaration; current is not null && seen.Add(current.FullName); current = FirstBaseClass(current)) {
+            foreach (var field in current.Symbol.GetMembers(member).OfType<IFieldSymbol>()) {
+                if (field.IsStatic || field.IsConst) continue;
+                if (field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax declarationSyntax })
+                    return EfAnnotations.NormalizeType(declarationSyntax.Type.ToString());
+            }
+        }
+        return null;
     }
     private IReadOnlyList<string> GetKeyNames(EntityDecl declaration) {
         var candidates = MappedProperties(declaration).Select(p => p.Property).Where(p => p.IsPublic && !p.IsStatic)
             .Select(p => new EfCoreTextModelBuilder.KeyCandidate(p.Name, TryGetCollectionElement(p, out _, out _), p.Attributes)).ToList();
-        return _keys.Resolve(declaration.FullName, declaration.Symbol.Name, candidates);
+        return _keys.Resolve(declaration.FullName, declaration.Symbol.Name, candidates, declaration.Attributes);
     }
     private IEnumerable<(PropertyDecl Property, EntityDecl Declaring)> MappedProperties(EntityDecl declaration) {
         var chain = new List<EntityDecl>();
@@ -194,6 +212,9 @@ internal sealed class EfCoreRoslynModelBuilder {
 
         /// <summary>Getter-only properties; see <see cref="CSharpScanner.ClassDecl.GetterOnlyProperties"/>.</summary>
         public List<PropertyDecl> GetterOnlyProperties { get; } = new();
+
+        /// <summary>Attributes on every declaration of the type, one entry per attribute, in declaration order.</summary>
+        public List<string> Attributes { get; } = new();
     }
 
     private sealed class PropertyDecl {
@@ -218,15 +239,16 @@ internal sealed class EfCoreRoslynModelBuilder {
             }
             // Binding every class and property is the expensive part (about 2 s on ABP); it is per file and pure, so it runs in
             // parallel (P7.2). The index is then filled in file order, exactly as the sequential loop did.
-            var perTree = new (SemanticModel Model, List<(INamedTypeSymbol Symbol, string FullName, List<PropertyDecl> Properties, List<PropertyDecl> RecordParameters, List<PropertyDecl> GetterOnly)> Types)[parsed.Count];
+            var perTree = new (SemanticModel Model, List<(INamedTypeSymbol Symbol, string FullName, List<PropertyDecl> Properties, List<PropertyDecl> RecordParameters, List<PropertyDecl> GetterOnly, List<string> Attributes)> Types)[parsed.Count];
             void Bind(int i) {
                 var tree = parsed[i].Tree;
                 var model = compilation.GetSemanticModel(tree, ignoreAccessibility: true);
-                var types = new List<(INamedTypeSymbol, string, List<PropertyDecl>, List<PropertyDecl>, List<PropertyDecl>)>();
+                var types = new List<(INamedTypeSymbol, string, List<PropertyDecl>, List<PropertyDecl>, List<PropertyDecl>, List<string>)>();
                 foreach (var syntax in tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().Where(d => d is not InterfaceDeclarationSyntax)) {
                     if (model.GetDeclaredSymbol(syntax) is not INamedTypeSymbol symbol) continue;
                     var (properties, parameters, getterOnly) = ExtractProperties(syntax, model, rootPath);
-                    types.Add((symbol, RoslynArchitectureScanner.FullName(symbol), properties, parameters, getterOnly));
+                    var attributes = syntax.AttributeLists.Where(al => al.Target is null).SelectMany(al => al.Attributes).Select(a => "[" + a + "]").ToList();
+                    types.Add((symbol, RoslynArchitectureScanner.FullName(symbol), properties, parameters, getterOnly, attributes));
                 }
                 perTree[i] = (model, types);
             }
@@ -235,13 +257,14 @@ internal sealed class EfCoreRoslynModelBuilder {
             for (var i = 0; i < parsed.Count; i++) {
                 var (model, types) = perTree[i];
                 _models[parsed[i].Tree] = model;
-                foreach (var (symbol, fullName, properties, parameters, getterOnly) in types) {
+                foreach (var (symbol, fullName, properties, parameters, getterOnly, attributes) in types) {
                     if (!_classes.TryGetValue(fullName, out var entry)) {
                         entry = new EntityDecl { Symbol = symbol, Model = model, File = parsed[i].File, FullName = fullName };
                         _classes[fullName] = entry;
                     }
                     entry.Properties.AddRange(properties);
                     entry.GetterOnlyProperties.AddRange(getterOnly);
+                    foreach (var attribute in attributes) if (!entry.Attributes.Contains(attribute, StringComparer.Ordinal)) entry.Attributes.Add(attribute);
                     foreach (var parameter in parameters)
                         if (!entry.Properties.Any(p => p.Name == parameter.Name)) entry.Properties.Add(parameter);
                 }

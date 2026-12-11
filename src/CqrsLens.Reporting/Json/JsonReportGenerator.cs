@@ -87,8 +87,8 @@ public static class JsonReportGenerator {
                                 Location = ToJsonLocation(e.Location), Properties = e.Properties.Select(p => new JsonEntityProperty {
                                         Name = p.Name, Type = p.Type, IsKey = p.IsKey, IsForeignKey = p.IsForeignKey,
                                         IsNavigation = p.IsNavigation, IsCollection = p.IsCollection, TargetEntity = p.TargetEntity, IsRequired = p.IsRequired,
-                                        Location = ToJsonLocation(p.Location),
-                                    }).ToList(),
+                                        MappedFrom = p.MappedFrom, Location = ToJsonLocation(p.Location),
+                                    }).ToList(), Table = e.Table, Keyless = e.IsKeyless ? true : null, Ownership = e.Ownership,
                             }).ToList(), Relationships = c.Relationships.OrderBy(r => r.PrincipalEntity, StringComparer.Ordinal)
                             .ThenBy(r => r.DependentEntity, StringComparer.Ordinal).ThenBy(r => r.PrincipalNavigation, StringComparer.Ordinal)
                             .ThenBy(r => r.DependentNavigation, StringComparer.Ordinal).Select(r => new JsonEntityRelationship {

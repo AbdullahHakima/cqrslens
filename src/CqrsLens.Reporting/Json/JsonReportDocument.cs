@@ -74,6 +74,7 @@ internal sealed class JsonReportDocument {
         public string Name { get; set; } = ""; public string? Namespace { get; set; }
         public string FullName { get; set; } = ""; public string? Project { get; set; }
         public JsonLocation? Location { get; set; } public List<JsonEntityProperty> Properties { get; set; } = new();
+        public string? Table { get; set; } public bool? Keyless { get; set; } public string? Ownership { get; set; }
     }
 
     internal sealed class JsonEntityProperty {
@@ -81,7 +82,7 @@ internal sealed class JsonReportDocument {
         public bool IsKey { get; set; } public bool IsForeignKey { get; set; }
         public bool IsNavigation { get; set; } public bool IsCollection { get; set; }
         public string? TargetEntity { get; set; } public bool IsRequired { get; set; }
-        public JsonLocation? Location { get; set; }
+        public string? MappedFrom { get; set; } public JsonLocation? Location { get; set; }
     }
 
     internal sealed class JsonFlowEdge {

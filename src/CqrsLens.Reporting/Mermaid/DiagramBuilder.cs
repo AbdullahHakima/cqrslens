@@ -402,11 +402,16 @@ public static class DiagramBuilder {
             if (!char.IsLetter(result[0]) && result[0] != '_') return "t_" + result;
             return result;
         }
-        private static string ErConnector(EntityRelationshipInfo relationship) => relationship.Kind switch {
+        private static string ErConnector(EntityRelationshipInfo relationship) => relationship.ConfiguredBy switch {
+                "owned" or "complex" => relationship.Kind == EntityRelationshipKind.OneToMany ? "||--o{" : relationship.IsRequired ? "||--||" : "||--o|",
+                _ => ErConventionalConnector(relationship),
+            };
+        private static string ErConventionalConnector(EntityRelationshipInfo relationship) => relationship.Kind switch {
                 EntityRelationshipKind.ManyToMany => "}o--o{", EntityRelationshipKind.OneToOne => relationship.IsRequired ? "||--o|" : "|o--o|",
                 _ => relationship.IsRequired ? "||--o{" : "|o--o{",
             };
         private static string ErRelationshipLabel(EntityRelationshipInfo relationship) {
+            if (relationship.ConfiguredBy is "owned" or "complex") return $"{relationship.PrincipalNavigation} ({relationship.ConfiguredBy})";
             var principalNav = relationship.PrincipalNavigation;
             var dependentNav = relationship.DependentNavigation;
             if (!string.IsNullOrEmpty(principalNav) && !string.IsNullOrEmpty(dependentNav)) {

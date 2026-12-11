@@ -366,6 +366,8 @@ internal sealed class TypeHierarchy {
                                              string.Equals(e.Type, p.Type, StringComparison.Ordinal)))
                 merged.Properties.Add(p);
         }
+        merged.Attributes.AddRange(a.Attributes);
+        foreach (var attribute in b.Attributes) if (!merged.Attributes.Contains(attribute, StringComparer.Ordinal)) merged.Attributes.Add(attribute);
         merged.GetterOnlyProperties.AddRange(a.GetterOnlyProperties);
         foreach (var p in b.GetterOnlyProperties) {
             if (!merged.GetterOnlyProperties.Any(e => e.SourceIndex == p.SourceIndex && string.Equals(e.Name, p.Name, StringComparison.Ordinal) &&
