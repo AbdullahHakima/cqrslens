@@ -27,7 +27,16 @@ async function main(): Promise<void> {
     extensionDevelopmentPath: extensionRoot,
     extensionTestsPath: path.join(__dirname, 'index'),
     extensionTestsEnv: { ...(screenshot ? { NOCTUA_SCREENSHOT: screenshot, NOCTUA_SCREENSHOT_REQUEST: process.env['NOCTUA_SCREENSHOT_REQUEST'] ?? '', DISPLAY: process.env['DISPLAY'] ?? '' } : {}), NOCTUA_CLI_PATH: cliPath, NOCTUA_TEST_WORKSPACE: workspace, ...(process.env['DOTNET_ROOT'] ? { DOTNET_ROOT: process.env['DOTNET_ROOT'] } : {}) },
-    launchArgs: [workspace, '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', `--user-data-dir=${userData}`],
+    // `--disable-extensions` raises an "extensions are temporarily disabled" toast that would land in the capture; an empty
+    // extensions folder isolates the screenshot run the same way without it.
+    launchArgs: [
+      workspace,
+      screenshot ? `--extensions-dir=${path.join(extensionRoot, '.vscode-test', 'extensions-screenshot')}` : '--disable-extensions',
+      '--disable-workspace-trust',
+      '--skip-welcome',
+      '--skip-release-notes',
+      `--user-data-dir=${userData}`,
+    ],
   });
 }
 

@@ -2,7 +2,7 @@
   "name": "noctua-vscode",
   "displayName": "Noctua (CqrsLens)",
   "description": "CQRS slice map, architecture checks, failure paths and metrics for .NET solutions, from the cqrslens CLI. No build needed.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "cqrslens",
   "private": true,
   "license": "MIT",

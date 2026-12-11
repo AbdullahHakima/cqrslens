@@ -691,3 +691,16 @@ Approved by the owner on 11 December 2026. Same rules as before.
 
   "Before" is the R8 count at 09d5131. Every new path was opened in the source. Cost of the "Failure paths" phase: eShop
   137 → 186 ms; ABP (no MediatR requests, so only the mapping scan runs) unchanged within noise (740–950 → 860–1020 ms).
+
+## P5.4 Release artifacts
+
+- Extension version 0.2.0 (warm `--serve` scans and rescan on save, component CodeLens, direct/endpoint failure display).
+  `npm run package` → `/workspace/cqrslens-artifacts/noctua-vscode-0.2.0.vsix` (24 files, 33.9 KB, sha256 a6a6557cae5c6b3b…); only
+  `lib/` runtime files, `media/`, README and LICENSE are inside, no tests, fixtures or source maps. Not published anywhere.
+- Headless VS Code 1.150.0 integration suite: 11 passing on SampleShop, 11 passing on jt-clean (`NOCTUA_TEST_WORKSPACE`), and 11
+  passing against the installed .vsix (`npm run test:vsix`). The warm `--serve` test and the rescan-on-save test pass in all three.
+  Unit tests: 68.
+- Screenshot `/workspace/cqrslens-artifacts/noctua-vscode-0.2.0-jt-clean.png` (CreateTodoItemCommand slice, handler CodeLens,
+  Problems panel). The first capture had a stray "All installed extensions are temporarily disabled" toast: `--disable-extensions`
+  causes it. The screenshot run now isolates extensions with an empty `--extensions-dir` instead, and ffmpeg no longer draws the
+  mouse cursor. The test runs keep `--disable-extensions`. The 0.1.0 .vsix and screenshot are left in place for comparison.
