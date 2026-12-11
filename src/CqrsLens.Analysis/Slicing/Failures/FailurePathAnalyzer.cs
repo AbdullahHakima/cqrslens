@@ -12,6 +12,10 @@ internal static partial class FailurePathAnalyzer {
 
     private sealed record ClassSite(CSharpScanner.ClassDecl Decl, SourceFile File, SourceMask Mask);
 
+    /// <summary>A non-validation pipeline behavior's raises and the requests it is limited to (P5.3 §1).</summary>
+    private sealed record BehaviorRule(ClassSite Site, string? ProjectName, IReadOnlyList<FailureRaiseScanner.RaiseSite> Raises,
+        string? Attribute, IReadOnlyList<string> Constraints);
+
     [GeneratedRegex(@"\.\s*(?<name>[A-Z]\w*)\s*(?:<[^<>();]*>)?\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex MemberCallRegex();
 
@@ -35,6 +39,8 @@ internal static partial class FailurePathAnalyzer {
         var domainMethods = IndexDomainMethods(parsedFiles, result, handlersByFull);
         var resolver = new StatusResolver(result, hierarchy, classes);
         var validationFailures = ValidationBehaviorFailures(result, classes);
+        var behaviorRules = BehaviorRules(result, classes);
+        var reach = new ProjectReach(result.Projects);
         foreach (var request in result.Requests) {
             var paths = new List<FailurePathInfo>();
             var seen = new HashSet<(string, string, string?)>();
@@ -66,8 +72,23 @@ internal static partial class FailurePathAnalyzer {
                 FollowServices(handlerName, bodyStart, bodyEnd, site.File, depth: 1, new HashSet<string>(StringComparer.Ordinal));
                 FollowDomain(site, bodyStart, bodyEnd);
             }
+            AddBehaviorFailures(request);
             foreach (var path in paths) resolver.Resolve(path, request);
             request.FailurePaths.AddRange(paths);
+
+            void AddBehaviorFailures(CqrsRequest target) {
+                if (behaviorRules.Count == 0 || PickClass(classes, target.FullName, target.ProjectName) is not { } requestSite) return;
+                HashSet<string>? attributes = null, typeNames = null;
+                foreach (var rule in behaviorRules) {
+                    // A behavior in another solution of a multi-solution repo never runs for this request.
+                    if (rule.ProjectName is not null && target.ProjectName is not null &&
+                        !reach.Reaches(rule.ProjectName, target.ProjectName) && !reach.Reaches(target.ProjectName, rule.ProjectName)) continue;
+                    if (rule.Attribute is { } attribute &&
+                        !(attributes ??= PipelineBehaviorScope.DeclaredAttributes(requestSite.File.Code, requestSite.Mask, requestSite.Decl)).Contains(attribute)) continue;
+                    if (rule.Constraints.Count > 0 && !rule.Constraints.All((typeNames ??= PipelineBehaviorScope.TypeNames(requestSite.Decl, hierarchy)).Contains)) continue;
+                    foreach (var raise in rule.Raises) Add(raise.Failure, raise.Kind, "behavior", rule.Site.Decl.Name, rule.Site.File, raise.Index);
+                }
+            }
 
             void FollowServices(string fromClass, int spanStart, int spanEnd, SourceFile spanFile, int depth, HashSet<string> visited) {
                 if (depth > MaxServiceDepth || !edgesByFrom.TryGetValue(fromClass, out var edges)) return;
@@ -164,13 +185,8 @@ internal static partial class FailurePathAnalyzer {
     /// <summary>Exceptions a validation pipeline behavior throws; FluentValidation's <c>ValidationException</c> when none does.</summary>
     private static List<(string Failure, string Kind)> ValidationBehaviorFailures(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
         var failures = new List<(string Failure, string Kind)>();
-        var sitesByFileAndName = classes.Values.SelectMany(v => v)
-            .GroupBy(s => (s.File.Path, s.Decl.Name)).ToDictionary(g => g.Key, g => g.First());
-        foreach (var behavior in result.Behaviors) {
-            if (behavior.Location is null || !behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
-            var site = sitesByFileAndName.FirstOrDefault(kv => kv.Key.Name == behavior.Name &&
-                SourceLocation.Create(kv.Key.Path, result.RootPath, kv.Value.File.Code, 0)?.File == behavior.Location.File).Value;
-            if (site is null) continue;
+        foreach (var (behavior, site) in BehaviorSites(result, classes)) {
+            if (!behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
             var (start, end) = Body(site);
             // A thrown exception (MediatR templates, eShop) or a returned failure result (ErrorOr's Error.Validation).
             foreach (var raise in FailureRaiseScanner.Scan(site.File.Code, site.Mask, start, end))
@@ -179,6 +195,39 @@ internal static partial class FailurePathAnalyzer {
         }
         if (failures.Count == 0) failures.Add(("ValidationException", "exception"));
         return failures;
+    }
+
+    private static IEnumerable<(BehaviorInfo Behavior, ClassSite Site)> BehaviorSites(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
+        var sitesByFileAndName = classes.Values.SelectMany(v => v)
+            .GroupBy(s => (s.File.Path, s.Decl.Name)).ToDictionary(g => g.Key, g => g.First());
+        var seen = new HashSet<ClassSite>();
+        foreach (var behavior in result.Behaviors) {
+            if (behavior.Location is null) continue;
+            var site = sitesByFileAndName.FirstOrDefault(kv => kv.Key.Name == behavior.Name &&
+                SourceLocation.Create(kv.Key.Path, result.RootPath, kv.Value.File.Code, 0)?.File == behavior.Location.File).Value;
+            if (site is not null && seen.Add(site)) yield return (behavior, site);
+        }
+    }
+
+    /// <summary>
+    /// Raises of each non-validation behavior (authorization, ...) and its scope. Constructor guards and argument checks on
+    /// <c>next</c>/<c>request</c> are not per-request failures; a rethrow (<c>throw;</c>) is not a raise.
+    /// </summary>
+    private static List<BehaviorRule> BehaviorRules(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
+        var rules = new List<BehaviorRule>();
+        foreach (var (behavior, site) in BehaviorSites(result, classes)) {
+            if (behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
+            var (start, end) = Body(site);
+            var raises = FailureRaiseScanner.Scan(site.File.Code, site.Mask, start, end)
+                .Where(r => !r.Failure.StartsWith("Argument", StringComparison.Ordinal) &&
+                            !string.Equals(DeepSliceSyntax.FindEnclosingMember(site.File.Code, site.Mask, site.Decl, r.Index), site.Decl.Name, StringComparison.Ordinal))
+                .ToList();
+            if (raises.Count == 0) continue;
+            rules.Add(new BehaviorRule(site, behavior.ProjectName ?? site.File.ProjectName, raises,
+                PipelineBehaviorScope.GatingAttribute(site.File.Code, site.Mask, start, end),
+                PipelineBehaviorScope.RequestConstraints(site.File.Code, site.Mask, site.Decl)));
+        }
+        return rules;
     }
 
     /// <summary>Method name → the domain classes that declare it (Domain-layer projects, excluding handlers).</summary>
@@ -211,14 +260,13 @@ internal static partial class FailurePathAnalyzer {
     private sealed class StatusResolver(AnalysisResult result, TypeHierarchy hierarchy, Dictionary<string, List<ClassSite>> classes) {
         private readonly Dictionary<string, List<ExceptionMappingInfo>> _mappings = result.ExceptionMappings
             .GroupBy(m => m.Failure, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
-        private readonly Dictionary<string, ProjectInfo> _projectsByName = result.Projects
-            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        private readonly ProjectReach _reach = new(result.Projects);
 
         internal void Resolve(FailurePathInfo path, CqrsRequest request) {
             var keys = path.Kind == "result" ? [path.Failure] : ExceptionAncestry(path.Failure);
             foreach (var key in keys) {
                 if (!_mappings.TryGetValue(key, out var candidates)) continue;
-                var reachable = candidates.Where(c => References(c.ProjectName, request.ProjectName)).ToList();
+                var reachable = candidates.Where(c => _reach.Reaches(c.ProjectName, request.ProjectName)).ToList();
                 var chosen = reachable.Count > 0 ? reachable : candidates;
                 var codes = chosen.Select(c => c.StatusCode).Distinct().ToList();
                 path.StatusSource = FailureStatusSources.Mapped;
@@ -249,20 +297,6 @@ internal static partial class FailurePathAnalyzer {
                 current = hierarchy.TryResolveClass(name, current.Namespace, current.Usings, current.ContainingTypes, args.Count, out _);
             }
             return chain;
-        }
-
-        /// <summary>True when <paramref name="mappingProject"/> is <paramref name="handlerProject"/> or references it transitively.</summary>
-        private bool References(string? mappingProject, string? handlerProject) {
-            if (mappingProject is null || handlerProject is null) return false;
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var stack = new Stack<string>([mappingProject]);
-            while (stack.Count > 0) {
-                var name = stack.Pop();
-                if (string.Equals(name, handlerProject, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!visited.Add(name) || !_projectsByName.TryGetValue(name, out var project)) continue;
-                foreach (var reference in project.ReferenceNames) stack.Push(reference);
-            }
-            return false;
         }
     }
 }

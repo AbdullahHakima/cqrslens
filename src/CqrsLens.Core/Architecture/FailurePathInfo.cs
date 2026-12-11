@@ -8,7 +8,7 @@ public sealed class FailurePathInfo {
     /// <summary><c>exception</c>, <c>result</c> or <c>validation</c>.</summary>
     public required string Kind { get; init; }
 
-    /// <summary><c>handler</c>, <c>validator</c>, <c>service</c> or <c>domain</c>.</summary>
+    /// <summary><c>handler</c>, <c>validator</c>, <c>behavior</c>, <c>service</c> or <c>domain</c>.</summary>
     public required string Origin { get; init; }
 
     /// <summary>The member that raises it when it is not the handler itself, e.g. <c>DeleteContributorService.DeleteContributor</c>.</summary>

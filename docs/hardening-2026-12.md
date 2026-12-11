@@ -650,3 +650,9 @@ Approved by the owner on 11 December 2026. Same rules as before.
   (helpers are mappings, already covered); domain calls go two levels, still only for method names exactly one domain class declares;
   framework exceptions come from a short table of documented contracts, and `SaveChanges` only on members typed as a DbContext or an
   interface resolved to one. The component-metrics design note is marked implemented, with its measurement limits written down.
+- Behaviors: every non-validation pipeline behavior with a raise (constructor guards, argument checks and `throw;` excluded) adds
+  `origin: behavior` paths, scoped by attribute read, `where TRequest` constraint and project reachability (a behavior in another
+  solution of the same repo does not apply). jt-clean: `GetTodosQuery` (the one `[Authorize]` request) gains
+  `UnauthorizedAccessException` 401 and `ForbiddenAccessException` 403 from `AuthorizationBehaviour`; no other request changes.
+  eShop's and ardalis' behaviors only log or rethrow, so they add nothing. `ProjectReach` is extracted from the status resolver
+  for reuse. Red checks: dropping the attribute gate, the constraint gate or the project gate each fails the new test.
