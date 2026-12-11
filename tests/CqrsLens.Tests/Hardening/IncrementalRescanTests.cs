@@ -189,6 +189,116 @@ public sealed class IncrementalRescanTests
         Assert.DoesNotContain(Analyzer.Analyze(fixture.Root, AnalysisMode.Roslyn, Options()).Requests, r => r.Name == "ShipOrder");
     }
 
+    /// <summary>P7.1: a declaration edit recomputes only the files that name a changed declaration, directly or through other declarations.</summary>
+    [Fact]
+    public void RoslynFacts_DeclarationEdit_RecomputesOnlyDependents_AndEqualsColdScan()
+    {
+        using var fixture = new HardeningFixture("roslyn-dependents")
+            .Project("App")
+            .File("App/Contracts.cs", "namespace MediatR { public interface IRequest<T> {} public interface IRequestHandler<TReq, TRes> {} }")
+            .File("App/Marker.cs", "namespace App; public interface IAppCommand : MediatR.IRequest<int> {}")
+            .File("App/Base.cs", "namespace App; public abstract record AppCommandBase : IAppCommand;")
+            .File("App/Ship.cs", """
+                namespace App;
+                public sealed record ShipOrder(int Id) : AppCommandBase;
+                public sealed class ShipOrderHandler : MediatR.IRequestHandler<ShipOrder, int> { }
+                """)
+            .File("App/PartA.cs", "namespace App; public partial class Billing { }")
+            .File("App/PartB.cs", "namespace App; public partial record Invoice(int Id); public partial class Billing { }")
+            .File("App/GlobalUsings.cs", "global using System.Text;")
+            .File("App/Other.cs", """
+                namespace App.Other;
+                public sealed record PingQuery : MediatR.IRequest<string>;
+                """)
+            .File("App/PingHandler.cs", """
+                using App.Other.Inner;
+                namespace App.Other;
+                public sealed class PingHandler : MediatR.IRequestHandler<PingQuery, string> { }
+                """);
+        Backdate(fixture.Root);
+        Assert.Contains("ShipOrder", Warm(fixture.Root, AnalysisMode.Roslyn, Options()));
+
+        void Step(string name, string path, string text, Action<long, long> check)
+        {
+            fixture.File(path, text);
+            var reused = RoslynArchitectureScanner.ReusedFactFiles;
+            var invalidated = RoslynArchitectureScanner.InvalidatedFactFiles;
+            var warm = Warm(fixture.Root, AnalysisMode.Roslyn, Options());
+            Assert.True(Cold(fixture.Root, AnalysisMode.Roslyn, Options()) == warm, $"warm != cold after '{name}'");
+            check(RoslynArchitectureScanner.ReusedFactFiles - reused, RoslynArchitectureScanner.InvalidatedFactFiles - invalidated);
+        }
+
+        // A request gains a member: only Ship.cs changed and nothing else names ShipOrder, so every other file is reused.
+        Step("member", "App/Ship.cs", """
+            namespace App;
+            public sealed record ShipOrder(int Id, string Carrier) : AppCommandBase;
+            public sealed class ShipOrderHandler : MediatR.IRequestHandler<ShipOrder, int> { }
+            """, (reused, invalidated) => { Assert.Equal(0, invalidated); Assert.Equal(8, reused); });
+
+        // The base record gains a member: Ship.cs names it and is recomputed; the other seven files are reused.
+        Step("base member", "App/Base.cs", "namespace App; public abstract record AppCommandBase : IAppCommand { public int Tenant { get; init; } }",
+            (reused, invalidated) => { Assert.Equal(1, invalidated); Assert.Equal(7, reused); });
+
+        // The query moves to a namespace the handler file imports: the handler's target namespace changes in an unchanged file.
+        Step("request moved", "App/Other.cs", "namespace App.Other.Inner; public sealed record PingQuery : MediatR.IRequest<string>;",
+            (_, invalidated) => Assert.Equal(1, invalidated));
+
+        // The marker stops being a request (the marker set changes, so everything is bound again): ShipOrder stops being one too.
+        Step("marker", "App/Marker.cs", "namespace App; public interface IAppCommand {}", (_, _) => { });
+        Assert.DoesNotContain(Analyzer.Analyze(fixture.Root, AnalysisMode.Roslyn, Options()).Requests, r => r.Name == "ShipOrder");
+        Step("marker restored", "App/Marker.cs", "namespace App; public interface IAppCommand : MediatR.IRequest<int> {}", (_, _) => { });
+        Assert.Contains(Analyzer.Analyze(fixture.Root, AnalysisMode.Roslyn, Options()).Requests, r => r.Name == "ShipOrder");
+
+        // A partial declaration in another file becomes a request handler shape: the other part is recomputed.
+        Step("partial", "App/PartA.cs", "namespace App; public partial class Billing : MediatR.IRequestHandler<ShipOrder, int> { }",
+            (_, invalidated) => Assert.Equal(1, invalidated));
+
+        // A type moves to a new namespace that Other.cs does not import: Other.cs mentions neither, so it is reused.
+        Step("namespace", "App/PartB.cs", "namespace App.Billing2; public partial record Invoice(int Id);", (_, _) => { });
+
+        // A new file that nothing names: every existing file is reused. Deleting it again: the same.
+        Step("file added", "App/Audit.cs", "namespace App.Audit; public sealed record AuditEntry(int Id);",
+            (reused, invalidated) => { Assert.Equal(0, invalidated); Assert.Equal(9, reused); });
+        File.Delete(Path.Combine(fixture.Root, "App/Audit.cs"));
+        Step("file deleted", "App/Audit2.cs", "namespace App.Audit; public sealed record AuditEntry2(int Id);",
+            (reused, invalidated) => { Assert.Equal(0, invalidated); Assert.Equal(9, reused); });
+
+        // A global using affects every file's lookups: nothing is reused.
+        Step("global using", "App/GlobalUsings.cs", "global using System.Text;\nglobal using App.Other;", (reused, _) => Assert.Equal(0, reused));
+    }
+
+    /// <summary>P7.1 regression (ABP equivalence run): emptying an entity's file must clear the DbSet's resolved entity in an unchanged DbContext.</summary>
+    [Fact]
+    public void RoslynFacts_EmptiedEntityFile_RecomputesTheDbContextThatNamesIt()
+    {
+        using var fixture = new HardeningFixture("roslyn-emptied")
+            .Project("App")
+            .File("App/Ef.cs", "namespace Microsoft.EntityFrameworkCore { public class DbContext {} public class DbSet<T> {} }")
+            .File("App/Entities/Book.cs", "namespace App.Entities { public class Book { public int Id { get; set; } } }")
+            .File("App/Data/BookDbContext.cs", """
+                using App.Entities;
+                using Microsoft.EntityFrameworkCore;
+                namespace App.Data
+                {
+                    public class BookDbContext : DbContext
+                    {
+                        public DbSet<Book> Books { get; set; }
+                    }
+                }
+                """);
+        Backdate(fixture.Root);
+        Warm(fixture.Root, AnalysisMode.Roslyn, Options());
+        // The ABP sequence: a body edit, a new file (the file list changes), then the entity's file is emptied.
+        fixture.File("App/Entities/Book.cs", "namespace App.Entities { public class Book { public int Id { get; set; } } }\n// edited\n");
+        Warm(fixture.Root, AnalysisMode.Roslyn, Options());
+        fixture.File("App/Probe.cs", "namespace Probe; public sealed class ProbeService { }");
+        Warm(fixture.Root, AnalysisMode.Roslyn, Options());
+        fixture.File("App/Entities/Book.cs", "");
+        Assert.Equal(Cold(fixture.Root, AnalysisMode.Roslyn, Options()), Warm(fixture.Root, AnalysisMode.Roslyn, Options()));
+        fixture.File("App/Entities/Book.cs", "namespace App.Entities { public class Book { public int Id { get; set; } } }");
+        Assert.Equal(Cold(fixture.Root, AnalysisMode.Roslyn, Options()), Warm(fixture.Root, AnalysisMode.Roslyn, Options()));
+    }
+
     [Fact]
     public void RoslynSkeleton_IgnoresBodiesAndTrivia_ButNotDeclarationsOrDirectives()
     {

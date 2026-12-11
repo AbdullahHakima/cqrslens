@@ -370,7 +370,8 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                     break;
                 var context = new DbContextInfo { Name = f.Name, Namespace = f.Namespace, ProjectName = f.ProjectName, Location = f.Location };
                 context.ContainingTypes.AddRange(f.ContainingTypes);
-                context.DbSets.AddRange(f.DbSets);
+                // Copies: the EF model builder fills EntityFullName in place, and a reused fact must not carry the previous scan's value.
+                context.DbSets.AddRange(f.DbSets.Select(s => s with { EntityFullName = null }));
                 result.DbContexts.Add(context);
                 break;
             }
