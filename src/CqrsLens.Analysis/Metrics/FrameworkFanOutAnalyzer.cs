@@ -48,7 +48,8 @@ internal static class FrameworkFanOutAnalyzer {
         if (HandlerMetricsCalculator.IsPartial(declaration) && model.GetDeclaredSymbol(declaration) is { } symbol)
             foreach (var reference in symbol.DeclaringSyntaxReferences)
                 if (reference.SyntaxTree != declaration.SyntaxTree || reference.Span != declaration.Span)
-                    if (Path.IsPathRooted(reference.SyntaxTree.FilePath) && reference.GetSyntax() is TypeDeclarationSyntax part)
+                    if (Path.IsPathRooted(reference.SyntaxTree.FilePath) && !HandlerMetricsCalculator.IsGeneratedFileName(reference.SyntaxTree.FilePath) &&
+                        reference.GetSyntax() is TypeDeclarationSyntax part)
                         Collect(part, compilation.GetSemanticModel(part.SyntaxTree, ignoreAccessibility: true), types);
         return types.Count;
     }

@@ -120,12 +120,14 @@ internal static class ComponentMetricsAnalyzer {
         });
 
         // The listed declaration first, then the type's other declarations in the same project (a partial type cannot span
-        // assemblies), by path and position.
+        // assemblies), by path and position. Same project means the same owning project, not the same name: eshop-modernizing has
+        // two eShopWCFService projects with the same partial models.
         HandlerMetricsCalculator.SyntaxMeasure PartialMeasure(Declaration listed, SourceFile listedFile) {
             var parts = new List<HandlerMetricsCalculator.SyntaxMeasure> { listed.Measure };
             if (!classesBySimpleName.TryGetValue(listed.Identifier, out var sameName)) return listed.Measure;
             var files = sameName.Select(c => classFiles[c]).Append(listedFile)
-                .Where(f => string.Equals(f.ProjectName, listedFile.ProjectName, StringComparison.Ordinal))
+                .Where(f => HandlerMetricsCalculator.SameProject(result.Projects, f, listedFile) &&
+                    (PathComparer.Ordinal.Equals(f.Path, listedFile.Path) || !HandlerMetricsCalculator.IsGeneratedFileName(f.Path)))
                 .DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);
             foreach (var file in files)
                 foreach (var other in DeclarationsByFile.Get(file, ParseDeclarations))

@@ -157,6 +157,21 @@ public sealed class ComponentMetricsTests
                   private Row First() => new Row();
               }
               """)
+          .File("App/ReportService.Designer.cs", """
+              namespace App.Reports;
+              public partial class ReportService
+              {
+                  private int Layout(int a) { if (a > 1) { if (a > 2) { if (a > 3) return 3; } } return 0; }
+              }
+              """)
+          .Project("Copy/App")
+          .File("Copy/App/ReportService.Extra.cs", """
+              namespace App.Reports;
+              public partial class ReportService
+              {
+                  private int Other(int a) { if (a > 1) { if (a > 2) { if (a > 3) return 3; } } return 0; }
+              }
+              """)
           .File("App/Ping.cs", """
               namespace App.Reports;
               public sealed record PingQuery : IRequest<int>;
@@ -176,6 +191,7 @@ public sealed class ComponentMetricsTests
 
         var service = Assert.Single(result.ComponentMetrics, c => c.Name == "ReportService");
         // 6 + 11 code lines; Score = 1 + if + && beats Count; fan-out IReportService, IStore, IClock, Money (Row is nested in a part).
+        // The designer part (complexity 4) and the same-named type in the other App project are not added.
         Assert.Equal("Service App.Reports.ReportService App/ReportService.cs:2 17/2/4/3/Score", Describe(service));
         var handler = Assert.Single(result.Handlers).Metrics!;
         // 4 + 4 lines; Check (1 + ?:) is in the other part.

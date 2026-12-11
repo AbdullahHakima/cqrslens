@@ -86,7 +86,9 @@ Why not default limits: the same reason as R3. Defaults would add warnings to ev
 ### Limits of the measurement
 
 - Syntax only (both modes): a `partial` type is one entry measured over all its declarations in the same project (P7.4): lines add
-  up, constructor dependencies and complexity take the largest part, fan-out is the union. Generated code that is not in the scanned
+  up, constructor dependencies and complexity take the largest part, fan-out is the union. Parts in designer or generator files
+  (`*.Designer.cs`, `*.g.cs`, `*.g.i.cs`, `*.generated.cs`) are not added. "Same project" is the owning project file, so two
+  same-named projects never merge their types. Generated code that is not in the scanned
   files is not measured. Roslyn's framework fan-out follows the symbol's declarations, which in the single compilation can include a
   same-named partial type of another project.
 - For entities, `constructorDependencies` is the largest constructor parameter count; it is a size signal, not DI coupling.

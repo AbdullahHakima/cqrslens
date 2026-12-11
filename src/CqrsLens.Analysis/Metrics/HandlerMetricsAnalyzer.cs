@@ -39,7 +39,8 @@ internal static class HandlerMetricsAnalyzer {
         HandlerMetricsCalculator.SyntaxMeasure PartialMeasure(TypeDeclarationSyntax located, SourceFile locatedFile) {
             var fullName = ComponentMetricsAnalyzer.FullName(located);
             var parts = new List<HandlerMetricsCalculator.SyntaxMeasure> { HandlerMetricsCalculator.MeasureSyntax(located) };
-            var files = parsedFiles.Where(p => string.Equals(p.File.ProjectName, locatedFile.ProjectName, StringComparison.Ordinal) &&
+            var files = parsedFiles.Where(p => HandlerMetricsCalculator.SameProject(result.Projects, p.File, locatedFile) &&
+                    (PathComparer.Ordinal.Equals(p.File.Path, locatedFile.Path) || !HandlerMetricsCalculator.IsGeneratedFileName(p.File.Path)) &&
                     p.Scan.Classes.Any(c => c.Name == located.Identifier.Text))
                 .Select(p => p.File).DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);
             foreach (var other in files) {
