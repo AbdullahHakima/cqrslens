@@ -663,3 +663,10 @@ Approved by the owner on 11 December 2026. Same rules as before.
   R8: the follow is by method name, so a service method that shares a name with a unique domain method is matched as the domain
   method (the test renames the service method to keep the service → domain hop distinct). Red checks: depth 1, depth 3 and no
   service → domain hop each fail the new test.
+- Framework exceptions: `RaiseFinder` adds the curated table (`kind: framework`) wherever raises are scanned (handlers, followed
+  services and domain methods, behaviors). `SaveChanges(Async)` counts only on a field, property or constructor parameter typed as a
+  scanned DbContext or as an interface the service index resolves to one without ambiguity, so ardalis' and eShop's repository /
+  unit-of-work saves add nothing (their behavior depends on the implementation). jt-clean: the 7 write commands each gain
+  `DbUpdateException` (500, unmapped) and `DbUpdateConcurrencyException` (409, convention) at their `SaveChangesAsync` line. The
+  seen-key of a slice's paths now includes the kind, so a framework `InvalidOperationException` and a thrown one stay distinct. Red
+  checks: treating every receiver as a DbContext, or dropping interface resolution, each fails the new test.

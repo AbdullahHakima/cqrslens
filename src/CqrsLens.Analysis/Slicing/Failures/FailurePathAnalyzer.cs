@@ -41,15 +41,16 @@ internal static partial class FailurePathAnalyzer {
         var edgesByFrom = result.ServiceCallEdges.GroupBy(e => e.From, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var domainMethods = IndexDomainMethods(parsedFiles, result, handlersByFull);
         var resolver = new StatusResolver(result, hierarchy, classes);
+        var raises = new RaiseFinder(parsedFiles, result);
         var validationFailures = ValidationBehaviorFailures(result, classes);
-        var behaviorRules = BehaviorRules(result, classes);
+        var behaviorRules = BehaviorRules(result, classes, raises);
         var reach = new ProjectReach(result.Projects);
         foreach (var request in result.Requests) {
             var paths = new List<FailurePathInfo>();
-            var seen = new HashSet<(string, string, string?)>();
+            var seen = new HashSet<(string, string, string, string?)>();
             var domainVisited = new HashSet<string>(StringComparer.Ordinal);
             void Add(string failure, string kind, string origin, string? via, SourceFile file, int index) {
-                if (!seen.Add((failure, origin, via))) return;
+                if (!seen.Add((failure, kind, origin, via))) return;
                 paths.Add(new FailurePathInfo {
                     Failure = failure, Kind = kind, Origin = origin, Via = via,
                     Location = SourceLocation.Create(file.Path, result.RootPath, file.Code, index),
@@ -68,7 +69,7 @@ internal static partial class FailurePathAnalyzer {
                 var site = PickClass(classes, handlerName, handlers[0].ProjectName);
                 if (site is null) continue;
                 var (bodyStart, bodyEnd) = Body(site);
-                foreach (var raise in FailureRaiseScanner.Scan(site.File.Code, site.Mask, bodyStart, bodyEnd)) {
+                foreach (var raise in raises.Find(site.Decl, site.File, site.Mask, bodyStart, bodyEnd)) {
                     // Constructor guards (`?? throw new ArgumentNullException(nameof(repo))`) fail at DI resolution, not per request.
                     if (string.Equals(DeepSliceSyntax.FindEnclosingMember(site.File.Code, site.Mask, site.Decl, raise.Index), site.Decl.Name, StringComparison.Ordinal)) continue;
                     Add(raise.Failure, raise.Kind, "handler", null, site.File, raise.Index);
@@ -102,7 +103,7 @@ internal static partial class FailurePathAnalyzer {
                     if (target is null) continue;
                     var via = $"{target.Decl.Name}.{edge.Method}";
                     foreach (var (start, end) in MethodBodiesWithLocalCalls(target, edge.Method)) {
-                        foreach (var raise in FailureRaiseScanner.Scan(target.File.Code, target.Mask, start, end))
+                        foreach (var raise in raises.Find(target.Decl, target.File, target.Mask, start, end))
                             Add(raise.Failure, raise.Kind, "service", via, target.File, raise.Index);
                         FollowServices(edge.To, start, end, target.File, depth + 1, visited);
                         FollowDomain(target, start, end, depth: 1, domainVisited);
@@ -123,7 +124,7 @@ internal static partial class FailurePathAnalyzer {
                     var owner = owners[0];
                     if (!visited.Add($"{owner.Decl.FullName}::{name}")) continue;
                     foreach (var (bodyStart, bodyEnd) in MethodBodiesWithLocalCalls(owner, name)) {
-                        foreach (var raise in FailureRaiseScanner.Scan(owner.File.Code, owner.Mask, bodyStart, bodyEnd))
+                        foreach (var raise in raises.Find(owner.Decl, owner.File, owner.Mask, bodyStart, bodyEnd))
                             Add(raise.Failure, raise.Kind, "domain", $"{owner.Decl.Name}.{name}", owner.File, raise.Index);
                         FollowDomain(owner, bodyStart, bodyEnd, depth + 1, visited);
                     }
@@ -221,12 +222,12 @@ internal static partial class FailurePathAnalyzer {
     /// Raises of each non-validation behavior (authorization, ...) and its scope. Constructor guards and argument checks on
     /// <c>next</c>/<c>request</c> are not per-request failures; a rethrow (<c>throw;</c>) is not a raise.
     /// </summary>
-    private static List<BehaviorRule> BehaviorRules(AnalysisResult result, Dictionary<string, List<ClassSite>> classes) {
+    private static List<BehaviorRule> BehaviorRules(AnalysisResult result, Dictionary<string, List<ClassSite>> classes, RaiseFinder raiseFinder) {
         var rules = new List<BehaviorRule>();
         foreach (var (behavior, site) in BehaviorSites(result, classes)) {
             if (behavior.Name.Contains("Validat", StringComparison.Ordinal)) continue;
             var (start, end) = Body(site);
-            var raises = FailureRaiseScanner.Scan(site.File.Code, site.Mask, start, end)
+            var raises = raiseFinder.Find(site.Decl, site.File, site.Mask, start, end)
                 .Where(r => !r.Failure.StartsWith("Argument", StringComparison.Ordinal) &&
                             !string.Equals(DeepSliceSyntax.FindEnclosingMember(site.File.Code, site.Mask, site.Decl, r.Index), site.Decl.Name, StringComparison.Ordinal))
                 .ToList();

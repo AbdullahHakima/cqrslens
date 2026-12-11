@@ -180,4 +180,70 @@ public sealed class FailurePathExtensionTests
         // Handler → service → domain.
         Assert.Equal([("EmptyOrderException", "exception", "domain", "Order.Cancel", 500, "unmapped")], Paths(result, "CancelOrderCommand"));
     }
+
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void DocumentedFrameworkExceptions_AreInferredOnlyFromTheirKnownCalls(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture("failure-framework");
+        fx.Project("App", sdk: "Microsoft.NET.Sdk.Web")
+          .File("App/Data.cs", """
+              using Microsoft.EntityFrameworkCore;
+              namespace App;
+              public sealed class Item { public int Id { get; set; } public string Name { get; set; } = ""; }
+              public interface IAppDb { DbSet<Item> Items { get; } Task<int> SaveChangesAsync(CancellationToken ct); }
+              public sealed class AppDb : DbContext, IAppDb { public DbSet<Item> Items => Set<Item>(); }
+              public interface IItemRepository { Task SaveChangesAsync(CancellationToken ct); }
+              public sealed class ItemRepository : IItemRepository { public Task SaveChangesAsync(CancellationToken ct) => Task.CompletedTask; }
+              """)
+          .File("App/Rename.cs", """
+              namespace App;
+              public sealed record RenameItemCommand(string Id, string Name) : IRequest;
+              public sealed class RenameItemHandler(IAppDb db, FluentValidation.IValidator<RenameItemCommand> validator) : IRequestHandler<RenameItemCommand>
+              {
+                  public async Task Handle(RenameItemCommand request, CancellationToken ct)
+                  {
+                      await validator.ValidateAndThrowAsync(request, ct);
+                      var item = db.Items.First(i => i.Id == int.Parse(request.Id));
+                      var other = db.Items.FirstOrDefault(i => i.Name == request.Name); // OrDefault: no exception
+                      // db.Items.Single();
+                      item.Name = request.Name;
+                      await db.SaveChangesAsync(ct);
+                  }
+              }
+              public sealed record ArchiveItemCommand(int Id) : IRequest;
+              public sealed class ArchiveItemHandler(IItemRepository items, HttpClient http) : IRequestHandler<ArchiveItemCommand>
+              {
+                  public async Task Handle(ArchiveItemCommand request, CancellationToken ct)
+                  {
+                      var response = await http.PostAsync($"/archive/{request.Id}", null, ct);
+                      response.EnsureSuccessStatusCode();
+                      await items.SaveChangesAsync(ct); // a repository: what it throws depends on its implementation
+                  }
+              }
+              """)
+          .File("App/Program.cs", """
+              var builder = WebApplication.CreateBuilder(args);
+              builder.Services.AddDbContext<App.AppDb>();
+              builder.Services.AddScoped<App.IAppDb>(sp => sp.GetRequiredService<App.AppDb>());
+              builder.Services.AddScoped<App.IItemRepository, App.ItemRepository>();
+              builder.Build().Run();
+              """);
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+
+        Assert.Equal(
+            [
+                ("ValidationException", "framework", "handler", null, 400, "convention"),
+                ("InvalidOperationException", "framework", "handler", null, 500, "unmapped"),
+                ("FormatException", "framework", "handler", null, 500, "unmapped"),
+                ("DbUpdateException", "framework", "handler", null, 500, "unmapped"),
+                ("DbUpdateConcurrencyException", "framework", "handler", null, 409, "convention"),
+            ],
+            Paths(result, "RenameItemCommand"));
+        Assert.Equal([("HttpRequestException", "framework", "handler", null, 500, "unmapped")], Paths(result, "ArchiveItemCommand"));
+        var save = result.Requests.Single(r => r.Name == "RenameItemCommand").FailurePaths.Single(f => f.Failure == "DbUpdateException");
+        Assert.Equal(("App/Rename.cs", 12), (save.Location!.File, save.Location.Line));
+    }
 }
