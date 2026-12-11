@@ -47,6 +47,7 @@ internal static class HandlerMetricsAnalyzer {
                     .OfType<TypeDeclarationSyntax>()] : Declarations(other);
                 foreach (var declaration in otherDeclarations)
                     if (declaration != located && HandlerMetricsCalculator.IsPartial(declaration) && declaration.Identifier.Text == located.Identifier.Text &&
+                        (declaration.TypeParameterList?.Parameters.Count ?? 0) == (located.TypeParameterList?.Parameters.Count ?? 0) &&
                         ComponentMetricsAnalyzer.FullName(declaration) == fullName)
                         parts.Add(HandlerMetricsCalculator.MeasureSyntax(declaration));
             }
