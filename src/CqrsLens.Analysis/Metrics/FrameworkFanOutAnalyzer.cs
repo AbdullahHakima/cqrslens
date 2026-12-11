@@ -32,7 +32,7 @@ internal static class FrameworkFanOutAnalyzer {
             var declarations = tree.GetRoot().DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)
                 .OfType<TypeDeclarationSyntax>().ToList();
             for (var i = 0; i < group.Count; i++)
-                if (Find(declarations, group[i].Name, group[i].Location!.Line) is { } declaration) counts[g][i] = Count(declaration, model);
+                if (Find(declarations, group[i].Name, group[i].Location!.Line) is { } declaration) counts[g][i] = Count(declaration, model, compilation);
         });
         for (var g = 0; g < groups.Count; g++) {
             var group = groups[g].ToList();
@@ -41,8 +41,19 @@ internal static class FrameworkFanOutAnalyzer {
         }
     }
 
-    internal static int Count(TypeDeclarationSyntax declaration, SemanticModel model) {
+    /// <summary>Distinct framework types the type references; a partial type counts all its declarations in scanned files.</summary>
+    internal static int Count(TypeDeclarationSyntax declaration, SemanticModel model, Compilation compilation) {
         var types = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        Collect(declaration, model, types);
+        if (HandlerMetricsCalculator.IsPartial(declaration) && model.GetDeclaredSymbol(declaration) is { } symbol)
+            foreach (var reference in symbol.DeclaringSyntaxReferences)
+                if (reference.SyntaxTree != declaration.SyntaxTree || reference.Span != declaration.Span)
+                    if (Path.IsPathRooted(reference.SyntaxTree.FilePath) && reference.GetSyntax() is TypeDeclarationSyntax part)
+                        Collect(part, compilation.GetSemanticModel(part.SyntaxTree, ignoreAccessibility: true), types);
+        return types.Count;
+    }
+
+    private static void Collect(TypeDeclarationSyntax declaration, SemanticModel model, HashSet<ITypeSymbol> types) {
         foreach (var name in declaration.DescendantNodes().OfType<SimpleNameSyntax>()) {
             if (name is IdentifierNameSyntax { IsVar: true } || IsMemberName(name)) continue;
             if (model.GetSymbolInfo(name).Symbol is not INamedTypeSymbol type) continue;
@@ -50,7 +61,6 @@ internal static class FrameworkFanOutAnalyzer {
             if (definition.TypeKind == TypeKind.Error || definition.SpecialType != SpecialType.None || IsScannedSource(definition)) continue;
             types.Add(definition);
         }
-        return types.Count;
     }
 
     /// <summary>

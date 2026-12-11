@@ -18,7 +18,7 @@ internal static class ComponentMetricsAnalyzer {
 
     /// <summary>A type declaration of a file, reduced to what the analyzer reads, so it can be kept between scans without the tree.</summary>
     private sealed record Declaration(string Identifier, int SpanStart, int FirstLine, int LastLine, string FullName, string[] DirectBases,
-        int IdentifierLine, int IdentifierColumn, HandlerMetricsCalculator.SyntaxMeasure Measure);
+        int IdentifierLine, int IdentifierColumn, HandlerMetricsCalculator.SyntaxMeasure Measure, bool IsPartial);
 
     /// <summary>Per-file declarations: a pure function of the file's text, reused for unchanged files (docs/design/incremental-rescans.md).</summary>
     private static readonly FileMemo<SourceFile, List<Declaration>> DeclarationsByFile = new();
@@ -30,7 +30,8 @@ internal static class ComponentMetricsAnalyzer {
                 var span = d.GetLocation().GetLineSpan();
                 var identifier = d.Identifier.GetLocation().GetLineSpan().StartLinePosition;
                 return new Declaration(d.Identifier.Text, d.SpanStart, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1, FullName(d),
-                    DirectBases(d).ToArray(), identifier.Line + 1, identifier.Character + 1, HandlerMetricsCalculator.MeasureSyntax(d));
+                    DirectBases(d).ToArray(), identifier.Line + 1, identifier.Character + 1, HandlerMetricsCalculator.MeasureSyntax(d),
+                    HandlerMetricsCalculator.IsPartial(d));
             }).ToList();
     }
 
@@ -84,16 +85,21 @@ internal static class ComponentMetricsAnalyzer {
         });
         List<Declaration>? DeclarationsIn(string relative) => trees.TryGetValue(relative, out var found) ? found : null;
 
+        // A partial type is one component however many declarations it has, so its parts are claimed together (project + full name).
         var claimed = new HashSet<(string File, int Start)>();
+        var claimedPartials = new HashSet<(string? Project, string FullName)>();
         foreach (var (location, name) in excluded)
-            if (location is not null && DeclarationsIn(location.File) is { } declarations && Find(declarations, name, location.Line) is { } found)
+            if (location is not null && DeclarationsIn(location.File) is { } declarations && Find(declarations, name, location.Line) is { } found) {
                 claimed.Add((location.File, found.SpanStart));
+                if (found.IsPartial && filesByRelativePath.TryGetValue(location.File, out var owner)) claimedPartials.Add((owner.ProjectName, found.FullName));
+            }
 
         // Kind order decides which kind a type gets when several apply; the stable sort keeps discovery order within a kind.
         var chosen = new List<(Declaration Declaration, ComponentKind Kind, SourceFile File)>();
         foreach (var candidate in candidates.OrderBy(c => c.Kind)) {
             if (DeclarationsIn(candidate.File) is not { } declarations || Find(declarations, candidate.Name, candidate.Line) is not { } declaration) continue;
             if (!claimed.Add((candidate.File, declaration.SpanStart))) continue;
+            if (declaration.IsPartial && !claimedPartials.Add((filesByRelativePath[candidate.File].ProjectName, declaration.FullName))) continue;
             var kind = candidate.Kind switch {
                 ComponentKind.Endpoint when IsController(declaration, classesBySimpleName) => ComponentKind.Controller,
                 ComponentKind.Entity when IsAggregateRoot(declaration, classesBySimpleName) => ComponentKind.AggregateRoot,
@@ -105,13 +111,28 @@ internal static class ComponentMetricsAnalyzer {
             result.ComponentMetrics.Add(new ComponentMetricsInfo {
                 Name = declaration.Identifier, FullName = declaration.FullName, Kind = kind, ProjectName = file.ProjectName,
                 Location = SourceLocation.FromLine(file.Path, result.RootPath, declaration.IdentifierLine, declaration.IdentifierColumn),
-                Metrics = HandlerMetricsCalculator.Complete(declaration.Measure, sourceTypeNames),
+                Metrics = HandlerMetricsCalculator.Complete(declaration.IsPartial ? PartialMeasure(declaration, file) : declaration.Measure, sourceTypeNames),
             });
         }
         result.ComponentMetrics.Sort((a, b) => {
             var byName = string.CompareOrdinal(a.FullName, b.FullName);
             return byName != 0 ? byName : string.CompareOrdinal(a.Location?.File, b.Location?.File);
         });
+
+        // The listed declaration first, then the type's other declarations in the same project (a partial type cannot span
+        // assemblies), by path and position.
+        HandlerMetricsCalculator.SyntaxMeasure PartialMeasure(Declaration listed, SourceFile listedFile) {
+            var parts = new List<HandlerMetricsCalculator.SyntaxMeasure> { listed.Measure };
+            if (!classesBySimpleName.TryGetValue(listed.Identifier, out var sameName)) return listed.Measure;
+            var files = sameName.Select(c => classFiles[c]).Append(listedFile)
+                .Where(f => string.Equals(f.ProjectName, listedFile.ProjectName, StringComparison.Ordinal))
+                .DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);
+            foreach (var file in files)
+                foreach (var other in DeclarationsByFile.Get(file, ParseDeclarations))
+                    if (other.IsPartial && other.FullName == listed.FullName && !(PathComparer.Ordinal.Equals(file.Path, listedFile.Path) && other.SpanStart == listed.SpanStart))
+                        parts.Add(other.Measure);
+            return HandlerMetricsCalculator.Combine(parts);
+        }
     }
 
     /// <summary>The named declaration covering the line, or for an unnamed candidate (an entrypoint) the innermost type covering it.</summary>
@@ -157,7 +178,7 @@ internal static class ComponentMetricsAnalyzer {
     private static bool IsController(Declaration declaration, Dictionary<string, List<CSharpScanner.ClassDecl>> classes) =>
         declaration.Identifier.EndsWith("Controller", StringComparison.Ordinal) || BaseChain(declaration.DirectBases, classes).Any(ControllerBases.Contains);
 
-    private static string FullName(TypeDeclarationSyntax declaration) {
+    internal static string FullName(TypeDeclarationSyntax declaration) {
         var parts = new List<string>();
         for (SyntaxNode? node = declaration; node is not null; node = node.Parent) {
             switch (node) {

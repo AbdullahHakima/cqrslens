@@ -119,6 +119,76 @@ public sealed class ComponentMetricsTests
         }.OrderBy(s => s.Split(' ')[1], StringComparer.Ordinal)), string.Join("\n", result.ComponentMetrics.Select(Describe)));
     }
 
+    /// <summary>P7.4: a partial type is one component measured over all its declarations in the project, in both modes.</summary>
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void PartialTypes_AreMeasuredOverAllTheirDeclarations(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture($"component-metrics-partial-{mode}");
+        fx.Project("App", sdk: "Microsoft.NET.Sdk.Web")
+          .File("App/Contracts.cs", """
+              namespace App.Reports;
+              public interface IReportService { int Count(); }
+              public interface IClock { DateTime Now { get; } }
+              public interface IStore { int Size { get; } }
+              public sealed class Money { public decimal Amount { get; init; } }
+              """)
+          .File("App/ReportService.cs", """
+              namespace App.Reports;
+              public partial class ReportService : IReportService
+              {
+                  private readonly IStore _store;
+                  public ReportService(IClock clock, IStore store) { _store = store; }
+                  public int Count() => _store.Size;
+              }
+              """)
+          .File("App/ReportService.Rules.cs", """
+              namespace App.Reports;
+              public partial class ReportService
+              {
+                  private sealed class Row { }
+                  public int Score(int x)
+                  {
+                      if (x > 0 && x < 5) return x;
+                      throw new ArgumentException("x");
+                  }
+                  private Money Price() => new Money();
+                  private Row First() => new Row();
+              }
+              """)
+          .File("App/Ping.cs", """
+              namespace App.Reports;
+              public sealed record PingQuery : IRequest<int>;
+              public sealed partial class PingHandler : IRequestHandler<PingQuery, int>
+              {
+                  public Task<int> Handle(PingQuery request, CancellationToken ct) => Task.FromResult(Check(1));
+              }
+              """)
+          .File("App/Ping.Check.cs", """
+              namespace App.Reports;
+              public sealed partial class PingHandler
+              {
+                  private static int Check(int value) => value > 0 ? value : throw new InvalidOperationException();
+              }
+              """);
+        var result = Analyzer.Analyze(fx.Root, mode);
+
+        var service = Assert.Single(result.ComponentMetrics, c => c.Name == "ReportService");
+        // 6 + 11 code lines; Score = 1 + if + && beats Count; fan-out IReportService, IStore, IClock, Money (Row is nested in a part).
+        Assert.Equal("Service App.Reports.ReportService App/ReportService.cs:2 17/2/4/3/Score", Describe(service));
+        var handler = Assert.Single(result.Handlers).Metrics!;
+        // 4 + 4 lines; Check (1 + ?:) is in the other part.
+        Assert.Equal((8, 2, "Check"), (handler.Lines, handler.CyclomaticComplexity, handler.MostComplexMember));
+        if (mode == AnalysisMode.Roslyn)
+        {
+            // The first part references source types only; ArgumentException comes from the second part.
+            Assert.Equal(1, service.Metrics.FrameworkFanOut);
+            // IRequestHandler<,> (shim), Task<T>, Task, CancellationToken, and InvalidOperationException from the second part.
+            Assert.Equal(5, handler.FrameworkFanOut);
+        }
+    }
+
     [Fact]
     public void JsonReport_ListsComponentMetricsWithKindAndLocation()
     {
