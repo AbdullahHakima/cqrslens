@@ -68,6 +68,10 @@ internal sealed partial class EfCoreTextModelBuilder {
             dbSet.EntityFullName = entityDecl.FullName;
             if (roots.Add(entityDecl.FullName)) orderedRoots.Add(entityDecl);
         }
+        if (_fluent.ContextEntities.TryGetValue(contextFullName, out var registered)) {
+            foreach (var fullName in registered)
+                if (!_fluent.IgnoresType(fullName) && _classes.TryGetValue(fullName, out var entry) && roots.Add(fullName)) orderedRoots.Add(entry.Decl);
+        }
         var entityDecls = new Dictionary<string, CSharpScanner.ClassDecl>(StringComparer.Ordinal);
         var queue = new Queue<CSharpScanner.ClassDecl>();
         foreach (var root in orderedRoots) { if (entityDecls.TryAdd(root.FullName, root)) queue.Enqueue(root); }
@@ -267,12 +271,24 @@ internal sealed partial class EfCoreTextModelBuilder {
             }
         }
         var knownDbContexts = result.DbContexts.Select(c => c.FullName).ToHashSet(StringComparer.Ordinal);
+        var configurationClasses = new List<(string FullName, string Target, string? Project)>();
+        var interfaceProjects = new Dictionary<string, HashSet<string?>>(StringComparer.Ordinal);
+        foreach (var (file, scan) in files) {
+            foreach (var decl in scan.Classes) configuration.ClassProjects.TryAdd(decl.FullName, file.ProjectName);
+            foreach (var decl in scan.InterfaceDecls) {
+                if (!interfaceProjects.TryGetValue(decl.Name, out var set)) interfaceProjects[decl.Name] = set = new HashSet<string?>();
+                set.Add(file.ProjectName);
+            }
+        }
+        foreach (var (name, projects) in interfaceProjects) if (projects.Count == 1) configuration.InterfaceProjects[name] = projects.First();
         foreach (var (file, scan) in files) {
             SourceMask? mask = null;
             foreach (var declaration in scan.Classes) {
                 var isContext = knownDbContexts.Contains(declaration.FullName) || CSharpScanner.IsDbContextBase(declaration.BaseList) ||
                                 IsTransitiveDbContext(declaration, hierarchy);
                 var configTarget = ResolveConfigurationTarget(declaration, hierarchy);
+                if (configTarget is not null && !declaration.IsAbstract) configurationClasses.Add((declaration.FullName, configTarget, file.ProjectName));
+                if (isContext) { configuration.ContextDeclarations.Add(declaration.FullName); configuration.ContextProjects.TryAdd(declaration.FullName, file.ProjectName); }
                 if (!isContext && configTarget is null) continue;
                 var methodName = isContext ? "OnModelCreating" : "Configure";
                 if (!file.Code.Contains(methodName, StringComparison.Ordinal)) continue;
@@ -283,7 +299,18 @@ internal sealed partial class EfCoreTextModelBuilder {
                     declaration, configTarget, hierarchy, classesByFull, configuration, seenRelationships);
             }
         }
+        ResolveContextRegistrations(configuration, configurationClasses);
         return configuration;
+    }
+    private static void ResolveContextRegistrations(FluentConfig configuration, List<(string FullName, string Target, string? Project)> configurationClasses) {
+        var targetByClass = configurationClasses.GroupBy(c => c.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Target, StringComparer.Ordinal);
+        foreach (var (context, entity, configurationClass, assemblyProject) in configuration.ContextRegistrations) {
+            if (entity is not null) configuration.RegisterContextEntity(context, entity);
+            else if (configurationClass is not null && targetByClass.TryGetValue(configurationClass, out var target)) configuration.RegisterContextEntity(context, target);
+            else if (assemblyProject is not null)
+                foreach (var c in configurationClasses.Where(c => string.Equals(c.Project, assemblyProject, StringComparison.Ordinal)).OrderBy(c => c.FullName, StringComparer.Ordinal))
+                    configuration.RegisterContextEntity(context, c.Target);
+        }
     }
     private static bool IsTransitiveDbContext(CSharpScanner.ClassDecl start, TypeHierarchy hierarchy) {
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -316,6 +343,12 @@ internal sealed partial class EfCoreTextModelBuilder {
                     if (!mask.IsCode(i)) continue;
                     if (code[i] == ';') break;
                     if (code[i] == '{') { openBrace = i; break; }
+                    if (code[i] == '=' && i + 1 < limit && code[i + 1] == '>') {
+                        // Expression-bodied: `protected override void OnModelCreating(ModelBuilder b) => b.ApplyConfigurationsFromAssembly(...);`
+                        var semicolon = FindExpressionEnd(code, mask, i + 2, limit);
+                        if (semicolon > i) return (i + 2, semicolon);
+                        break;
+                    }
                 }
                 if (openBrace < 0) continue;
                 var closeBrace = mask.FindMatchingBrace(openBrace);
@@ -323,6 +356,18 @@ internal sealed partial class EfCoreTextModelBuilder {
             }
         } catch (RegexMatchTimeoutException) { }
         return null;
+    }
+    private static int FindExpressionEnd(string code, SourceMask mask, int start, int limit) {
+        var depth = 0;
+        for (var i = start; i < limit; i++) {
+            if (!mask.IsCode(i)) continue;
+            switch (code[i]) {
+                case '(' or '[' or '{': depth++; break;
+                case ')' or ']' or '}': depth--; break;
+                case ';' when depth == 0: return i;
+            }
+        }
+        return -1;
     }
     private static int FindMatchingChar(string code, SourceMask mask, int start, char open, char close) {
         var depth = 0;
@@ -412,6 +457,8 @@ internal sealed partial class EfCoreTextModelBuilder {
             switch (call.Name) {
                 case "Entity" when call.Generic is not null:
                     entity = ResolveFluentType(call.Generic, declaration, hierarchy);
+                    if (entity is not null && configuration.ContextDeclarations.Contains(declaration.FullName))
+                        configuration.ContextRegistrations.Add((declaration.FullName, entity, null, null));
                     firstNav = inverseNav = fk = null;
                     firstIsColl = inverseIsColl = required = null;
                     break;
@@ -438,6 +485,14 @@ internal sealed partial class EfCoreTextModelBuilder {
                         if (ownedTarget is not null)
                             configuration.AddOwned(new OwnedNavigation(entity, ownedNav[0], ownedTarget, call.Name == "OwnsMany", call.Name == "ComplexProperty"));
                     }
+                    break;
+                case "ApplyConfiguration" when configuration.ContextDeclarations.Contains(declaration.FullName):
+                    if (NewObjectType(call.Args) is { } configType && ResolveFluentType(configType, declaration, hierarchy) is { } configClass)
+                        configuration.ContextRegistrations.Add((declaration.FullName, null, configClass, null));
+                    break;
+                case "ApplyConfigurationsFromAssembly" when configuration.ContextDeclarations.Contains(declaration.FullName):
+                    if (AssemblyProject(call.Args, declaration, hierarchy, configuration) is { } project)
+                        configuration.ContextRegistrations.Add((declaration.FullName, null, null, project));
                     break;
                 case "Owned" when call.Generic is not null:
                     if (ResolveFluentType(call.Generic, declaration, hierarchy) is { } ownedType) configuration.OwnedTypes.Add(ownedType);
@@ -569,6 +624,34 @@ internal sealed partial class EfCoreTextModelBuilder {
             return m.Success ? m.Groups["entity"].Value : null;
         } catch (RegexMatchTimeoutException) { return null; }
     }
+    [GeneratedRegex(@"^\s*new\s+(?<type>(?:global::)?[A-Za-z_][\w.]*(?:<[^()]*>)?)\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex NewObjectRegex();
+
+    [GeneratedRegex(@"^\s*typeof\s*\(\s*(?<type>[^()]+?)\s*\)\s*\.\s*(?:GetTypeInfo\s*\(\s*\)\s*\.\s*)?Assembly\s*$", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex TypeofAssemblyRegex();
+
+    [GeneratedRegex(@"^\s*(?:(?:System\.Reflection\.)?Assembly\s*\.\s*GetExecutingAssembly\s*\(\s*\)|(?:this\s*\.\s*)?GetType\s*\(\s*\)\s*\.\s*Assembly)\s*$", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex OwnAssemblyRegex();
+    private static string? NewObjectType(string args) {
+        var first = CSharpScanner.SplitTopLevel(args) is { Count: > 0 } parts ? parts[0] : "";
+        try { return NewObjectRegex().Match(first) is { Success: true } m ? m.Groups["type"].Value : null; } catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    /// <summary>The project whose configurations <c>ApplyConfigurationsFromAssembly(arg)</c> applies: the context's own for <c>GetExecutingAssembly()</c>/<c>GetType().Assembly</c>, the marker type's for <c>typeof(T).Assembly</c>; <see langword="null"/> when it cannot be told.</summary>
+    private static string? AssemblyProject(string args, CSharpScanner.ClassDecl context, TypeHierarchy hierarchy, FluentConfig configuration) {
+        var first = CSharpScanner.SplitTopLevel(args) is { Count: > 0 } parts ? parts[0].Trim() : "";
+        try {
+            if (OwnAssemblyRegex().IsMatch(first)) return configuration.ContextProjects.GetValueOrDefault(context.FullName);
+            if (TypeofAssemblyRegex().Match(first) is not { Success: true } m) return null;
+            var (name, typeArgs) = CSharpScanner.ParseTypeReference(m.Groups["type"].Value.Trim());
+            if (hierarchy.TryResolveClass(name, context.Namespace, context.Usings, context.ContainingTypes, typeArgs.Count, out _) is { } marker)
+                return string.Equals(marker.FullName, context.FullName, StringComparison.Ordinal)
+                    ? configuration.ContextProjects.GetValueOrDefault(context.FullName)
+                    : configuration.ClassProjects.GetValueOrDefault(marker.FullName);
+            return configuration.InterfaceProjects.TryGetValue(CSharpScanner.SimpleName(name), out var project) ? project : null;
+        } catch (RegexMatchTimeoutException) { return null; }
+    }
+
     /// <summary>The <paramref name="index"/>-th positional argument when it is a plain string literal (no concatenation or interpolation).</summary>
     internal static string? StringLiteralArgument(string args, int index) {
         var parts = CSharpScanner.SplitTopLevel(args);
@@ -882,6 +965,20 @@ internal sealed partial class EfCoreTextModelBuilder {
 
         /// <summary>Fluent <c>ToTable("name"[, "schema"])</c> per entity (first literal registration wins).</summary>
         public Dictionary<string, string> Tables { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Entity types a DbContext's <c>OnModelCreating</c> registers beyond its DbSets: <c>Entity&lt;T&gt;()</c>, <c>ApplyConfiguration(new XConfiguration())</c> and <c>ApplyConfigurationsFromAssembly(...)</c>, resolved after parsing.</summary>
+        public Dictionary<string, List<string>> ContextEntities { get; } = new(StringComparer.Ordinal);
+        internal HashSet<string> ContextDeclarations { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, string?> ContextProjects { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, string?> ClassProjects { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Interface simple name → project, only for names declared in exactly one project (marker interfaces for <c>typeof(IMarker).Assembly</c>).</summary>
+        internal Dictionary<string, string?> InterfaceProjects { get; } = new(StringComparer.Ordinal);
+        internal List<(string Context, string? Entity, string? ConfigurationClass, string? AssemblyProject)> ContextRegistrations { get; } = new();
+        internal void RegisterContextEntity(string context, string entity) {
+            if (!ContextEntities.TryGetValue(context, out var list)) ContextEntities[context] = list = new List<string>();
+            if (!list.Contains(entity, StringComparer.Ordinal)) list.Add(entity);
+        }
 
         /// <summary>Owned and complex navigations, keyed by owner and navigation name.</summary>
         public Dictionary<string, OwnedNavigation> OwnedNavigations { get; } = new(StringComparer.Ordinal);

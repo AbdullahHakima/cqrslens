@@ -53,6 +53,10 @@ internal sealed class EfCoreRoslynModelBuilder {
             dbSet.EntityFullName = entityDecl.FullName;
             if (roots.Add(entityDecl.FullName)) orderedRoots.Add(entityDecl);
         }
+        if (_fluent.ContextEntities.TryGetValue(contextFullName, out var registered)) {
+            foreach (var fullName in registered)
+                if (!_fluent.IgnoresType(fullName) && _index.TryGetClass(fullName, out var entry) && roots.Add(fullName)) orderedRoots.Add(entry);
+        }
         var entityDecls = new Dictionary<string, EntityDecl>(StringComparer.Ordinal);
         var queue = new Queue<EntityDecl>();
         foreach (var root in orderedRoots)
