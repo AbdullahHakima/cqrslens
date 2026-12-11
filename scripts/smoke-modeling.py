@@ -24,6 +24,7 @@ EXPECTED_TOOLS = {
     "get_system_overview",
     "trace_slice",
     "trace_entity_impact",
+    "get_data_model",
     "check_architecture",
     "trace_request_impact",
     "verify_claim",
@@ -106,10 +107,11 @@ def verify_mcp(tool, design):
         tool_call(22, "get_system_overview"),
         tool_call(23, "get_system_overview", service="SampleShop.Api"),
         tool_call(24, "get_system_overview", path="/tmp"),
+        tool_call(25, "get_data_model", dbContext="ShopDbContext"),
     ]
     payload = "\n".join(json.dumps(message) for message in messages) + "\n"
     raw_lines = [json.loads(line) for line in run(tool, SAMPLE, "--mcp", stdin=payload).splitlines()]
-    expect([message["id"] for message in raw_lines] == list(range(1, 25)), "Unexpected MCP response IDs")
+    expect([message["id"] for message in raw_lines] == list(range(1, 26)), "Unexpected MCP response IDs")
     responses = {}
     for message in raw_lines:
         expect("result" in message, f"MCP request failed: {message}")
@@ -119,7 +121,7 @@ def verify_mcp(tool, design):
     expect({"tools", "prompts"} <= responses[1]["capabilities"].keys(), "Missing MCP capabilities")
 
     listed_tools = responses[2]["tools"]
-    expect(len(listed_tools) == 14, f"Expected 14 tools, got {len(listed_tools)}")
+    expect(len(listed_tools) == 15, f"Expected 15 tools, got {len(listed_tools)}")
     expect(EXPECTED_TOOLS == {t["name"] for t in listed_tools}, "Unexpected MCP tool catalog")
     expect(all(t["annotations"]["readOnlyHint"] is True for t in listed_tools), "All MCP tools must be read-only")
 
@@ -173,6 +175,8 @@ def verify_mcp(tool, design):
            f"get_system_overview(service=SampleShop.Api) missing SampleShop.Api: {focused_overview}")
     expect(responses[24]["isError"] is True and "escapes allowed MCP workspace roots" in responses[24]["content"][0]["text"],
            f"Expected MCP path guard rejection for get_system_overview(path=/tmp), got {responses[24]}")
+    data_model = text_result(responses[25])
+    expect("erDiagram" in data_model and "## ShopDbContext" in data_model, f"get_data_model missing the ShopDbContext ER diagram: {data_model}")
 
     return proposal, verification, draft, impact, tdd
 

@@ -78,7 +78,7 @@ internal static class McpToolInvoker {
         return toolName switch {
             "get_architecture_dna" => McpResponses.BuildToolResult(idNode,
                 AgentReportGenerator.GenerateDnaAndIndex(result, arguments.IncludeIndex), isError: false),
-            "trace_slice" => TraceSlice(idNode, result, arguments), "trace_entity_impact" => McpResponses.BuildToolResult(
+            "trace_slice" => TraceSlice(idNode, result, arguments), "get_data_model" => DataModel(idNode, result, arguments), "trace_entity_impact" => McpResponses.BuildToolResult(
                 idNode, AgentReportGenerator.GenerateEntityImpact(result, arguments.Entity!,
                     string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase), arguments.Limit),
                 isError: false), "check_architecture" => McpResponses.BuildToolResult(idNode, IsGrouped(arguments.GroupBy)
@@ -92,6 +92,12 @@ internal static class McpToolInvoker {
                 AgentReportGenerator.VerifyClaim(result, arguments.Subject, arguments.Relation, arguments.ClaimObject), isError: false),
             _ => McpResponses.BuildError(idNode, -32602, $"Unknown tool: {toolName}"),
         };
+    }
+    private static string DataModel(JsonNode? idNode, AnalysisResult result, McpToolArguments arguments) {
+        var contains = string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase);
+        return IsJsonFormat(arguments.Format)
+            ? McpResponses.BuildStructuredToolResult(idNode, AgentDataModelGenerator.GenerateJson(result, arguments.DbContext, arguments.Entity, contains, arguments.Limit))
+            : McpResponses.BuildToolResult(idNode, AgentDataModelGenerator.GenerateText(result, arguments.DbContext, arguments.Entity, contains, arguments.Limit), isError: false);
     }
     private static string TraceSlice(JsonNode? idNode, AnalysisResult result, McpToolArguments arguments) {
         if (IsJsonFormat(arguments.Format)) {
@@ -133,13 +139,13 @@ internal static class McpToolInvoker {
             !string.Equals(arguments.Analysis, "roslyn", StringComparison.OrdinalIgnoreCase)) { return "error: 'analysis' must be 'text' or 'roslyn'."; }
         var maxLimit = toolName switch {
             "check_architecture" => AgentReportGenerator.MaxCheckLimit, "diff_architecture" => AgentReportGenerator.MaxDiffLimit,
-            "trace_entity_impact" => 50, "trace_request_impact" => 50, _ => 25,
+            "trace_entity_impact" => 50, "trace_request_impact" => 50, "get_data_model" => AgentDataModelGenerator.MaxContextLimit, _ => 25,
         };
         if (arguments.RequestedLimit is { } limit && (limit < 1 || limit > maxLimit))
             return $"error: 'limit' must be between 1 and {maxLimit} (omit it for the default).";
         if (!string.IsNullOrWhiteSpace(arguments.Match) && !string.Equals(arguments.Match, "exact", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase)) { return "error: 'match' must be 'exact' or 'contains'."; }
-        if (toolName == "trace_slice" && !string.IsNullOrWhiteSpace(arguments.Format) &&
+        if (toolName is "trace_slice" or "get_data_model" && !string.IsNullOrWhiteSpace(arguments.Format) &&
             !string.Equals(arguments.Format, "text", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(arguments.Format, "json", StringComparison.OrdinalIgnoreCase)) { return "error: 'format' must be 'text' or 'json'."; }
         if (toolName == "check_architecture" && arguments.Rules is { Count: > 0 }) {
@@ -348,7 +354,7 @@ internal static class McpToolInvoker {
         string? Entity, string? Match, bool IncludeIndex, int? RequestedLimit,
         string? Subject, string? Relation, string? ClaimObject, IReadOnlyList<string>? Rules,
         string? Severity, string? CheckTarget, string? Format, string? Request, string? GroupBy, string? Base, string? TargetKind = null, int? MaxDepth = null,
-        string? TestResultsPath = null, string? Service = null, bool IncludeTests = false) {
+        string? TestResultsPath = null, string? Service = null, bool IncludeTests = false, string? DbContext = null) {
         public int Limit => RequestedLimit.GetValueOrDefault();
         public static bool TryRead(JsonObject? raw, out McpToolArguments arguments, out string? error) {
             try {
@@ -361,7 +367,8 @@ internal static class McpToolInvoker {
                     raw?["format"]?.GetValue<string>(), raw?["request"]?.GetValue<string>(),
                     raw?["groupBy"]?.GetValue<string>(), raw?["base"]?.GetValue<string>(),
                     raw?["targetKind"]?.GetValue<string>(), raw?["maxDepth"]?.GetValue<int>(),
-                    raw?["testResultsPath"]?.GetValue<string>(), raw?["service"]?.GetValue<string>(), raw?["includeTests"]?.GetValue<bool>() ?? false);
+                    raw?["testResultsPath"]?.GetValue<string>(), raw?["service"]?.GetValue<string>(), raw?["includeTests"]?.GetValue<bool>() ?? false,
+                    raw?["dbContext"]?.GetValue<string>());
                 error = null;
                 return true;
             } catch (Exception ex) when (ex is InvalidOperationException or FormatException) {

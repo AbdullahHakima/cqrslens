@@ -24,6 +24,7 @@ internal static class DataModelView {
             contexts.Count(c => c.EntityCount == 0), contexts.Sum(c => c.EntityCount),
             contexts.Sum(c => c.RelationshipCount), contexts.Sum(c => c.DbSets.Count));
     }
+    internal static ContextView BuildContext(DbContextInfo context) => BuildContext(context, new Dictionary<string, int>(StringComparer.Ordinal) { [context.Name] = 1 });
     private static ContextView BuildContext(DbContextInfo context, Dictionary<string, int> nameCounts) {
         var entities = context.Entities.OrderBy(e => e.FullName, StringComparer.Ordinal).ToList();
         var entityFullNames = new HashSet<string>(entities.Select(e => e.FullName), StringComparer.Ordinal);
@@ -44,6 +45,18 @@ internal static class DataModelView {
     internal static string KeyLabel(EntityInfo entity) {
         var keys = entity.Properties.Where(p => p.IsKey).Select(p => p.Name).ToList();
         return keys.Count == 0 ? "—" : string.Join(", ", keys);
+    }
+    /// <summary>How the entity maps: table, keyless, owned/complex, and base entity; "—" when nothing beyond conventions is known.</summary>
+    internal static string MappingLabel(ContextView context, EntityInfo entity) {
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(entity.Table)) parts.Add("table " + entity.Table);
+        if (entity.Ownership is { } ownership) parts.Add(ownership);
+        if (entity.IsKeyless) parts.Add("keyless");
+        if (entity.BaseEntity is { } baseName) {
+            var baseEntity = context.Entities.FirstOrDefault(e => string.Equals(e.FullName, baseName, StringComparison.Ordinal));
+            parts.Add("inherits " + (baseEntity is null ? baseName : EntityLabel(context, baseEntity)));
+        }
+        return parts.Count == 0 ? "—" : string.Join(" · ", parts);
     }
     internal static string DbSetLabel(ContextView context, EntityInfo entity) {
         var isUniqueEntityName = context.Entities.Count(e => string.Equals(e.Name, entity.Name, StringComparison.Ordinal)) == 1;

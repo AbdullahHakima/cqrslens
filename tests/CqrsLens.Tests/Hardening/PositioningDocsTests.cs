@@ -22,7 +22,7 @@ public sealed class PositioningDocsTests
         var text = RepoFile(file);
         var counts = Regex.Matches(text, @"\*{0,2}(\d+)\*{0,2} (?:evidence-backed |read-only )?(?:MCP )?tools\b").Select(m => int.Parse(m.Groups[1].Value)).ToList();
         Assert.NotEmpty(counts);
-        // NDepend's server also has 14 tools; every count in these files must be ours or theirs, never a stale one.
+        // Every digit count in these files is ours; NDepend's server count is spelled out in words so it cannot be mistaken for a stale one of ours.
         Assert.All(counts, c => Assert.Equal(McpToolCatalog.KnownTools.Count, c));
     }
 

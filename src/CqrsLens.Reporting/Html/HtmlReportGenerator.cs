@@ -405,10 +405,11 @@ public static class HtmlReportGenerator {
             foreach (var context in view.Contexts.Where(c => c.EntityCount > 0)) {
                 html.AppendLine("<details class=\"data-model-context\">");
                 html.AppendLine($"<summary>{Encode(context.DisplayName)} — {context.EntityCount} entities, " + $"{context.RelationshipCount} relationships</summary>");
-                html.AppendLine("<table><thead><tr><th>Entity</th><th>Key</th><th>Mapped DbSet</th></tr></thead><tbody>");
+                html.AppendLine("<table><thead><tr><th>Entity</th><th>Key</th><th>Mapped DbSet</th><th>Mapping</th></tr></thead><tbody>");
                 foreach (var entity in context.Entities)
                     html.AppendLine($"<tr><td>{Encode(DataModelView.EntityLabel(context, entity))}</td>" + $"<td>{Encode(DataModelView.KeyLabel(entity))}</td>" +
-                                    $"<td>{Encode(DataModelView.DbSetLabel(context, entity))}</td></tr>");
+                                    $"<td>{Encode(DataModelView.DbSetLabel(context, entity))}</td>" +
+                                    $"<td>{Encode(DataModelView.MappingLabel(context, entity))}</td></tr>");
                 html.AppendLine("</tbody></table>");
                 if (context.Relationships.Count > 0) {
                     html.AppendLine("<table><thead><tr><th>Principal</th><th>Dependent</th><th>Navigation</th>" + "<th>FK</th><th>Kind</th></tr></thead><tbody>");
