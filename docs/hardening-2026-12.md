@@ -704,3 +704,24 @@ Approved by the owner on 11 December 2026. Same rules as before.
   Problems panel). The first capture had a stray "All installed extensions are temporarily disabled" toast: `--disable-extensions`
   causes it. The screenshot run now isolates extensions with an empty `--extensions-dir` instead, and ffmpeg no longer draws the
   mouse cursor. The test runs keep `--disable-extensions`. The 0.1.0 .vsix and screenshot are left in place for comparison.
+
+## P6.1 Unsaved editor buffers: done (983e451 CLI/serve, 2a6a42d extension)
+
+Design: [design/unsaved-buffers.md](design/unsaved-buffers.md).
+
+- **Model:** an overlay maps an absolute path to buffer text and replaces that file's content for one scan. Only existing `.cs`
+  files under the scan root are overlaid; other entries are ignored (project discovery, compile-item ownership and markup
+  discovery keep reading disk). The single substitution point is `SourceWorkspace.Build`, so text and Roslyn mode see the same text.
+- **Cache:** an overlaid file's stat entry becomes `(length -1, mtime 0, SHA-256 of the buffer)`. Disk/overlay transitions always
+  miss, equal buffers hit, and typing re-parses only the edited file. BuildKey is unchanged (one slot per root and options).
+- **Surfaces:** `AnalysisOptions.SourceOverlays`; CLI `--overlays FILE` (JSON object; bad files exit 1); `--serve` `run` takes
+  `params.overlays`, and `initialize` advertises `capabilities.overlays` (protocol stays 1).
+- **Extension 0.3.0:** collects dirty `file:` `.cs` documents under the root for every scan, hotspot and Markdown run. Serve sends
+  them in the request; one-shot writes a 0600 temp file passed as `--overlays` and removes it. `noctua.rescanOnChange` (default on)
+  debounces edits by `noctua.rescanOnChangeDelayMs` (1500 ms); a save cancels a pending edit rescan; revert and
+  close-without-saving rescan from disk. A 0.2.0 CLI (no capability / unknown `--overlays`) scans the saved files, logged once.
+- **Tests:** .NET +7 (overlay output byte-identical to a cold scan of the saved buffer in text and Roslyn across disk → overlay →
+  overlay → disk transitions; ignored entries and BOM; `--overlays` parsing and errors; serve capability, pass-through, rejection
+  and a real serve session). Extension unit 68 → 74 (collection filters, temp file, serve/one-shot/old-CLI paths); integration
+  11 → 12 (edit without saving → rescan sees it via serve and one-shot → revert → gone).
+- **Not supported (documented):** unsaved `.razor`/`.cshtml`/project files, and new files that do not exist on disk yet.
