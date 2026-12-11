@@ -94,13 +94,14 @@ public class McpServerTests
         // 3. tools/list
         var listResp = JsonNode.Parse(lines[2])!.AsObject();
         var tools = listResp["result"]!["tools"]!.AsArray();
-        Assert.Equal(15, tools.Count);
+        Assert.Equal(16, tools.Count);
         var toolNames = tools.Select(t => t!["name"]!.GetValue<string>()).ToList();
         Assert.Contains("get_architecture_dna", toolNames);
         Assert.Contains("get_system_overview", toolNames);
         Assert.Contains("trace_slice", toolNames);
         Assert.Contains("trace_entity_impact", toolNames);
         Assert.Contains("get_data_model", toolNames);
+        Assert.Contains("get_workspace_topology", toolNames);
         Assert.Contains("check_architecture", toolNames);
         Assert.Contains("trace_request_impact", toolNames);
         Assert.Contains("verify_claim", toolNames);

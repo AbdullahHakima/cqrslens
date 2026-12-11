@@ -7,7 +7,7 @@ namespace CqrsLens;
 /// <summary>Declares the MCP tool catalog and its JSON input schemas.</summary>
 internal static class McpToolCatalog {
     public static readonly HashSet<string> KnownTools = new(StringComparer.Ordinal) {
-        "get_architecture_dna", "get_system_overview", "trace_slice", "trace_entity_impact", "get_data_model",
+        "get_architecture_dna", "get_system_overview", "trace_slice", "trace_entity_impact", "get_data_model", "get_workspace_topology",
         "check_architecture", "trace_request_impact", "verify_claim", "diff_architecture",
         McpModelingTools.EvaluateArchitectureProposal, McpModelingTools.PlanSliceTests, McpModelingTools.VerifySliceDesign, McpModelingTools.DraftSliceDesign,
         McpModelingTools.AnalyzeChangeImpact, McpModelingTools.VerifyTddCycle,
@@ -49,6 +49,11 @@ internal static class McpToolCatalog {
                     ["match"] = StrProp("Entity-name matching mode (default 'exact'). 'contains' matches substrings of the full name.", "exact", "contains"),
                     ["format"] = StrProp("Output form: 'text' (default, Mermaid diagram and mapping table) or 'json' (structured entities and relationships).", "text", "json"),
                     ["limit"] = LimitProperty(AgentDataModelGenerator.MaxContextLimit, "Maximum DbContexts to return (default 10). Remaining matches are counted, not printed."),
+                    ["path"] = PathProperty(), ["analysis"] = AnalysisProperty(),
+                })), Tool("get_workspace_topology",
+                "Returns how the solutions under 'path' form deployable units and distributed systems: each solution's role (unit, duplicate, subset of another, or aggregate of others), the units (service, orchestration, library, tests) with their host projects, and the evidence links between units (integration events with the contract package or project the consumer references, HTTP/gRPC clients, .proto client/server stubs, Aspire references, docker-compose depends_on and service URLs) with File:Line sources. A system of two or more linked service units is distributed (Microservices). Ambiguous evidence is counted under refusedLinks instead of guessed. Set format='json' for structured data. Requires a folder holding two or more solutions.",
+                Obj(new JsonObject {
+                    ["format"] = StrProp("Output form: 'text' (default, Markdown tables and a Mermaid unit graph) or 'json'.", "text", "json"),
                     ["path"] = PathProperty(), ["analysis"] = AnalysisProperty(),
                 })), Tool("check_architecture",
                 "Runs CqrsLens static architecture rules (LayerViolation, ApplicationLayerViolation, CircularProjectDependency, CircularServiceDependency, MissingHandler, MultipleHandlers, CommandWithoutValidator, OrphanValidator, OrphanNotification, etc.) and returns all active findings with File:Line locations. Optionally filter by rule code, severity and target scope; filters compose (AND). A filtered query states the filter and the total matching count, then a page of findings. With no filter the answer is the unfiltered finding list. Set groupBy='project' to return counts first, grouped by project (module) with the per-project rule breakdown, ordered by count descending.",
