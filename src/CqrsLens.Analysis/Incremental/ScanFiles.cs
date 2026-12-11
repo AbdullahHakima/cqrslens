@@ -49,6 +49,23 @@ internal sealed class ScanFiles {
     /// <summary>True when listings come from the scan's stat walk rather than fresh walks (tests).</summary>
     internal bool UsesStatWalk => _underRoot is not null;
 
+    /// <summary>
+    /// Non-MSBuild inputs of the workspace topology: compose files, <c>.proto</c> files and Dockerfiles (docs/design/cross-solution-microservices.md),
+    /// sorted case-insensitively with an ordinal tie-break so the stat walk and a fresh walk list them in the same order.
+    /// </summary>
+    public List<string> WorkspaceInputs() {
+        var files = _underRoot?.Where(p => IsWorkspaceInput(Path.GetFileName(p.AsSpan()))).ToList()
+            ?? ProjectFileDiscovery.FindFiles(_root, static name => IsWorkspaceInput(name));
+        files.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a, b) is var c && c != 0 ? c : string.CompareOrdinal(a, b));
+        return files;
+    }
+
+    /// <summary>True for a file name the workspace topology reads; the analysis cache tracks these so an edit invalidates a warm result.</summary>
+    internal static bool IsWorkspaceInput(ReadOnlySpan<char> name)
+        => ComposeFileReader.IsComposeFileName(name) || Path.GetExtension(name).Equals(".proto", StringComparison.OrdinalIgnoreCase) ||
+           name.Equals("Dockerfile", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Dockerfile.", StringComparison.OrdinalIgnoreCase) ||
+           name.EndsWith(".Dockerfile", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Same as <see cref="ProjectFileDiscovery.FindSourceFiles"/> for the root.</summary>
     public List<string> SourceFiles() => WithExtensions([".cs"]) ?? ProjectFileDiscovery.FindSourceFiles(_root);
 

@@ -375,7 +375,9 @@ public static class Analyzer {
                 || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
                 || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)
                 // Project evaluation reads packages.config next to a project (MsBuildProjectLoader); P6.2 found an added one went unseen.
-                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)) return true;
+                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)
+                // Compose files, .proto files and Dockerfiles feed the workspace topology.
+                || ScanFiles.IsWorkspaceInput(name)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }

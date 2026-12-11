@@ -131,7 +131,7 @@ internal static class WorkspaceTopologyBuilder {
     }
 
     /// <summary>Link sources added by later steps (compose files, proto contracts); each reads only its own inputs.</summary>
-    private static readonly Action<SystemEntrypointDiscovery.Context, Linker>[] ExtraLinkSources = [];
+    private static readonly Action<SystemEntrypointDiscovery.Context, Linker>[] ExtraLinkSources = [WorkspaceComposeLinks.Link];
 
     internal static List<Solution> ReadSolutions(AnalysisResult result, IReadOnlyList<string>? explicitSolutions) {
         var list = new List<Solution>();
