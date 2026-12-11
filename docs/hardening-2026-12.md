@@ -641,3 +641,12 @@ Approved by the owner on 11 December 2026. Same rules as before.
   handler and component lenses add `(+N framework)` in Roslyn mode. The jt-clean fixture gained only the `componentMetrics` section.
   Tests: 67 unit tests (component lenses, framework fan-out text, old-CLI reports) and an integration test that a component lens is shown
   on its declaration line (11 integration tests pass on SampleShop).
+
+## P5.3 Failure paths beyond handlers
+
+- Design note first: [docs/design/failure-paths-2.md](design/failure-paths-2.md). Decisions: non-validation behaviors attach to slices
+  only as far as the source shows they apply (attribute-gated → requests with that attribute; `where TRequest : X` → requests of X;
+  otherwise all); endpoint-written statuses are a new `kind: status` with `statusSource: direct` scanned only in the endpoint's own code
+  (helpers are mappings, already covered); domain calls go two levels, still only for method names exactly one domain class declares;
+  framework exceptions come from a short table of documented contracts, and `SaveChanges` only on members typed as a DbContext or an
+  interface resolved to one. The component-metrics design note is marked implemented, with its measurement limits written down.

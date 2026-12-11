@@ -1,6 +1,6 @@
 # Component metrics (P5.2, extends R3)
 
-Status: design. Extends [handler-metrics.md](handler-metrics.md) from handlers to the other types a reviewer reads.
+Status: implemented on `hardening/2026-12` (P5.2). Extends [handler-metrics.md](handler-metrics.md) from handlers to the other types a reviewer reads.
 
 ## Goal
 
@@ -82,6 +82,15 @@ off or into errors like every built-in check. Findings are warnings, flow into `
 The thresholds are part of the analysis cache key.
 
 Why not default limits: the same reason as R3. Defaults would add warnings to every existing baseline on upgrade.
+
+### Limits of the measurement
+
+- Syntax only (both modes): a `partial` type is measured per declaration, the one the kind was found on; generated code that is not
+  in the scanned files is not measured.
+- For entities, `constructorDependencies` is the largest constructor parameter count; it is a size signal, not DI coupling.
+- Entity and aggregate recognition is by base-type names (`*Entity`, `EntityBase`, `IAggregateRoot`, `*AggregateRoot`) along scanned
+  base chains, plus EF-mapped entities. A domain class with none of these and no `DbSet` is not listed.
+- Text mode has no `frameworkFanOut`; see above for why Roslyn's is a lower bound.
 
 ## Surfaces
 
