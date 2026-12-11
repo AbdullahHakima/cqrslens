@@ -49,6 +49,9 @@ public static partial class CSharpScanner {
 
         /// <summary>Properties used by the EF Core ER model; parsed best-effort from source.</summary>
         public List<PropertyDecl> Properties { get; } = new();
+
+        /// <summary>Getter-only properties (`{ get; }`, accessor bodies without set/init, or expression-bodied). Only the EF Core model reads them: EF maps getter-only collection navigations by convention and other members once Fluent configuration names them.</summary>
+        public List<PropertyDecl> GetterOnlyProperties { get; } = new();
         public string FullName {
             get {
                 var typePath = ContainingTypes.Count == 0 ? Name : string.Join(".", ContainingTypes) + "." + Name;

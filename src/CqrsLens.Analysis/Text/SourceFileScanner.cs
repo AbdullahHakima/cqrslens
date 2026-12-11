@@ -23,6 +23,11 @@ internal static partial class SourceFileScanner {
     [GeneratedRegex(@"(?<![A-Za-z0-9_])(?<attrs>(?:\[[^\[\]]*\]\s*)*)(?<mods>(?:(?:public|private|protected|internal|static|virtual|override|sealed|required|new|readonly|abstract|unsafe|partial|extern)\s+)*)(?!\b(?:class|record|struct|interface|enum|namespace|return)\b)(?<type>(?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*(?:\s*<[^;{}()=]*>)?(?:\s*\[\s*\])*\??)\s+(?<name>[A-Za-z_]\w*)\s*(?<rest>\{\s*(?:(?:public|private|protected|internal)\s+)?(?:get|set|init)\b)",
         RegexOptions.Singleline, matchTimeoutMilliseconds: 2000)]
     private static partial Regex PropertyRegex();
+    // Getter-only property heads: `Type Name => ...` or `Type Name { get ...` with no top-level set/init. EF Core maps these as
+    // collection navigations by convention and as any member once Fluent configuration names it, so only the EF model reads them.
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?<attrs>(?:\[[^\[\]]*\]\s*)*)(?<mods>(?:(?:public|private|protected|internal|static|virtual|override|sealed|required|new|readonly|abstract|unsafe|partial|extern)\s+)*)(?!\b(?:class|record|struct|interface|enum|namespace|return|case|is|as|out|in|ref|await|yield|throw|new|var|operator|implicit|explicit|event|delegate)\b)(?<type>(?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*(?:\s*<[^;{}()=]*>)?(?:\s*\[\s*\])*\??)\s+(?<name>[A-Za-z_]\w*)\s*(?<rest>=>|\{\s*get\b)",
+        RegexOptions.Singleline, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex GetterOnlyPropertyRegex();
     // Matches: interface Name<...> [: base list] { or ;
     [GeneratedRegex(@"\binterface\s+(@?\w+)(?:<([^>]*)>)?\s*(?:(?!where\b)\s*:\s*([^{;]+?))?\s*(?:\s*where\s+\w+\s*:[^{;]+)?[{;]", RegexOptions.Singleline,
         matchTimeoutMilliseconds: 2000)]
@@ -159,6 +164,58 @@ internal static partial class SourceFileScanner {
             } catch (RegexMatchTimeoutException) { }
         }
         foreach (var decl in scan.Classes) { if (decl.IsRecord) AddPrimaryConstructorProperties(decl); }
+        PopulateGetterOnlyProperties(scan, code, maskedCode, mask);
+    }
+    private static void PopulateGetterOnlyProperties(CSharpScanner.FileScan scan, string code, string maskedCode, SourceMask mask) {
+        if (!maskedCode.Contains("=>", StringComparison.Ordinal) && !maskedCode.Contains("get", StringComparison.Ordinal)) return;
+        try {
+            foreach (Match m in GetterOnlyPropertyRegex().Matches(maskedCode)) {
+                if (!mask.IsCode(m.Index)) continue;
+                var owner = InnermostClass(scan.Classes, m.Index);
+                if (owner is null || owner.BodyOpenIndex < 0 || m.Index <= owner.BodyOpenIndex || m.Index >= owner.BodySpan.End) continue;
+                var name = m.Groups["name"].Value;
+                if (name is "this" or "get" or "set" or "init" || StaticOrConstRegex().IsMatch(m.Groups["mods"].Value)) continue;
+                if (!StartsMemberDeclaration(maskedCode, m.Index) || !IsDirectMember(maskedCode, owner.BodyOpenIndex, m.Index)) continue;
+                var rest = m.Groups["rest"];
+                if (rest.Value != "=>") {
+                    var accessors = TopLevelAccessorText(maskedCode, rest.Index);
+                    if (accessors is null || SetterOrInitRegex().IsMatch(accessors)) continue;
+                }
+                var rawType = m.Groups["type"].Value.Trim();
+                var property = new CSharpScanner.PropertyDecl {
+                    Name = name, Type = NormalizeTypeSpacing(rawType), IsNullable = EfAnnotations.IsNullable(rawType), HasSetter = false,
+                    IsPublic = PublicModifierRegex().IsMatch(m.Groups["mods"].Value), IsStatic = false, SourceIndex = m.Index,
+                };
+                var attrsGroup = m.Groups["attrs"];
+                if (attrsGroup.Length > 0) {
+                    foreach (Match attribute in AttributeBracketRegex().Matches(attrsGroup.Value))
+                        AddSplitAttributes(code.Substring(attrsGroup.Index + attribute.Index, attribute.Length), property.Attributes);
+                }
+                owner.GetterOnlyProperties.Add(property);
+            }
+        } catch (RegexMatchTimeoutException) { }
+    }
+
+    /// <summary>True when the text before <paramref name="index"/> ends a previous member or opens the body (so the match is not inside an expression).</summary>
+    private static bool StartsMemberDeclaration(string maskedCode, int index) {
+        var i = index - 1;
+        while (i >= 0 && char.IsWhiteSpace(maskedCode[i])) i--;
+        return i < 0 || maskedCode[i] is ';' or '{' or '}' or ']';
+    }
+
+    /// <summary>True when <paramref name="index"/> sits directly in the type body that opens at <paramref name="bodyOpen"/> (not in a nested block or parenthesis).</summary>
+    private static bool IsDirectMember(string maskedCode, int bodyOpen, int index) {
+        var braces = 0;
+        var parens = 0;
+        for (var i = bodyOpen + 1; i < index; i++) {
+            switch (maskedCode[i]) {
+                case '{': braces++; break;
+                case '}': braces--; break;
+                case '(': parens++; break;
+                case ')': parens--; break;
+            }
+        }
+        return braces == 0 && parens == 0;
     }
     /// <summary>The text of the accessor block opening at <paramref name="open"/> with nested accessor bodies removed, or <see langword="null"/> when the block does not close.</summary>
     internal static string? TopLevelAccessorText(string maskedCode, int open) {
