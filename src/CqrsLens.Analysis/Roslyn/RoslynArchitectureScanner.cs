@@ -18,6 +18,8 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
             .Select(f => (File: f.File, Scan: f.Scan!)).ToList();
         var injectedByPath = TextArchitectureScanner.ApplyGlobalUsings(ordered, result.Projects);
         RoslynDuplicateTypeDetector.Report(ordered, result);
+        var phases = new Analyzer.PhaseRecorder(result);
+        phases.Record("Roslyn: setup");
         var hierarchy = new TypeHierarchy(ordered.SelectMany(o => o.Scan.Classes), ordered.SelectMany(o => o.Scan.InterfaceDecls));
         var scansByPath = new Dictionary<string, CSharpScanner.FileScan>(PathComparer.Ordinal);
         foreach (var item in ordered) scansByPath.TryAdd(item.File.Path, item.Scan);
@@ -26,6 +28,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
         Dictionary<string, List<(SourceFile File, SyntaxTree Tree)>>? parsedByProject = null;
         Compilation? compilation = null;
         FactSession? facts = null;
+        Dictionary<SyntaxTree, ComputedFacts>? computed = null;
         foreach (var project in allFiles.GroupBy(f => f.ProjectName ?? "", StringComparer.OrdinalIgnoreCase)) {
             var ownFiles = project.ToList();
             var projectLabel = string.IsNullOrEmpty(project.Key) ? "(no project)" : project.Key;
@@ -34,12 +37,21 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                     parsed = RoslynCompilationBuilder.ParseSourceFiles(allFiles, injectedByPath);
                     parsedByProject = parsed.GroupBy(p => p.File.ProjectName ?? "", StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+                    phases.Record("Roslyn: parse");
                 }
-                compilation ??= RoslynCompilationBuilder.CreateCompilation(parsed.Select(p => p.Tree));
+                if (compilation is null) {
+                    compilation = RoslynCompilationBuilder.CreateCompilation(parsed.Select(p => p.Tree));
+                    facts = FactSession.Begin(result.RootPath, parsed, compilation, scansByPath, markers, handlerMarkers, handlerRoots);
+                    phases.Record("Roslyn: compilation");
+                }
                 facts ??= FactSession.Begin(result.RootPath, parsed, compilation, scansByPath, markers, handlerMarkers, handlerRoots);
+                if (computed is null) {
+                    computed = ComputeAllFacts(parsed, compilation, facts, scansByPath, hierarchy, markers, handlerMarkers, result.RootPath);
+                    phases.Record("Roslyn: bind facts");
+                }
                 var projectParsed = parsedByProject is not null && parsedByProject.TryGetValue(project.Key, out var list) ? list
                     : new List<(SourceFile File, SyntaxTree Tree)>();
-                ScanProject(projectParsed, compilation, facts, scansByPath, hierarchy, markers, handlerMarkers, handlerRoots, result, projectLabel);
+                ScanProject(projectParsed, computed, scansByPath, hierarchy, markers, handlerRoots, result, projectLabel);
             } catch (Exception ex) {
                 foreach (var file in ownFiles) result.RecordSkippedFile(file.Path);
                 result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.RoslynScanFailureCode,
@@ -47,13 +59,16 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                     ownFiles.Count > 0 ? SourceLocation.FromLine(ownFiles[0].Path, result.RootPath, 1, 1) : null, projectLabel));
             }
         }
+        phases.Record("Roslyn: apply facts");
         facts?.Commit();
+        phases.Record("Roslyn: keep facts");
         if (compilation is not null) RoslynSemanticContext.Set(result, compilation);
         if (compilation is not null && parsed is not null && result.DbContexts.Count > 0) {
             var masks = new Dictionary<string, SourceMask>(PathComparer.Ordinal);
             foreach (var pf in workspace.SuccessfullyParsed) masks.TryAdd(pf.File.Path, pf.Mask!);
             EfCoreRoslynModelBuilder.Build(compilation, parsed, ordered, hierarchy, result, masks);
         }
+        phases.Record("Roslyn: EF model");
     }
 
     /// <summary>
@@ -62,15 +77,15 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
     /// used, so de-duplication against shapes already in the result sees the same state.
     /// </summary>
     private static void ScanProject(IReadOnlyList<(SourceFile File, SyntaxTree Tree)> projectParsed,
-        Compilation compilation, FactSession facts, IReadOnlyDictionary<string, CSharpScanner.FileScan> scansByPath, TypeHierarchy hierarchy,
-        IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers, IReadOnlySet<string> handlerRoots, AnalysisResult result, string projectLabel) {
+        IReadOnlyDictionary<SyntaxTree, ComputedFacts> computed, IReadOnlyDictionary<string, CSharpScanner.FileScan> scansByPath, TypeHierarchy hierarchy,
+        IReadOnlySet<string> markers, IReadOnlySet<string> handlerRoots, AnalysisResult result, string projectLabel) {
         var unresolved = new SortedSet<string>(StringComparer.Ordinal);
         SourceLocation? firstUnresolvedLoc = null;
         var fileFacts = new FileFacts[projectParsed.Count];
         for (var i = 0; i < projectParsed.Count; i++) {
-            var (file, tree) = projectParsed[i];
-            scansByPath.TryGetValue(file.Path, out var fileScan);
-            fileFacts[i] = facts.Get(tree, () => ComputeFileFacts(compilation, tree, file, fileScan, hierarchy, markers, handlerMarkers, result.RootPath));
+            var entry = computed[projectParsed[i].Tree];
+            entry.Failure?.Throw(); // the binding pass failed: the project fails, as when files were bound one by one
+            fileFacts[i] = entry.Facts!;
             unresolved.UnionWith(fileFacts[i].Unresolved);
             firstUnresolvedLoc ??= fileFacts[i].FirstUnresolved;
         }
@@ -93,6 +108,30 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                     SourceLocation.FromLine(file.Path, result.RootPath, 1, 1), file.ProjectName));
             }
         }
+    }
+
+    private readonly record struct ComputedFacts(FileFacts? Facts, System.Runtime.ExceptionServices.ExceptionDispatchInfo? Failure);
+
+    /// <summary>
+    /// Binds every file (or reuses its facts) in parallel before any project is applied (P7.2). Facts are plain data computed from the
+    /// file's own tree against the shared, thread-safe compilation and never touch the result, so the order they are computed in does
+    /// not matter; they are still applied project by project and file by file in the original order.
+    /// </summary>
+    private static Dictionary<SyntaxTree, ComputedFacts> ComputeAllFacts(IReadOnlyList<(SourceFile File, SyntaxTree Tree)> parsed, Compilation compilation,
+        FactSession facts, IReadOnlyDictionary<string, CSharpScanner.FileScan> scansByPath, TypeHierarchy hierarchy, IReadOnlySet<string> markers,
+        IReadOnlySet<string> handlerMarkers, string rootPath) {
+        var results = new ComputedFacts[parsed.Count];
+        void Compute(int i) {
+            var (file, tree) = parsed[i];
+            scansByPath.TryGetValue(file.Path, out var fileScan);
+            try { results[i] = new ComputedFacts(facts.Get(tree, () => ComputeFileFacts(compilation, tree, file, fileScan, hierarchy, markers, handlerMarkers, rootPath)), null); }
+            catch (Exception ex) { results[i] = new ComputedFacts(null, System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex)); }
+        }
+        if (parsed.Count < 8) for (var i = 0; i < parsed.Count; i++) Compute(i);
+        else Parallel.For(0, parsed.Count, Compute);
+        var byTree = new Dictionary<SyntaxTree, ComputedFacts>(parsed.Count);
+        for (var i = 0; i < parsed.Count; i++) byTree[parsed[i].Tree] = results[i];
+        return byTree;
     }
 
     /// <summary>

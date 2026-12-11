@@ -183,14 +183,25 @@ internal sealed partial class RoslynArchitectureScanner {
         /// <summary>Keeps this scan's facts for the next scan of the same root.</summary>
         internal void Commit() {
             if (!_enabled) return;
+            // Outlines and text declarations of 8,500 files (ABP) cost about 2 s on one core; they are pure, so compute them in parallel.
+            var texts = new string[_parsed.Count];
+            var fileOutlines = new FileOutline[_parsed.Count];
+            void One(int i) {
+                var (file, tree) = _parsed[i];
+                texts[i] = _previousText is not null && _previous!.TryGetValue(tree, out _) && _previousText.TryGetValue(file.Path, out var kept)
+                    ? kept : TextDeclarations(_scans, file.Path);
+                fileOutlines[i] = Outline(tree);
+            }
+            if (_parsed.Count < 8) for (var i = 0; i < _parsed.Count; i++) One(i);
+            else Parallel.For(0, _parsed.Count, One);
             var text = new Dictionary<string, string>(PathComparer.Ordinal);
             var outlines = new Dictionary<string, FileOutline>(PathComparer.Ordinal);
             var projects = new Dictionary<string, string>(PathComparer.Ordinal);
-            foreach (var (file, tree) in _parsed) {
+            for (var i = 0; i < _parsed.Count; i++) {
+                var file = _parsed[i].File;
                 projects[file.Path] = file.ProjectName ?? "";
-                text[file.Path] = _previousText is not null && _previous!.TryGetValue(tree, out _) && _previousText.TryGetValue(file.Path, out var kept)
-                    ? kept : TextDeclarations(_scans, file.Path);
-                outlines[file.Path] = Outline(tree);
+                text[file.Path] = texts[i];
+                outlines[file.Path] = fileOutlines[i];
             }
             lock (Gate) {
                 States.RemoveAll(s => PathComparer.Ordinal.Equals(s.Root, _root));
