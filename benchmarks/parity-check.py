@@ -4,7 +4,8 @@
 Usage: parity-check.py <cli.dll> <out-dir> <repo>...
 
 Scans each repo in text and Roslyn mode (JSON) and compares what both modes report: requests, handlers, notifications and their
-handlers, validators, behaviors, DbContexts and DbSets, diagnostics and checks by code, failure paths per request, and component
+handlers, validators, behaviors, DbContexts and DbSets, the EF Core model per DbContext (entities with their table, ownership, key and
+base entity; properties; relationships), diagnostics and checks by code, failure paths per request, and component
 metrics by name. Prints one line per repo ("identical" or the differing fields with both counts) and writes the per-field detail to
 <out-dir>/<repo>.parity.json. Exit code 0 always; this is a report, not a gate.
 """
@@ -28,6 +29,13 @@ def facts(r):
     f["validators"] = sorted(x.get("fullName") or x.get("name") for x in r.get("validators", []))
     f["behaviors"] = sorted(json.dumps(x.get("name")) for x in r.get("pipelineBehaviors", r.get("behaviors", [])))
     f["dbContexts"] = sorted(f'{c.get("fullName") or c["name"]}:{len(c.get("dbSets", []))}' for c in r.get("dbContexts", []))
+    contexts = [(f'{c.get("project")}|{c.get("fullName") or c["name"]}', c) for c in r.get("dbContexts", [])]
+    f["efEntities"] = sorted(f'{k}|{e["fullName"]}|{e.get("table")}|{e.get("ownership")}|{e.get("keyless")}|{e.get("baseEntity")}'
+                             for k, c in contexts for e in c.get("entities", []))
+    f["efProperties"] = sorted(f'{k}|{e["fullName"]}.{p["name"]}:{p.get("type")}|{"PK" if p.get("isKey") else ""}{"FK" if p.get("isForeignKey") else ""}'
+                               f'|{p.get("targetEntity")}|{p.get("mappedFrom")}' for k, c in contexts for e in c.get("entities", []) for p in e.get("properties", []))
+    f["efRelationships"] = sorted(f'{k}|{x["principalEntity"]}->{x["dependentEntity"]}|{x.get("principalNavigation")}|{x.get("dependentNavigation")}'
+                                  f'|{x.get("foreignKey")}|{x.get("kind")}|{x.get("isRequired")}|{x.get("configuredBy")}' for k, c in contexts for x in c.get("relationships", []))
     f["diagnostics"] = sorted(f'{d.get("code")}' for d in r.get("diagnostics", []))
     f["checks"] = sorted(f'{c.get("code") or c.get("ruleId")}' for c in r.get("checks", r.get("findings", [])))
     f["failurePaths"] = sorted(f'{q["name"]}|{p.get("failure")}|{p.get("origin")}|{p.get("via")}' for q in r.get("requests", []) for p in q.get("failurePaths", []))
