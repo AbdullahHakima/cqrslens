@@ -14,8 +14,9 @@ internal sealed class TypeHierarchy {
     private readonly Dictionary<string, List<CSharpScanner.InterfaceDecl>> _interfacesBySimple = new(StringComparer.Ordinal);
     private readonly HashSet<string> _interfaceSimpleNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _classSimpleNames = new(StringComparer.Ordinal);
-    private readonly Dictionary<ResolveKey, (CSharpScanner.InterfaceDecl? Value, IReadOnlyList<string> Ambiguous)> _interfaceCache = new();
-    private readonly Dictionary<ResolveKey, (CSharpScanner.ClassDecl? Value, IReadOnlyList<string> Ambiguous)> _classCache = new();
+    // Concurrent: Roslyn mode binds files in parallel (P7.2) and resolves through this hierarchy.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ResolveKey, (CSharpScanner.InterfaceDecl? Value, IReadOnlyList<string> Ambiguous)> _interfaceCache = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ResolveKey, (CSharpScanner.ClassDecl? Value, IReadOnlyList<string> Ambiguous)> _classCache = new();
     private readonly ConditionalWeakTable<object, string[][]> _usingNamespaces = new();
     private readonly ConditionalWeakTable<object, StrongBox<int>> _usingHashes = new();
     private IReadOnlyList<UsingDirective>? _lastUsings;

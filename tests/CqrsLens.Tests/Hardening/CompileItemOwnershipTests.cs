@@ -67,4 +67,18 @@ public sealed class CompileItemOwnershipTests
         Assert.Equal("Shop", Assert.Single(result.Requests, r => r.Name == "BCommand").ProjectName);
         Assert.DoesNotContain(result.Diagnostics, d => d.Code == AnalysisResult.SourceNotCompiledCode);
     }
+
+    /// <summary>R12 (P7.4): later lookups (failure mappings, service profiles, reports) agree with the source scan on linked files.</summary>
+    [Fact]
+    public void ProjectLocator_OwnsLinkedFilesLikeTheSourceScan()
+    {
+        using var fx = Build();
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
+        var linked = Path.Combine(fx.Root, "Shared", "Linked.cs");
+
+        Assert.Equal("Legacy", ProjectLocator.FindOwningProject(result.Projects, linked)?.Name);
+        Assert.Null(ProjectLocator.FindByFolder(result.Projects, linked));
+        Assert.Equal("Legacy", ProjectLocator.FindOwningProject(result.Projects, Path.Combine(fx.Root, "Legacy", "Commands", "Ping.cs"))?.Name);
+        Assert.Null(ProjectLocator.FindOwningProject(result.Projects, Path.Combine(fx.Root, "Shared", "NotLinked.cs")));
+    }
 }

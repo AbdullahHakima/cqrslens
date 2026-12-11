@@ -50,11 +50,18 @@ internal static partial class MessageBusConventions {
         var added = new HashSet<(string Handler, string Message)>();
         foreach (var h in result.Handlers) added.Add((h.FullName, ComposeName(h.RequestNamespace, h.RequestName)));
         foreach (var h in result.NotificationHandlers) added.Add((h.FullName, ComposeName(h.NotificationNamespace, h.NotificationName)));
+        // The mediator scanner's namespace for the message is not always the bus's: text mode keeps `RequestHandler<GreetingRequest>` as
+        // written (no namespace), and Roslyn mode leaves a nested message's containing type out of it. The same class, project and
+        // message name is the same handler (P7.5: brighter listed 61 handlers twice in text mode and 6 nested ones twice in Roslyn mode).
+        var unqualified = new HashSet<(string Handler, string? Project, string Message)>();
+        foreach (var h in result.Handlers) unqualified.Add((h.FullName, h.ProjectName, h.RequestName));
+        foreach (var h in result.NotificationHandlers) unqualified.Add((h.FullName, h.ProjectName, h.NotificationName));
         foreach (var consumer in consumers.OrderBy(c => c.Decl.FullName, StringComparer.Ordinal).ThenBy(c => c.Message.FullName, StringComparer.Ordinal)) {
             var message = consumer.Message;
             // A mediator scanner may already have recorded this consumer (MediatR's RequestHandler<T> base shares Brighter's
             // name) without a message shape; the shape is still created, the handler is not duplicated.
-            var handlerIsNew = added.Add((consumer.Decl.FullName, message.FullName));
+            var handlerIsNew = added.Add((consumer.Decl.FullName, message.FullName)) &&
+                !unqualified.Contains((consumer.Decl.FullName, consumer.File.ProjectName, message.Name));
             var asRequest = requests.ContainsKey(message.FullName) ||
                             (!notifications.ContainsKey(message.FullName) && DecideKind(message, verbs) == MessageKind.Command);
             var location = SourceLocation.Create(consumer.File.Path, result.RootPath, consumer.File.Code, Math.Max(0, consumer.Decl.NameIndex));

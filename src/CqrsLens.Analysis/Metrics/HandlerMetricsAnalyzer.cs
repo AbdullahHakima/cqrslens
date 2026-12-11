@@ -28,14 +28,38 @@ internal static class HandlerMetricsAnalyzer {
 
         foreach (var group in targets.GroupBy(t => t.Location!.File, StringComparer.Ordinal)) {
             if (!filesByRelativePath.TryGetValue(group.Key, out var file)) continue;
-            var root = CSharpSyntaxTree.ParseText(file.Code, ParseOptions).GetRoot();
-            var declarations = root.DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)
-                .OfType<TypeDeclarationSyntax>().ToList();
+            var declarations = Declarations(file);
             foreach (var (name, location, set) in group)
                 if (FindDeclaration(declarations, name, location!.Line) is { } declaration)
-                    set(HandlerMetricsCalculator.Measure(declaration, sourceTypeNames));
+                    set(HandlerMetricsCalculator.Complete(HandlerMetricsCalculator.IsPartial(declaration)
+                        ? PartialMeasure(declaration, file) : HandlerMetricsCalculator.MeasureSyntax(declaration), sourceTypeNames));
+        }
+
+        // A partial handler is measured over all its declarations in the project, the located one first (see ComponentMetricsAnalyzer).
+        HandlerMetricsCalculator.SyntaxMeasure PartialMeasure(TypeDeclarationSyntax located, SourceFile locatedFile) {
+            var fullName = ComponentMetricsAnalyzer.FullName(located);
+            var parts = new List<HandlerMetricsCalculator.SyntaxMeasure> { HandlerMetricsCalculator.MeasureSyntax(located) };
+            var files = parsedFiles.Where(p => HandlerMetricsCalculator.SameProject(result.Projects, p.File, locatedFile) &&
+                    (PathComparer.Ordinal.Equals(p.File.Path, locatedFile.Path) || !HandlerMetricsCalculator.IsGeneratedFileName(p.File.Path)) &&
+                    p.Scan.Classes.Any(c => c.Name == located.Identifier.Text))
+                .Select(p => p.File).DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);
+            foreach (var other in files) {
+                var otherDeclarations = PathComparer.Ordinal.Equals(other.Path, locatedFile.Path) ? [.. located.SyntaxTree.GetRoot().DescendantNodes()
+                    .OfType<TypeDeclarationSyntax>()] : Declarations(other);
+                foreach (var declaration in otherDeclarations)
+                    if (declaration != located && HandlerMetricsCalculator.IsPartial(declaration) && declaration.Identifier.Text == located.Identifier.Text &&
+                        (declaration.TypeParameterList?.Parameters.Count ?? 0) == (located.TypeParameterList?.Parameters.Count ?? 0) &&
+                        ComponentMetricsAnalyzer.FullName(declaration) == fullName)
+                        parts.Add(HandlerMetricsCalculator.MeasureSyntax(declaration));
+            }
+            return HandlerMetricsCalculator.Combine(parts);
         }
     }
+
+    private static List<TypeDeclarationSyntax> Declarations(SourceFile file) =>
+        CSharpSyntaxTree.ParseText(file.Code, ParseOptions).GetRoot()
+            .DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)
+            .OfType<TypeDeclarationSyntax>().ToList();
 
     /// <summary>The declaration named <paramref name="name"/> whose lines include the recorded line; the only one with that name otherwise.</summary>
     private static TypeDeclarationSyntax? FindDeclaration(List<TypeDeclarationSyntax> declarations, string name, int line) {

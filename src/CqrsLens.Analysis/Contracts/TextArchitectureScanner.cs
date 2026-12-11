@@ -35,9 +35,30 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
         phases.Record("Scan: marker notifications");
         foreach (var (file, scan) in ordered) DiscoverIndirectShapes(scan, file, hierarchy, handlerRoots, result, identities);
         phases.Record("Scan: indirect shapes");
+        ResolveNotificationTargetNamespaces(ordered, hierarchy, result);
         EfCoreTextModelBuilder.Build(ordered, hierarchy, result, masks);
         phases.Record("Scan: EF model");
     }
+    /// <summary>
+    /// <c>INotificationHandler&lt;ContributorDeletedEvent&gt;</c> names the notification as written; when it is a source class the handler's
+    /// usings reach unambiguously, its namespace is the class's, as Roslyn binds it (P7.5: ardalis events deriving from a package base
+    /// class were materialised in the handlers' namespace).
+    /// </summary>
+    private static void ResolveNotificationTargetNamespaces(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan)> ordered, TypeHierarchy hierarchy,
+        AnalysisResult result) {
+        if (!result.NotificationHandlers.Any(h => h.NotificationNamespace is null)) return;
+        var decls = new Dictionary<string, CSharpScanner.ClassDecl?>(StringComparer.Ordinal);
+        foreach (var (_, scan) in ordered)
+            foreach (var decl in scan.Classes) decls[decl.FullName] = decls.ContainsKey(decl.FullName) ? null : decl;
+        foreach (var h in result.NotificationHandlers) {
+            if (h.NotificationNamespace is not null || string.IsNullOrEmpty(h.NotificationName) || !decls.TryGetValue(h.FullName, out var decl) || decl is null) continue;
+            var (name, args) = CSharpScanner.ParseTypeReference(h.NotificationName);
+            var target = hierarchy.TryResolveClass(name, decl.Namespace, decl.Usings, decl.ContainingTypes, args.Count, out var ambiguous);
+            if (target is not null && ambiguous.Count < 2 && target.ContainingTypes.Count == 0 && !string.IsNullOrEmpty(target.Namespace))
+                h.NotificationNamespace = target.Namespace;
+        }
+    }
+
     internal static Dictionary<string, List<UsingDirective>> ApplyGlobalUsings(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan)> ordered,
         IReadOnlyList<ProjectInfo> projects) {
         var globalsByProject = new Dictionary<string, List<UsingDirective>>(StringComparer.OrdinalIgnoreCase);

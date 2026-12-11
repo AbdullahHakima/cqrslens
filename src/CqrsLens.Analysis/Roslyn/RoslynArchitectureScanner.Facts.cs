@@ -35,6 +35,9 @@ internal sealed partial class RoslynArchitectureScanner {
     /// <summary>Files whose Roslyn facts were reused since the process started (diagnostics and tests).</summary>
     internal static long ReusedFactFiles => FactSession.ReusedFiles;
 
+    /// <summary>Unchanged files whose facts were recomputed because they name a changed declaration (diagnostics and tests).</summary>
+    internal static long InvalidatedFactFiles => FactSession.InvalidatedFiles;
+
     /// <summary>
     /// Decides, once per scan, whether the previous scan's facts can be reused, and collects this scan's facts for the next one.
     /// <para>
@@ -49,15 +52,21 @@ internal sealed partial class RoslynArchitectureScanner {
     /// </para>
     /// </summary>
     private sealed class FactSession {
-        private sealed record State(string Root, byte[] Key, ConditionalWeakTable<SyntaxTree, FileFacts> Facts, Dictionary<string, string> TextDeclarations);
+        /// <summary>What a file declares and mentions outside member bodies (see <see cref="Outline"/>).</summary>
+        private sealed record FileOutline(byte[] Skeleton, string[] Declared, string[] Namespaces, HashSet<string> Mentioned, bool AffectsAllFiles);
+        private sealed record State(string Root, byte[] Frame, ConditionalWeakTable<SyntaxTree, FileFacts> Facts,
+            Dictionary<string, string> TextDeclarations, Dictionary<string, FileOutline> Outlines, Dictionary<string, string> Projects);
         private static readonly object Gate = new();
         private static readonly List<State> States = new();
+        private static readonly ConditionalWeakTable<SyntaxTree, FileOutline> Outlines = new();
         private const int MaxRoots = 4;
         private static long _reusedFiles;
+        private static long _invalidatedFiles;
 
         private readonly string _root;
-        private readonly byte[] _key;
+        private readonly byte[] _frame;
         private readonly ConditionalWeakTable<SyntaxTree, FileFacts>? _previous;
+        private readonly HashSet<SyntaxTree>? _invalidated;
         private readonly ConditionalWeakTable<SyntaxTree, FileFacts> _next = new();
         private readonly IReadOnlyList<(SourceFile File, SyntaxTree Tree)> _parsed;
         private readonly IReadOnlyDictionary<string, CSharpScanner.FileScan> _scans;
@@ -67,32 +76,101 @@ internal sealed partial class RoslynArchitectureScanner {
         /// <summary>Files whose facts were reused since the process started (diagnostics and tests).</summary>
         internal static long ReusedFiles => Interlocked.Read(ref _reusedFiles);
 
-        private FactSession(string root, byte[] key, bool enabled, ConditionalWeakTable<SyntaxTree, FileFacts>? previous,
-            Dictionary<string, string>? previousText, IReadOnlyList<(SourceFile File, SyntaxTree Tree)> parsed,
+        /// <summary>Unchanged files whose facts were recomputed because they depend on a changed declaration (diagnostics and tests).</summary>
+        internal static long InvalidatedFiles => Interlocked.Read(ref _invalidatedFiles);
+
+        private FactSession(string root, byte[] frame, bool enabled, ConditionalWeakTable<SyntaxTree, FileFacts>? previous,
+            HashSet<SyntaxTree>? invalidated, Dictionary<string, string>? previousText, IReadOnlyList<(SourceFile File, SyntaxTree Tree)> parsed,
             IReadOnlyDictionary<string, CSharpScanner.FileScan> scans) {
-            _root = root; _key = key; _enabled = enabled; _previous = previous; _previousText = previousText; _parsed = parsed; _scans = scans;
+            _root = root; _frame = frame; _enabled = enabled; _previous = previous; _invalidated = invalidated; _previousText = previousText;
+            _parsed = parsed; _scans = scans;
         }
 
+        /// <summary>
+        /// Starts a scan. Facts of the previous scan of the same root are offered for reuse when the frame (root, markers, the
+        /// contract stubs) is the same. Added, deleted and re-projected files count as changed. A file whose declaration skeleton or text-scanner
+        /// declarations changed is "changed". The names it declares, before and after the edit (types and delegates, plus the
+        /// segments of a namespace that appears or disappears), are the changed names. Binding an unchanged file can only see a changed declaration by naming it, directly or
+        /// through a declaration that names it (a base class, an interface, a generic argument): so every unchanged file whose
+        /// skeleton mentions a changed name is recomputed, and the names it declares join the changed names, until nothing changes.
+        /// A change to a <c>global using</c> or <c>extern alias</c> affects every file's lookups, so it recomputes everything.
+        /// </summary>
         internal static FactSession Begin(string root, IReadOnlyList<(SourceFile File, SyntaxTree Tree)> parsed, Compilation compilation,
             IReadOnlyDictionary<string, CSharpScanner.FileScan> scans, IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers,
             IReadOnlySet<string> handlerRoots) {
-            if (Analyzer.AnalysisWorkspaceCache.IsDisabled) return new FactSession(root, [], false, null, null, parsed, scans);
-            var key = SessionKey(root, parsed, compilation, markers, handlerMarkers, handlerRoots);
+            if (Analyzer.AnalysisWorkspaceCache.IsDisabled) return new FactSession(root, [], false, null, null, null, parsed, scans);
+            var frame = FrameKey(root, parsed, compilation, markers, handlerMarkers, handlerRoots);
             State? previous;
             lock (Gate) previous = States.FirstOrDefault(s => PathComparer.Ordinal.Equals(s.Root, root));
-            if (previous is null || !previous.Key.AsSpan().SequenceEqual(key)) return new FactSession(root, key, true, null, null, parsed, scans);
-            // Same declarations everywhere per Roslyn; the edited files must also look the same to the text scanner's hierarchy.
+            FactSession Fresh() => new(root, frame, true, null, null, null, parsed, scans);
+            if (previous is null || !previous.Frame.AsSpan().SequenceEqual(frame)) return Fresh();
+
+            var changedNames = new HashSet<string>(StringComparer.Ordinal);
+            var changedNamespaces = new HashSet<string>(StringComparer.Ordinal);
+            var unchanged = new List<(SyntaxTree Tree, FileOutline Outline)>();
+            var present = new HashSet<string>(PathComparer.Ordinal);
             foreach (var (file, tree) in parsed) {
-                if (previous.Facts.TryGetValue(tree, out _)) continue;
-                if (!previous.TextDeclarations.TryGetValue(file.Path, out var before) ||
-                    !string.Equals(before, TextDeclarations(scans, file.Path), StringComparison.Ordinal))
-                    return new FactSession(root, key, true, null, null, parsed, scans);
+                var outline = Outline(tree);
+                present.Add(file.Path);
+                if (!previous.Outlines.TryGetValue(file.Path, out var before) ||
+                    !string.Equals(previous.Projects.GetValueOrDefault(file.Path), file.ProjectName ?? "", StringComparison.Ordinal)) {
+                    // A new file, or one that moved to another project: everything it declares now is a changed name.
+                    if (outline.AffectsAllFiles || before?.AffectsAllFiles == true) return Fresh();
+                    changedNames.UnionWith(outline.Declared);
+                    if (before is not null) changedNames.UnionWith(before.Declared);
+                    changedNamespaces.UnionWith(outline.Namespaces);
+                    continue;
+                }
+                if (previous.Facts.TryGetValue(tree, out _)) { unchanged.Add((tree, outline)); continue; }
+                var declarationsChanged = !before.Skeleton.AsSpan().SequenceEqual(outline.Skeleton) ||
+                    !previous.TextDeclarations.TryGetValue(file.Path, out var text) ||
+                    !string.Equals(text, TextDeclarations(scans, file.Path), StringComparison.Ordinal);
+                if (!declarationsChanged) continue;
+                if (before.AffectsAllFiles || outline.AffectsAllFiles) return Fresh();
+                changedNames.UnionWith(before.Declared);
+                changedNames.UnionWith(outline.Declared);
+                changedNamespaces.UnionWith(before.Namespaces.Except(outline.Namespaces, StringComparer.Ordinal));
+                changedNamespaces.UnionWith(outline.Namespaces.Except(before.Namespaces, StringComparer.Ordinal));
             }
-            return new FactSession(root, key, true, previous.Facts, previous.TextDeclarations, parsed, scans);
+            foreach (var (path, before) in previous.Outlines) {
+                if (present.Contains(path)) continue;
+                // A deleted file: what it declared is gone.
+                if (before.AffectsAllFiles) return Fresh();
+                changedNames.UnionWith(before.Declared);
+                changedNamespaces.UnionWith(before.Namespaces);
+            }
+            if (changedNamespaces.Count > 0) {
+                // A namespace that appears or disappears changes lookups of the names that spell it, unless unchanged files declare it too.
+                var stillDeclared = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (_, outline) in unchanged) foreach (var ns in outline.Namespaces) foreach (var prefix in Prefixes(ns)) stillDeclared.Add(prefix);
+                foreach (var ns in changedNamespaces)
+                    foreach (var prefix in Prefixes(ns)) if (!stillDeclared.Contains(prefix)) changedNames.Add(prefix[(prefix.LastIndexOf('.') + 1)..]);
+            }
+
+            // Worklist over an index from each mentioned name to the unchanged files that mention it: linear in the mentions.
+            var invalidated = new HashSet<SyntaxTree>();
+            if (changedNames.Count > 0) {
+                var mentionedBy = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+                for (var i = 0; i < unchanged.Count; i++)
+                    foreach (var name in unchanged[i].Outline.Mentioned) {
+                        if (!mentionedBy.TryGetValue(name, out var files)) mentionedBy[name] = files = new List<int>();
+                        files.Add(i);
+                    }
+                var pending = new Queue<string>(changedNames);
+                while (pending.Count > 0) {
+                    if (!mentionedBy.TryGetValue(pending.Dequeue(), out var files)) continue;
+                    foreach (var i in files) {
+                        if (!invalidated.Add(unchanged[i].Tree)) continue;
+                        foreach (var name in unchanged[i].Outline.Declared) if (changedNames.Add(name)) pending.Enqueue(name);
+                    }
+                }
+            }
+            Interlocked.Add(ref _invalidatedFiles, invalidated.Count);
+            return new FactSession(root, frame, true, previous.Facts, invalidated, previous.TextDeclarations, parsed, scans);
         }
 
         internal FileFacts Get(SyntaxTree tree, Func<FileFacts> compute) {
-            if (_previous is not null && _previous.TryGetValue(tree, out var reused)) {
+            if (_previous is not null && _invalidated?.Contains(tree) != true && _previous.TryGetValue(tree, out var reused)) {
                 Interlocked.Increment(ref _reusedFiles);
                 _next.AddOrUpdate(tree, reused);
                 return reused;
@@ -105,19 +183,34 @@ internal sealed partial class RoslynArchitectureScanner {
         /// <summary>Keeps this scan's facts for the next scan of the same root.</summary>
         internal void Commit() {
             if (!_enabled) return;
-            var text = new Dictionary<string, string>(PathComparer.Ordinal);
-            foreach (var (file, tree) in _parsed) {
-                text[file.Path] = _previousText is not null && _previous!.TryGetValue(tree, out _) && _previousText.TryGetValue(file.Path, out var kept)
+            // Outlines and text declarations of 8,500 files (ABP) cost about 2 s on one core; they are pure, so compute them in parallel.
+            var texts = new string[_parsed.Count];
+            var fileOutlines = new FileOutline[_parsed.Count];
+            void One(int i) {
+                var (file, tree) = _parsed[i];
+                texts[i] = _previousText is not null && _previous!.TryGetValue(tree, out _) && _previousText.TryGetValue(file.Path, out var kept)
                     ? kept : TextDeclarations(_scans, file.Path);
+                fileOutlines[i] = Outline(tree);
+            }
+            if (_parsed.Count < 8) for (var i = 0; i < _parsed.Count; i++) One(i);
+            else Parallel.For(0, _parsed.Count, One);
+            var text = new Dictionary<string, string>(PathComparer.Ordinal);
+            var outlines = new Dictionary<string, FileOutline>(PathComparer.Ordinal);
+            var projects = new Dictionary<string, string>(PathComparer.Ordinal);
+            for (var i = 0; i < _parsed.Count; i++) {
+                var file = _parsed[i].File;
+                projects[file.Path] = file.ProjectName ?? "";
+                text[file.Path] = texts[i];
+                outlines[file.Path] = fileOutlines[i];
             }
             lock (Gate) {
                 States.RemoveAll(s => PathComparer.Ordinal.Equals(s.Root, _root));
                 if (States.Count >= MaxRoots) States.RemoveAt(0);
-                States.Add(new State(_root, _key, _next, text));
+                States.Add(new State(_root, _frame, _next, text, outlines, projects));
             }
         }
 
-        private static byte[] SessionKey(string root, IReadOnlyList<(SourceFile File, SyntaxTree Tree)> parsed, Compilation compilation,
+        private static byte[] FrameKey(string root, IReadOnlyList<(SourceFile File, SyntaxTree Tree)> parsed, Compilation compilation,
             IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers, IReadOnlySet<string> handlerRoots) {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Add(string? value) { hash.AppendData(Encoding.UTF8.GetBytes(value ?? "\u0000")); hash.AppendData("\u001f"u8); }
@@ -126,14 +219,49 @@ internal sealed partial class RoslynArchitectureScanner {
                 foreach (var m in set.OrderBy(x => x, StringComparer.Ordinal)) Add(m);
                 Add("\u001e");
             }
-            foreach (var (file, tree) in parsed) {
-                Add(file.Path); Add(file.ProjectName);
-                hash.AppendData(SkeletonHash(tree));
-            }
             // The contract stubs and global usings the builder added; their text depends on which contracts the sources declare.
             foreach (var tree in compilation.SyntaxTrees.Skip(parsed.Count)) { Add(tree.FilePath); Add(tree.GetText().ToString()); }
             return hash.GetHashAndReset();
         }
+
+        private static IEnumerable<string> Prefixes(string ns) {
+            for (var i = ns.IndexOf('.'); i >= 0; i = ns.IndexOf('.', i + 1)) yield return ns[..i];
+            yield return ns;
+        }
+
+        /// <summary>
+        /// The names a file declares (types, delegates, namespaces) and every identifier its skeleton mentions, so a
+        /// reference from a declaration (base list, attribute, signature, using) to a changed name is seen.
+        /// </summary>
+        private static FileOutline Outline(SyntaxTree tree) => Outlines.GetValue(tree, static t => {
+            var root = t.GetRoot();
+            var declared = new HashSet<string>(StringComparer.Ordinal);
+            var namespaces = new HashSet<string>(StringComparer.Ordinal);
+            var mentioned = new HashSet<string>(StringComparer.Ordinal);
+            var affectsAll = false;
+            var stack = new Stack<SyntaxNode>();
+            stack.Push(root);
+            while (stack.Count > 0) {
+                var node = stack.Pop();
+                if (IsMemberBody(node)) continue;
+                switch (node) {
+                    case BaseTypeDeclarationSyntax type: declared.Add(type.Identifier.ValueText); break;
+                    case DelegateDeclarationSyntax del: declared.Add(del.Identifier.ValueText); break;
+                    case BaseNamespaceDeclarationSyntax ns:
+                        namespaces.Add(string.Join('.', ns.AncestorsAndSelf().OfType<BaseNamespaceDeclarationSyntax>().Reverse()
+                            .Select(n => n.Name.ToString().Replace(" ", "", StringComparison.Ordinal))));
+                        break;
+                    case UsingDirectiveSyntax u when u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword):
+                    case ExternAliasDirectiveSyntax:
+                        affectsAll = true; break;
+                }
+                foreach (var child in node.ChildNodesAndTokens()) {
+                    if (child.IsNode) stack.Push(child.AsNode()!);
+                    else if (child.IsKind(SyntaxKind.IdentifierToken)) mentioned.Add(child.AsToken().ValueText);
+                }
+            }
+            return new FileOutline(SkeletonHash(t), declared.ToArray(), namespaces.ToArray(), mentioned, affectsAll);
+        });
 
         /// <summary>The text scanner's view of a file's declarations: what <see cref="TypeHierarchy"/> and the shape facts read from it.</summary>
         private static string TextDeclarations(IReadOnlyDictionary<string, CSharpScanner.FileScan> scans, string path) {

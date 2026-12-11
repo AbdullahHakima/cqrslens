@@ -200,4 +200,93 @@ public sealed class DomainCallMatchingTests
 
         Assert.DoesNotContain(Paths(result, "ShipOrderCommand"), p => p.Origin == "domain");
     }
+
+    /// <summary>P7.3: text mode types chained receivers, LINQ projections, foreach, patterns, out var and the owner's own methods, like Roslyn.</summary>
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void DomainCalls_FollowChainsProjectionsLoopsPatternsAndOutVars(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture("domain-chains")
+            .Project("Domain")
+            .File("Domain/Order.cs", """
+                namespace Shop.Domain;
+                public sealed class Customer { public void Rename() => throw new CustomerRenameException(); }
+                public sealed class OrderLine { public Product Product { get; } = new(); public void Check() => throw new LineCheckException(); }
+                public sealed class Product { public void Reserve() => throw new ReserveException(); }
+                public abstract class Entity { protected void CheckRule() => throw new RuleException(); }
+                public sealed class RuleException : System.Exception { }
+                public sealed class Order : Entity
+                {
+                    public void Close() { this.CheckRule(); }
+                    public Customer Customer { get; } = new();
+                    public List<OrderLine> Lines { get; } = new();
+                    public OrderLine Primary() => Lines[0];
+                    public void Ship() => throw new ShipException();
+                }
+                public sealed class Shipment { public void Rename() => throw new WrongException(); public void Check() => throw new WrongException(); public void Reserve() => throw new WrongException(); public void Ship() => throw new WrongException(); }
+                public interface IOrderRepository { System.Threading.Tasks.Task<Order> GetAsync(int id); bool TryFind(int id, out Order order); }
+                public sealed class CustomerRenameException : System.Exception { }
+                public sealed class LineCheckException : System.Exception { }
+                public sealed class ReserveException : System.Exception { }
+                public sealed class ShipException : System.Exception { }
+                public sealed class WrongException : System.Exception { }
+                """)
+            .Project("App", extraItems: """<ProjectReference Include="../Domain/Domain.csproj" />""")
+            .File("App/Handlers.cs", """
+                using Shop.Domain;
+                namespace App;
+                public sealed record RenameCommand(int Id) : IRequest;
+                public sealed class RenameHandler(IOrderRepository orders) : IRequestHandler<RenameCommand>
+                {
+                    public async Task Handle(RenameCommand request, CancellationToken ct)
+                    {
+                        (await orders.GetAsync(request.Id)).Customer.Rename();
+                        (await orders.GetAsync(request.Id)).Close(); // Close calls this.CheckRule() on the base class
+                    }
+                }
+                public sealed record CheckCommand(int Id) : IRequest;
+                public sealed class CheckHandler(IOrderRepository orders) : IRequestHandler<CheckCommand>
+                {
+                    public async Task Handle(CheckCommand request, CancellationToken ct)
+                    {
+                        var order = await orders.GetAsync(request.Id);
+                        foreach (var line in order.Lines) line.Check();
+                        order.Lines.Select(l => l.Product).First().Reserve();
+                    }
+                }
+                public sealed record ShipCommand(int Id, object Payload) : IRequest;
+                public sealed class ShipHandler(IOrderRepository orders) : IRequestHandler<ShipCommand>
+                {
+                    public Task Handle(ShipCommand request, CancellationToken ct)
+                    {
+                        if (orders.TryFind(request.Id, out var found)) found.Ship();
+                        if (request.Payload is Order typed) typed.Primary().Check();
+                        Load().Customer.Rename();
+                        Make().Ship();           // object: not followed
+                        Pick(1).Ship();          // two declarations with different return types: not followed in text mode
+                        return Task.CompletedTask;
+                    }
+                    private Order Load() => new Order();
+                    private object Make() => new Order();
+                    private Shipment Pick(int id) => new Shipment();
+                    private Order Pick(string id) => new Order();
+                }
+                """);
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+
+        Assert.Equal(
+            [("CustomerRenameException", "domain", "Customer.Rename"), ("RuleException", "domain", "Entity.CheckRule")],
+            Paths(result, "RenameCommand").OrderBy(p => p.Failure).ToList());
+        Assert.Equal(
+            [("LineCheckException", "domain", "OrderLine.Check"), ("ReserveException", "domain", "Product.Reserve")],
+            Paths(result, "CheckCommand").Where(p => p.Origin == "domain").OrderBy(p => p.Failure).ToList());
+        Assert.Equal(
+            [("CustomerRenameException", "domain", "Customer.Rename"), ("LineCheckException", "domain", "OrderLine.Check"), ("ShipException", "domain", "Order.Ship")],
+            Paths(result, "ShipCommand").Where(p => p.Origin == "domain" && p.Failure != "WrongException").OrderBy(p => p.Failure).ToList());
+        // Overload resolution picks Pick(int) in Roslyn mode; text mode cannot, so it refuses rather than guess.
+        var wrong = Paths(result, "ShipCommand").Where(p => p.Failure == "WrongException").ToList();
+        Assert.Equal(mode == AnalysisMode.Roslyn ? [("WrongException", "domain", "Shipment.Ship")] : [], wrong);
+    }
 }

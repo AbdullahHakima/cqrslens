@@ -13,12 +13,53 @@ internal static class HandlerMetricsCalculator {
     /// distinct names the type references (minus its own and nested type names) and <see cref="Complete"/> counts the source types
     /// among them. Splitting it this way lets a rescan reuse the syntax half for an unchanged file (docs/design/incremental-rescans.md).
     /// </summary>
-    internal sealed record SyntaxMeasure(int CodeLines, int ConstructorDependencies, int Complexity, string? Member, IReadOnlyList<string> ReferencedNames);
+    internal sealed record SyntaxMeasure(int CodeLines, int ConstructorDependencies, int Complexity, string? Member, IReadOnlyList<string> ReferencedNames,
+        IReadOnlyList<string> OwnNames);
 
     internal static SyntaxMeasure MeasureSyntax(TypeDeclarationSyntax type) {
         var (complexity, member) = MostComplexMember(type);
-        return new SyntaxMeasure(CodeLines(type), ConstructorDependencies(type), complexity, member, ReferencedNames(type));
+        var own = OwnNames(type);
+        return new SyntaxMeasure(CodeLines(type), ConstructorDependencies(type), complexity, member, ReferencedNames(type, own), [.. own]);
     }
+
+    /// <summary>
+    /// One measure for a partial type from the measures of its declarations, the first being the declaration the type is listed at:
+    /// lines add up, constructor dependencies and complexity take the largest part (the earlier part on a tie), and fan-out names are
+    /// the union, without any part's own or nested type names.
+    /// </summary>
+    internal static SyntaxMeasure Combine(IReadOnlyList<SyntaxMeasure> parts) {
+        if (parts.Count == 1) return parts[0];
+        var own = new HashSet<string>(parts.SelectMany(p => p.OwnNames), StringComparer.Ordinal);
+        var referenced = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var part in parts)
+            foreach (var name in part.ReferencedNames)
+                if (!own.Contains(name) && seen.Add(name)) referenced.Add(name);
+        var best = parts[0];
+        foreach (var part in parts.Skip(1))
+            if (part.Complexity > best.Complexity || (best.Member is null && part.Member is not null)) best = part;
+        return new SyntaxMeasure(parts.Sum(p => p.CodeLines), parts.Max(p => p.ConstructorDependencies), best.Complexity, best.Member, referenced, [.. own]);
+    }
+
+    /// <summary>Both files belong to the same project file (by owning project, linked files included); by name when neither has one.</summary>
+    internal static bool SameProject(IReadOnlyList<ProjectInfo> projects, SourceFile a, SourceFile b) {
+        if (PathComparer.Ordinal.Equals(a.Path, b.Path)) return true;
+        var ownerA = ProjectLocator.FindOwningProject(projects, a.Path);
+        var ownerB = ProjectLocator.FindOwningProject(projects, b.Path);
+        return ownerA is null && ownerB is null ? string.Equals(a.ProjectName, b.ProjectName, StringComparison.Ordinal) : ReferenceEquals(ownerA, ownerB);
+    }
+
+    /// <summary>
+    /// A designer or generator file (<c>*.Designer.cs</c>, <c>*.g.cs</c>, <c>*.g.i.cs</c>, <c>*.generated.cs</c>). Its declarations are
+    /// not added to another part's measure: the metrics describe hand-written code (a WinForms view is not 600 lines of layout).
+    /// </summary>
+    internal static bool IsGeneratedFileName(string path) {
+        var name = Path.GetFileName(path);
+        return name.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".g.i.cs", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsPartial(TypeDeclarationSyntax type) => type.Modifiers.Any(SyntaxKind.PartialKeyword);
 
     internal static HandlerMetrics Complete(SyntaxMeasure measure, IReadOnlySet<string> sourceTypeNames) {
         var fanOut = 0;
@@ -48,9 +89,13 @@ internal static class HandlerMetricsCalculator {
     }
 
     /// <summary>Fan-out candidates: distinct simple names used in the type, except the type's own and nested type names.</summary>
-    private static string[] ReferencedNames(TypeDeclarationSyntax type) {
+    private static HashSet<string> OwnNames(TypeDeclarationSyntax type) {
         var own = new HashSet<string>(StringComparer.Ordinal) { type.Identifier.Text };
         foreach (var nested in type.DescendantNodes().OfType<BaseTypeDeclarationSyntax>()) own.Add(nested.Identifier.Text);
+        return own;
+    }
+
+    private static string[] ReferencedNames(TypeDeclarationSyntax type, HashSet<string> own) {
         var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in type.DescendantNodes().OfType<SimpleNameSyntax>()) {
             var text = name.Identifier.Text;

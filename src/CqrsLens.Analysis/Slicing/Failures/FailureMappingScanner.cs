@@ -31,12 +31,19 @@ internal static partial class FailureMappingScanner {
     private static readonly FileMemo<SourceMask, Mapping[]> MappingsByFile = new();
 
     internal static void Scan(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
-        foreach (var (file, _, mask) in parsedFiles) {
+        // The text search and regex matching are per file and pure; they run in parallel and are added in file order (P7.2).
+        var found = new Mapping[]?[parsedFiles.Count];
+        Parallel.For(0, parsedFiles.Count, i => {
+            var (file, _, mask) = parsedFiles[i];
+            if (LooksRelevant(file.Code)) found[i] = MappingsByFile.Get(mask, _ => FindMappings(file.Code, mask));
+        });
+        for (var i = 0; i < parsedFiles.Count; i++) {
+            if (found[i] is not { Length: > 0 } mappings) continue;
+            var (file, _, _) = parsedFiles[i];
             var code = file.Code;
-            if (!LooksRelevant(code)) continue;
             var owner = ProjectLocator.FindOwningProject(result.Projects, file.Path);
             if (owner is not null && TestProjectDiscovery.IsTestProject(owner)) continue;
-            foreach (var mapping in MappingsByFile.Get(mask, _ => FindMappings(code, mask))) {
+            foreach (var mapping in mappings) {
                 result.ExceptionMappings.Add(new ExceptionMappingInfo {
                     Failure = mapping.Failure, StatusCode = mapping.StatusCode, ProjectName = owner?.Name ?? file.ProjectName,
                     Location = SourceLocation.Create(file.Path, result.RootPath, code, mapping.Index),

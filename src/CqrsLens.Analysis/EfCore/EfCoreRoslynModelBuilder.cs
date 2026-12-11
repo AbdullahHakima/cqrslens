@@ -205,24 +205,43 @@ internal sealed class EfCoreRoslynModelBuilder {
                     _textClasses[decl.FullName] = _textClasses.TryGetValue(decl.FullName, out var existing) ? TypeHierarchy.MergeClasses(existing, decl) : decl;
                 }
             }
-            foreach (var (file, tree) in parsed) {
+            // Binding every class and property is the expensive part (about 2 s on ABP); it is per file and pure, so it runs in
+            // parallel (P7.2). The index is then filled in file order, exactly as the sequential loop did.
+            var perTree = new (SemanticModel Model, List<(INamedTypeSymbol Symbol, string FullName, List<PropertyDecl> Properties, List<PropertyDecl> RecordParameters)> Types)[parsed.Count];
+            void Bind(int i) {
+                var tree = parsed[i].Tree;
                 var model = compilation.GetSemanticModel(tree, ignoreAccessibility: true);
-                _models[tree] = model;
+                var types = new List<(INamedTypeSymbol, string, List<PropertyDecl>, List<PropertyDecl>)>();
                 foreach (var syntax in tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().Where(d => d is not InterfaceDeclarationSyntax)) {
                     if (model.GetDeclaredSymbol(syntax) is not INamedTypeSymbol symbol) continue;
-                    var fullName = RoslynArchitectureScanner.FullName(symbol);
+                    var (properties, parameters) = ExtractProperties(syntax, model, rootPath);
+                    types.Add((symbol, RoslynArchitectureScanner.FullName(symbol), properties, parameters));
+                }
+                perTree[i] = (model, types);
+            }
+            if (parsed.Count < 8) for (var i = 0; i < parsed.Count; i++) Bind(i);
+            else Parallel.For(0, parsed.Count, Bind);
+            for (var i = 0; i < parsed.Count; i++) {
+                var (model, types) = perTree[i];
+                _models[parsed[i].Tree] = model;
+                foreach (var (symbol, fullName, properties, parameters) in types) {
                     if (!_classes.TryGetValue(fullName, out var entry)) {
-                        entry = new EntityDecl { Symbol = symbol, Model = model, File = file, FullName = fullName };
+                        entry = new EntityDecl { Symbol = symbol, Model = model, File = parsed[i].File, FullName = fullName };
                         _classes[fullName] = entry;
                     }
-                    ExtractProperties(entry, syntax, model, rootPath);
+                    entry.Properties.AddRange(properties);
+                    foreach (var parameter in parameters)
+                        if (!entry.Properties.Any(p => p.Name == parameter.Name)) entry.Properties.Add(parameter);
                 }
             }
         }
         public bool TryGetClass(string fullName, out EntityDecl declaration) => _classes.TryGetValue(fullName, out declaration!);
         public bool TryGetTextClass(string fullName, out CSharpScanner.ClassDecl declaration) => _textClasses.TryGetValue(fullName, out declaration!);
         public SemanticModel? GetSemanticModel(SyntaxTree tree) => _models.TryGetValue(tree, out var model) ? model : null;
-        private static void ExtractProperties(EntityDecl entry, TypeDeclarationSyntax syntax, SemanticModel model, string rootPath) {
+        /// <summary>A declaration's settable properties, then its record parameters (added later only when no property of that name exists).</summary>
+        private static (List<PropertyDecl> Properties, List<PropertyDecl> RecordParameters) ExtractProperties(TypeDeclarationSyntax syntax, SemanticModel model, string rootPath) {
+            var properties = new List<PropertyDecl>();
+            var parameters = new List<PropertyDecl>();
             foreach (var propSyntax in syntax.Members.OfType<PropertyDeclarationSyntax>()) {
                 if (propSyntax.AccessorList is null ||
                     !propSyntax.AccessorList.Accessors.Any(a => a.Keyword.IsKind(SyntaxKind.SetKeyword) || a.Keyword.IsKind(SyntaxKind.InitKeyword)) ||
@@ -239,13 +258,13 @@ internal sealed class EfCoreRoslynModelBuilder {
                     TypeSyntax = propSyntax.Type, Location = RoslynArchitectureScanner.LocationOf(propSyntax.GetLocation(), rootPath),
                 };
                 foreach (var attribute in propSyntax.AttributeLists.SelectMany(al => al.Attributes)) propDecl.Attributes.Add("[" + attribute + "]");
-                entry.Properties.Add(propDecl);
+                properties.Add(propDecl);
             }
-            if (syntax is not RecordDeclarationSyntax || syntax.ParameterList is null) return;
+            if (syntax is not RecordDeclarationSyntax || syntax.ParameterList is null) return (properties, parameters);
             foreach (var param in syntax.ParameterList.Parameters) {
                 if (param.Type is null) continue;
                 var name = param.Identifier.ValueText;
-                if (name.Length == 0 || entry.Properties.Any(p => p.Name == name)) continue;
+                if (name.Length == 0) continue;
                 var rawType = EfAnnotations.NormalizeType(param.Type.ToString());
                 var resolvedType = model.GetTypeInfo(param.Type).Type;
                 if (model.GetAliasInfo(param.Type) is not null && resolvedType is not null)
@@ -255,8 +274,9 @@ internal sealed class EfCoreRoslynModelBuilder {
                     TypeSyntax = param.Type, Location = RoslynArchitectureScanner.LocationOf(syntax.GetLocation(), rootPath),
                 };
                 foreach (var attribute in param.AttributeLists.SelectMany(al => al.Attributes)) propDecl.Attributes.Add("[" + attribute + "]");
-                entry.Properties.Add(propDecl);
+                parameters.Add(propDecl);
             }
+            return (properties, parameters);
         }
     }
 }
