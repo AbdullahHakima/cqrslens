@@ -1,6 +1,7 @@
 # Hardening pass — December 2026
 
-Branch `hardening/2026-12`, based on `02ab452` (main). Local commits only; nothing pushed.
+Branch `hardening/2026-12`, based on `02ab452` (main). Since P7 the work is published as a stack of PRs, one per
+phase (#74–#80, see P7.6); nothing is merged and `main` is untouched.
 All times are Africa/Cairo (UTC+2). Written 2026-12-03.
 
 ## 1. Baseline (before any change)
@@ -790,3 +791,98 @@ Design: [design/failure-paths-2.md §3.1](design/failure-paths-2.md).
   `/workspace/cqrslens-artifacts/noctua-vscode-0.3.0-jt-clean.png` (CreateTodoItemCommand slice, CodeLens, Problems panel).
 - Unit 74 passing; integration 12 passing on SampleShop, 12 on jt-clean, 12 against the installed .vsix. Not published.
 - .NET: 1252 passed, 68 skipped (corpus-dependent), 0 failed, build 0 warnings.
+
+## P7 Remaining gaps, parity widening and the PR stack
+
+All timings below are ABP (`/workspace/cqrslens-testbed/abp`, ~8,500 C# files, 281 projects), same box, Dec 11 2026 (Cairo time),
+Release build, one-shot CLI unless noted.
+
+### P7.1 Roslyn declaration edits rebind only dependents: done (200d007)
+
+- P6.2 reused Roslyn shape facts only when no declaration skeleton changed. Each file now has an **outline** (skeleton hash,
+  declared type/delegate names, namespaces, identifiers mentioned outside member bodies, and whether it has a global using or
+  extern alias). On a rescan the **changed names** are the declared names (before and after) of changed, added, deleted and
+  re-projected files, plus the segments of namespaces that appeared or disappeared and are not declared by an unchanged file. A
+  worklist over a name → mentioning-files index invalidates those files; their declared names join the changed set.
+- A changed frame (root, markers, contract stubs) or a global using/extern alias change still recomputes everything.
+- **Bug found:** a reused DbContext fact shared its `DbSetInfo` objects with the previous result, and the EF builder mutated
+  `EntityFullName` in place, so "file emptied" produced a stale entity name. Facts are now copied on apply.
+- Timings (Roslyn serve rescan after one declaration edit, P6.2 → P7.1): member added 7239 → ~4300 ms; type renamed 6873 →
+  ~4000 ms; new file 6653 → 3959 ms; unsaved-buffer overlay 6732 → ~3900 ms.
+- Tests: `IncrementalRescanTests` (reuse counts, add/delete, rename, namespace appearing, global using), and
+  `benchmarks/incremental-equivalence.py` PASS (see P7.7).
+
+### P7.2 Cold-scan speed: done (438c232)
+
+- Profiled first (`--profile`, new Roslyn sub-phases `Roslyn: parse / compilation / bind facts / apply facts / keep facts / EF
+  model`). The serial costs were fact binding, the EF entity index and the facts snapshot kept for the next scan.
+- Fact binding (`ComputeAllFacts`) runs in parallel for 8+ files and is applied in the original order; `TypeHierarchy` caches are
+  concurrent. The EF Roslyn entity index binds each file's classes and properties in parallel, then fills the index in file order
+  (record-parameter de-duplication unchanged). The facts snapshot (outlines and text declarations) is computed in parallel. Text
+  failure-mapping regexes run in parallel and are added in file order.
+- Output is byte-identical to 6bf7abf on all 17 testbeds in Roslyn mode (brighter differs only by the 6bf7abf de-duplication).
+
+  | ABP cold one-shot (3 runs each) | before (6bf7abf) | after (438c232) |
+  |---|---:|---:|
+  | Roslyn | 23.5 / 23.7 / 22.8 s | 20.2 / 19.0 / 17.9 s (−18%) |
+  | text | 8.1 / 8.2 / 8.0 s | 8.0 / 8.2 / 8.1 s (unchanged) |
+
+  Sub-phases: EF model 2.9 → 1.1 s, facts snapshot 1.9 → 0.6 s.
+- **Not done, with reasons:** caching framework fan-out per file. It binds names inside member bodies, but P7.1's outline only
+  tracks names outside bodies, so a per-file cache could keep a stale count after another file adds a same-named type. It is
+  already parallel. Text cold time is spread over many ~0.5–1.4 s phases (parse is already parallel); no single change was worth
+  the risk in this pass.
+
+### P7.3 Text-mode receiver inference: done (0c6f272)
+
+- `DomainCallResolver` (new `DomainCallResolver.Expressions.cs`) evaluates receivers through member chains, `Select`
+  projections and sequence-preserving operators, `ConfigureAwait`, `var` initialisers, `is`/`case` pattern variables, `foreach`
+  variables, `out var`, own methods with one return type, record primary-constructor parameters and `this.Method()`.
+- Still refuses when ambiguous: overloads with different return types (Roslyn follows `Pick(int)`, text refuses), `object`
+  returns, interfaces, `dynamic`.
+- Test: `DomainCalls_FollowChainsProjectionsLoopsPatternsAndOutVars` (both modes).
+
+### P7.4 Older open items
+
+| Item | Outcome |
+|---|---|
+| Partial classes measured from one declaration | **Fixed** (8b34396, 93b2232, 07f8006). Component and handler metrics combine all declarations of the type in the same *owning project file*: lines add up, constructor dependencies and complexity take the largest part, fan-out names are the union. Same generic arity only; `*.Designer.cs`/`*.g.cs`/`*.g.i.cs`/`*.generated.cs` parts are skipped. Roslyn framework fan-out follows the symbol's declarations. Real changes: ABP `TokenController` 42 → 695 lines (8 partial files); eShop `ServiceDefaults.Extensions` 60 → 138. Two bugs caught on the testbeds before commit: merging by project *name* joined eshop-modernizing's two `eShopWCFService` projects, and `EfCoreRepository<T>` vs `<T, TKey>` needed the arity check. |
+| Cancellable MCP calls | **Done** (889e41b). `McpServer.Run` reads stdin on the main thread and runs requests one at a time, in order, on a worker. `notifications/cancelled` cancels a queued or running request by JSON-RPC id (`1` ≠ `"1"`); a cancelled request gets no response; scans observe the token through `AnalysisOptions.CancellationToken`. Tests: `McpCancellationTests` (queued, running, token reaches the scan). |
+| R12 linked files in downstream lookups | **Done** (a0bea77). `ProjectLocator.FindOwningProject` falls back to the first linking project (by name) for a file outside every project folder, as the source scan does (D4). `CompileItemOwnership` uses the new folder-only `FindByFolder`. No testbed output changed (jt-clean, eshop-modernizing checked). |
+| eshop-modernizing "Modular Monolith" heuristic | **Deferred.** The signal (two DbContext projects in one solution) is right for most repos; changing it needs labelled examples of legacy-plus-port solutions to avoid regressing the others. One testbed is not enough evidence. |
+| Per-closure Roslyn compilation | **Deferred.** It would remove the single-compilation deltas below, but ABP has 281 projects: shared files would be bound once per reference closure, multiplying the ~19 s cold Roslyn scan. The `RoslynDuplicateTypes` diagnostic plus a per-solution scan stays the supported path. |
+| Microservices split across several solutions | **Deferred.** Linking solutions needs evidence across them (shared contracts, broker topics, deployment files). That is a feature with its own design, not a hardening fix. |
+
+### P7.5 Parity on all 17 testbeds: done (1d46502, 6bf7abf)
+
+- New `benchmarks/parity-check.py CLI OUTDIR REPOS...` compares text and Roslyn JSON per section; `ParityRegressionTests` pins the
+  fixes.
+- **Bugs fixed:** ardalis notifications materialised in the handler's namespace were missed in text mode; modmono
+  `this.CheckRule(...)` was followed by Roslyn but not text (a P6.3 regression; fixed with P7.3); brighter listed 61 handlers
+  twice in text mode and 6 nested-message handlers twice in Roslyn mode (bus scanner de-duplication now keys on handler full name,
+  project and message simple name).
+- **Final run (07f8006):** 10 of 17 identical (jt-clean, ardalis-clean, eshop, amantin-clean, modmono, masstransit-twitch,
+  todoapi, eshoponweb, mediatr-lib, orchardcore). The rest differ only by Roslyn's single compilation, which merges same-named
+  types of different projects and has no per-project references: evo-arch (one notification handler, one DbContext, one
+  component), eshop-modernizing (`EntityModel` in two projects), ABP (`BenchDbContext`), brighter (JustSaying `IHandlerAsync`,
+  one handler), and an extra `RoslynDuplicateTypes` diagnostic on eventsourcing, mediator-sg and nsb-workshop. These are the
+  deltas per-closure compilation would remove (deferred above).
+
+### P7.6 CI and the PR stack
+
+- One branch per phase, cut at the existing phase SHAs, each PR based on the previous phase branch (no rebasing):
+  #74 `hardening/p1-bug-fixes` → `main`, #75 p2 → p1, #76 p3 → p2, #77 p4 → p3, #78 p5 → p4, #79 p6 → p5, #80 p7 → p6.
+- CI fixes, made on p1 and merged up the stack (merge commits, no force-push):
+  - Windows: `BaselineStore` wrote CRLF on Windows (pre-existing on main, Bug95 test); output is normalised to LF.
+  - runtime 8.0/9.0 jobs: `setup-dotnet` installed .NET 10 in its LTS prepass, so the "only this runtime" job ran on 10;
+    `skip-lts-prepass: true`.
+
+### P7.7 Verification (07f8006)
+
+- .NET: 1268 passed, 68 skipped (corpus-dependent), 0 failed; Release build with warnings as errors: 0 warnings.
+- Extension (source unchanged since 0.3.0, run against the 07f8006 CLI): unit 74 passing; integration 12 passing on SampleShop and
+  12 on jt-clean; 12 passing against the installed 0.3.0 .vsix.
+- `benchmarks/incremental-equivalence.py` (warm `--serve` vs fresh process, json/agent/md): PASS on jt-clean, eShop, ardalis and
+  ABP in text and Roslyn mode. ABP serve rescans after one edit: text ~1.7 s, Roslyn 2.7–3.9 s (P6.2: 2.1 s / 4.8 s).
+- Parity: as in P7.5.
+
