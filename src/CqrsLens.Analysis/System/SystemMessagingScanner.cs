@@ -34,6 +34,15 @@ internal static partial class SystemMessagingScanner {
     [GeneratedRegex(@"\bvar\s+(?<name>@?[A-Za-z_]\w*)\s*=\s*(?<init>[^;]*)", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex VarDeclarationRegex();
 
+    [GeneratedRegex(@"^(?:global::)?(?<type>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*?)\s*\.\s*(?<method>[A-Za-z_]\w*)\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex FactoryCallRegex();
+
+    [GeneratedRegex(@"\bvar\s+(?<name>@?[A-Za-z_]\w*)\s*=\s*(?:await\s+)?(?:global::)?(?<type>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*?)\s*\.\s*(?<method>[A-Za-z_]\w*)\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex VarFactoryDeclarationRegex();
+
+    [GeneratedRegex(@"\bstatic\s+(?:(?:new|public|internal|private|protected)\s+)*(?<ret>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\??\s+(?<method>[A-Za-z_]\w*)\s*[<(]", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    private static partial Regex StaticFactoryDeclarationRegex();
+
     [GeneratedRegex(@"\s+", RegexOptions.None, matchTimeoutMilliseconds: 2000)] private static partial Regex WhitespaceRegex();
     private static readonly HashSet<string> IgnoredEventTypes = new(StringComparer.OrdinalIgnoreCase) {
         "object", "string", "bool", "byte", "short", "int", "long", "float", "double", "decimal",
@@ -327,6 +336,7 @@ internal static partial class SystemMessagingScanner {
                 }
                 var rawType = match.Groups["generic"].Success && match.Groups["generic"].Value.Length > 0
                     ? match.Groups["generic"].Value : ResolveArgumentType(firstArg, GetLocalMap());
+                rawType ??= ResolveFactoryArgumentType(context, file.Code, mask, decl, scan, match.Index, firstArg);
                 if (string.IsNullOrWhiteSpace(rawType)) continue;
                 var (parsedName, parsedArgs) = CSharpScanner.ParseTypeReference(rawType);
                 var simple = parsedName.Length > 0 ? CSharpScanner.UnqualifiedTypeName(parsedName) : "";
@@ -347,6 +357,62 @@ internal static partial class SystemMessagingScanner {
             }
         }
         return hits;
+    }
+    /// <summary>
+    /// The type of a published argument created by a static factory: <c>Publish(T.Create(...))</c>, or a local initialised with
+    /// one (<c>var e = T.Create(...); Publish(e)</c>). Only when T resolves to a scanned class that declares a static member of that
+    /// name returning T, so an arbitrary <c>Foo.Bar(...)</c> call is never read as creating a <c>Foo</c>.
+    /// </summary>
+    private static string? ResolveFactoryArgumentType(SystemEntrypointDiscovery.Context context, string code, SourceMask mask,
+        CSharpScanner.ClassDecl? decl, CSharpScanner.FileScan scan, int callIndex, string firstArg) {
+        var arg = firstArg.Trim();
+        if (arg.StartsWith("await ", StringComparison.Ordinal)) arg = arg[6..].TrimStart();
+        var factory = DeepSliceSyntax.SafeMatch(FactoryCallRegex(), arg);
+        if (factory.Success && !IsWholeCall(arg, factory.Index + factory.Length - 1, terminator: null)) return null;
+        if (!factory.Success && DeepSliceSyntax.SafeIsMatch(SimpleIdentifierRegex(), arg) && !arg.Contains('.', StringComparison.Ordinal)) {
+            var (s0, _) = FindLocalScopeBounds(code, mask, decl, callIndex);
+            if (callIndex <= s0) return null;
+            var name = arg.TrimStart('@');
+            var slice = mask.CodeOnly(s0, callIndex - s0);
+            Match? last = null;
+            foreach (var m in DeepSliceSyntax.SafeMatches(VarFactoryDeclarationRegex(), slice))
+                if (string.Equals(m.Groups["name"].Value.TrimStart('@'), name, StringComparison.Ordinal)) last = m;
+            if (last is null || !IsWholeCall(slice, last.Index + last.Length - 1, terminator: ';')) return null;
+            factory = last;
+        }
+        if (!factory.Success) return null;
+        var typeText = WhitespaceRegex().Replace(factory.Groups["type"].Value, "");
+        var method = factory.Groups["method"].Value;
+        if (typeText.Length == 0 || !char.IsUpper(CSharpScanner.SimpleName(typeText)[0])) return null;
+        var target = context.Hierarchy.TryResolveClass(typeText, decl?.Namespace ?? scan.Namespace, scan.Usings,
+            decl?.ContainingTypes ?? (IReadOnlyList<string>)Array.Empty<string>(), 0, out _);
+        if (target is null || !context.FileByClass.TryGetValue(target, out var entry)) return null;
+        var (bodyStart, bodyEnd) = target.BodySpan;
+        if (bodyEnd <= bodyStart || bodyEnd > entry.File.Code.Length) return null;
+        var body = entry.Mask.CodeOnly(bodyStart, bodyEnd - bodyStart);
+        foreach (var m in DeepSliceSyntax.SafeMatches(StaticFactoryDeclarationRegex(), body))
+            if (string.Equals(m.Groups["method"].Value, method, StringComparison.Ordinal) &&
+                string.Equals(CSharpScanner.SimpleName(WhitespaceRegex().Replace(m.Groups["ret"].Value, "")), target.Name, StringComparison.Ordinal))
+                return typeText;
+        return null;
+    }
+    /// <summary>True when the call whose '(' is at <paramref name="openParen"/> is the whole expression: nothing but whitespace follows
+    /// its closing ')' up to the end of the text, or up to <paramref name="terminator"/>. Rejects <c>T.Create(...).With(...)</c>.</summary>
+    private static bool IsWholeCall(string text, int openParen, char? terminator) {
+        var depth = 0;
+        for (var i = openParen; i < text.Length; i++) {
+            var c = text[i];
+            if (c is '(' or '[' or '{') depth++;
+            else if (c is ')' or ']' or '}') {
+                if (--depth != 0) continue;
+                for (var j = i + 1; j < text.Length; j++) {
+                    if (char.IsWhiteSpace(text[j])) continue;
+                    return terminator is { } t && text[j] == t;
+                }
+                return terminator is null;
+            }
+        }
+        return false;
     }
     internal static Dictionary<string, string> BuildClassMemberMap(
         CSharpScanner.ClassDecl decl, string code, SourceMask mask, List<CSharpScanner.ClassDecl> classes) {
@@ -444,8 +510,10 @@ internal static partial class SystemMessagingScanner {
     }
     private static bool IsMethodDeclarationHeader(string code, SourceMask mask, int methodIndex) {
         var start = ApiEndpointDiscovery.FindAttrPrefixStart(code, mask, methodIndex, 120);
+        // The header is the text since the previous statement boundary: a 120-character window can otherwise reach back past the
+        // enclosing method's '{' and read its signature ("public async Task Handle(...) { await bus.Publish(") as this call's.
         for (var i = methodIndex - 1; i >= start; i--)
-            if (mask.IsCode(i) && code[i] == '=') { start = i + 1; break; }
+            if (mask.IsCode(i) && code[i] is '=' or ';' or '{' or '}') { start = i + 1; break; }
         var p = mask.CodeOnly(start, methodIndex - start).Trim();
         return p.Length > 0 && !p.EndsWith('.') && (p.Contains("void ", StringComparison.Ordinal) || p.Contains("Task ", StringComparison.Ordinal) ||
                 p.Contains("Task<", StringComparison.Ordinal) || p.Contains("ValueTask", StringComparison.Ordinal) ||
