@@ -60,6 +60,16 @@ internal static class WorkspaceTopologyRenderer {
 
     private static string RefusedText(WorkspaceTopologyInfo ws) => string.Join(", ", ws.RefusedLinks.Select(r => $"{r.Key} ({r.Value})"));
 
+    /// <summary>The topology as a standalone Markdown document (<c>--workspace</c>).</summary>
+    internal static string GenerateMarkdown(AnalysisResult result) {
+        if (result.Workspace is null)
+            return "## Workspace Topology\n\n_No workspace topology: the scan found fewer than two solutions. Scan a folder holding several " +
+                   "solutions, or pass several solution files (cqrslens A.sln B.slnx)._\n";
+        var md = new StringBuilder();
+        AppendMarkdown(md, result);
+        return md.ToString();
+    }
+
     internal static void AppendMarkdown(StringBuilder md, AnalysisResult result) {
         if (result.Workspace is not { } ws) return;
         md.AppendLine("## Workspace Topology");

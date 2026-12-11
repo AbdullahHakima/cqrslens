@@ -107,12 +107,14 @@ public static class CliParser {
                 case "--allow-root": options.AllowedRoots.Add(ReadNonEmptyValue(reader, "--allow-root", "a value, e.g. --allow-root ../shared")); break;
                 case "--allow-external-paths": options.AllowExternalPaths = true; break;
                 case "--profile": options.Profile = true; break;
+                case "--workspace": options.Workspace = true; break;
                 default:
                     // Help and version are decided after parsing so that the
                     // display flags around them still apply; stray arguments
                     // after --help must not turn it into a usage error.
                     if (helpRequested || versionRequested) break;
-                    options.Path = ReadPath(options.Path, reader.Current);
+                    var positional = ReadPath(reader.Current);
+                    if (options.Path is null) options.Path = positional; else options.ExtraPaths.Add(positional);
                     break;
             }
         }
@@ -126,10 +128,9 @@ public static class CliParser {
         Validate(options);
         return new CliCommand(CliCommandKind.Run, options);
     }
-    private static string ReadPath(string? current, string value) {
+    private static string ReadPath(string value) {
         if (value.StartsWith('-'))
             throw new CliParseException($"error: unknown option '{value}'", showUsage: true);
-        if (current is not null) throw new CliParseException("error: pass exactly one path to scan.");
         return value;
     }
     private static string ReadSliceFilter(ArgumentReader reader) {
@@ -195,6 +196,11 @@ public static class CliParser {
     private static void Validate(CliOptions options) {
         if (options.Path is null && options.Mcp) options.Path = Directory.GetCurrentDirectory();
         if (options.Path is null) throw new CliParseException("error: pass a folder to scan (or a .sln/.slnx/.slnf solution or .csproj file).", showUsage: true);
+        if (options.ExtraPaths.Count > 0) {
+            if (options.Mcp) throw new CliParseException("error: --mcp takes at most one path.");
+            if (!options.ExtraPaths.Prepend(options.Path).All(SolutionFileReader.IsSolutionFile))
+                throw new CliParseException("error: pass exactly one folder or project to scan; several paths must all be .sln/.slnx/.slnf solutions.");
+        }
         if (options.Format is not null && !SupportedFormats.Contains(options.Format))
             throw new CliParseException($"error: unknown format '{options.Format}' - use md, html, json or agent.");
         if (options.BaselinePath is not null && options.WriteBaselinePath is not null)
@@ -205,8 +211,9 @@ public static class CliParser {
             throw new CliParseException("error: --test-results requires --tdd-check <file>.");
         if (options.HotspotsSince is not null && !options.Hotspots) throw new CliParseException("error: --since requires --hotspots.");
         var activeJsonModes = (options.ProposalPath is not null ? 1 : 0) + (options.SliceDesignPath is not null ? 1 : 0) + (options.DraftSliceRequest is not null ? 1 : 0) +
-            (options.ImpactTarget is not null ? 1 : 0) + (options.TddCheckPath is not null ? 1 : 0) + (options.Hotspots ? 1 : 0);
-        if (activeJsonModes > 1) throw new CliParseException("error: use only one of --proposal, --slice-design, --draft-slice, --impact, --tdd-check, or --hotspots.");
+            (options.ImpactTarget is not null ? 1 : 0) + (options.TddCheckPath is not null ? 1 : 0) + (options.Hotspots ? 1 : 0) + (options.Workspace ? 1 : 0);
+        if (activeJsonModes > 1)
+            throw new CliParseException("error: use only one of --proposal, --slice-design, --draft-slice, --impact, --tdd-check, --hotspots, or --workspace.");
         if (options.ProposalPath is not null) ValidateModelingCommand(options, "--proposal", allowStrict: true);
         if (options.SliceDesignPath is not null) ValidateModelingCommand(options, "--slice-design", allowStrict: true);
         if (options.DraftSliceRequest is not null && (HasReportOptions(options) || options.Strict))
@@ -217,6 +224,11 @@ public static class CliParser {
             ValidateModelingCommand(options, "--hotspots", allowStrict: false);
             if (options.Format is not null && options.Format is not ("json" or "md"))
                 throw new CliParseException("error: --hotspots supports --format json or md.");
+        }
+        if (options.Workspace) {
+            ValidateModelingCommand(options, "--workspace", allowStrict: false);
+            if (options.Format is not null && options.Format is not ("json" or "md"))
+                throw new CliParseException("error: --workspace supports --format json or md.");
         }
     }
     private static void ValidateModelingCommand(CliOptions options, string flag, bool allowStrict) {
@@ -267,6 +279,7 @@ public static class CliParser {
             writer.WriteLine();
             WriteLine(writer, "Usage: cqrslens <path> [options]", useColor, palette.Ink, bold: false);
             WriteLine(writer, "       <path> is a folder, a .sln/.slnx/.slnf solution (scans the projects it lists), or a .csproj.", useColor, palette.Ink, bold: false);
+            WriteLine(writer, "       Several solution paths (a.sln b.slnx ...) scan those solutions together as one workspace.", useColor, palette.Ink, bold: false);
             writer.WriteLine();
             foreach (var (heading, entries) in Sections()) {
                 WriteLine(writer, heading, useColor, palette.Accent, bold: true);
@@ -305,6 +318,7 @@ public static class CliParser {
                         "Optional target kind for --impact: project, entity, dbcontext, datastore, service, notification, handler, request, entrypoint, or event."),
                     ("--hotspots", "Rank slices by git churn x handler size (--since WHEN, --format json|md, -o). Works without git: ranks by size."),
                     ("--since WHEN", "History window for --hotspots, as git understands it (default: 12 months ago)."),
+                    ("--workspace", "Print only the workspace topology: solution roles, deployable units, evidence links, systems (--format json|md, -o)."),
                     ("--tdd-check FILE|DIR", "Evaluate the closed-loop TDD phase for a *.slice.json file or directory across CQRS or universal kinds " +
                         "(Endpoint, Grpc, Worker, Consumer, Service; --format json|md|html, -o, --render, --strict)."), ("--test-results FILE",
                         "Optional Visual Studio .trx runtime test results file passed to --tdd-check."), ("--markers LIST",
