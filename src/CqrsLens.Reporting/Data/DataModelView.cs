@@ -24,6 +24,7 @@ internal static class DataModelView {
             contexts.Count(c => c.EntityCount == 0), contexts.Sum(c => c.EntityCount),
             contexts.Sum(c => c.RelationshipCount), contexts.Sum(c => c.DbSets.Count));
     }
+    internal static ContextView BuildContext(DbContextInfo context) => BuildContext(context, new Dictionary<string, int>(StringComparer.Ordinal) { [context.Name] = 1 });
     private static ContextView BuildContext(DbContextInfo context, Dictionary<string, int> nameCounts) {
         var entities = context.Entities.OrderBy(e => e.FullName, StringComparer.Ordinal).ToList();
         var entityFullNames = new HashSet<string>(entities.Select(e => e.FullName), StringComparer.Ordinal);

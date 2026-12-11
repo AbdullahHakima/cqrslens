@@ -7,7 +7,7 @@ namespace CqrsLens;
 /// <summary>Declares the MCP tool catalog and its JSON input schemas.</summary>
 internal static class McpToolCatalog {
     public static readonly HashSet<string> KnownTools = new(StringComparer.Ordinal) {
-        "get_architecture_dna", "get_system_overview", "trace_slice", "trace_entity_impact",
+        "get_architecture_dna", "get_system_overview", "trace_slice", "trace_entity_impact", "get_data_model",
         "check_architecture", "trace_request_impact", "verify_claim", "diff_architecture",
         McpModelingTools.EvaluateArchitectureProposal, McpModelingTools.PlanSliceTests, McpModelingTools.VerifySliceDesign, McpModelingTools.DraftSliceDesign,
         McpModelingTools.AnalyzeChangeImpact, McpModelingTools.VerifyTddCycle,
@@ -41,7 +41,16 @@ internal static class McpToolCatalog {
                     ["match"] = StrProp("Entity-name matching mode (default 'exact'). Use 'contains' only when you intentionally want substrings.", "exact", "contains"),
                     ["limit"] = LimitProperty(50, "Maximum impacted slices to return (default 25)."), ["path"] = PathProperty(),
                     ["analysis"] = AnalysisProperty(),
-                }, "entity")), Tool("check_architecture",
+                }, "entity")), Tool("get_data_model",
+                "Returns the EF Core data model per DbContext: a Mermaid erDiagram (entities with scalar properties, PK/FK markers, navigation relationships, owned/complex types and inheritance) plus how each entity maps (key, table, owned/complex, keyless, base entity) with File:Line sources. Filter by 'dbContext' and/or 'entity'; an entity filter keeps the matching entities and their direct neighbours. Set format='json' for the same entities, properties and relationships as structured data. Entities come from DbSets, Entity<T>()/ApplyConfiguration registrations and navigations; text and Roslyn analysis report the same model.",
+                Obj(new JsonObject {
+                    ["dbContext"] = StrProp("Optional DbContext name or full name (case-insensitive). Omit for every DbContext."),
+                    ["entity"] = StrProp("Optional entity name or full name; keeps matching entities plus their direct neighbours."),
+                    ["match"] = StrProp("Entity-name matching mode (default 'exact'). 'contains' matches substrings of the full name.", "exact", "contains"),
+                    ["format"] = StrProp("Output form: 'text' (default, Mermaid diagram and mapping table) or 'json' (structured entities and relationships).", "text", "json"),
+                    ["limit"] = LimitProperty(AgentDataModelGenerator.MaxContextLimit, "Maximum DbContexts to return (default 10). Remaining matches are counted, not printed."),
+                    ["path"] = PathProperty(), ["analysis"] = AnalysisProperty(),
+                })), Tool("check_architecture",
                 "Runs CqrsLens static architecture rules (LayerViolation, ApplicationLayerViolation, CircularProjectDependency, CircularServiceDependency, MissingHandler, MultipleHandlers, CommandWithoutValidator, OrphanValidator, OrphanNotification, etc.) and returns all active findings with File:Line locations. Optionally filter by rule code, severity and target scope; filters compose (AND). A filtered query states the filter and the total matching count, then a page of findings. With no filter the answer is the unfiltered finding list. Set groupBy='project' to return counts first, grouped by project (module) with the per-project rule breakdown, ordered by count descending.",
                 Obj(new JsonObject {
                     ["rules"] = new JsonObject

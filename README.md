@@ -21,7 +21,7 @@ Noctua is a .NET CLI tool and read-only MCP server that statically scans any .NE
 - **Universal data & EF Core ER models**: Maps EF Core / EF6 `DbContext`s (properties, keys, annotations, Fluent API relationships) plus non-EF `DataStores` (`Linq2Db`, `Dapper`, `MongoDB`, `NHibernate`, `ADO.NET`, `Redis`, `Cosmos DB`, `Marten` / `RavenDB`).
 - **Full CQRS depth (when present)**: Links commands/queries, handlers, FluentValidation / FastEndpoints validators, `IPipelineBehavior` chains, domain event fan-outs, dispatch call sites, and per-request sequence diagrams.
 - **Pre-implementation modeling & closed-loop TDD**: Evaluates proposed project references (`--proposal`), traces bidirectional blast radius (`--impact`), drafts/verifies slice contracts (`--draft-slice` / `--slice-design`), and gates TDD phases from `.trx` test runs (`--tdd-check`).
-- **Read-only MCP server**: Exposes 14 evidence-backed tools and 3 hardened workflow prompts over stdio (`cqrslens --mcp`).
+- **Read-only MCP server**: Exposes 15 evidence-backed tools and 3 hardened workflow prompts over stdio (`cqrslens --mcp`).
 - **Message buses as slices**: MassTransit consumers and sagas, NServiceBus, Rebus and Brighter handlers are linked like mediator handlers, with request-client / `Send` / `Publish` dispatch edges.
 - **Custom architecture rules**: dependency and naming rules in `.cqrslens.json` (`architectureRules`) flow into `--strict`, baselines and SARIF ([configuration](docs/configuration.md#custom-architecture-rules)).
 - **Failure paths per slice**: what each slice can throw or return and the HTTP status a caller sees, from your exception handler / middleware mappings or common conventions.
@@ -158,7 +158,7 @@ permissions:
 }
 ```
 
-It provides 14 read-only tools and 3 workflow prompts (`model_feature`, `plan_refactor`, `review_architecture_change`) — see [`docs/modeling.md`](docs/modeling.md) for the full walkthrough:
+It provides 15 read-only tools and 3 workflow prompts (`model_feature`, `plan_refactor`, `review_architecture_change`) — see [`docs/modeling.md`](docs/modeling.md) for the full walkthrough:
 
 | Tool | Purpose |
 | --- | --- |
@@ -166,6 +166,7 @@ It provides 14 read-only tools and 3 workflow prompts (`model_feature`, `plan_re
 | `get_system_overview` | Solution-wide service roles, detected stack, integration flows, entrypoints, and blind spots |
 | `trace_slice` | Vertical CQRS slices and `Direct Operations & Non-CQRS Entrypoints` matching a keyword |
 | `trace_entity_impact` | Entity schema plus every CQRS handler, data store, and direct entrypoint touching it |
+| `get_data_model` | EF Core data model per DbContext: Mermaid ER diagram, keys, tables, owned/complex types and inheritance (text or JSON) |
 | `trace_request_impact` | Request handler, validators, pipeline behaviors, endpoints, DbContext edges, and callers |
 | `check_architecture` | Filterable and groupable architecture check findings (including `CircularServiceDependency`) |
 | `verify_claim` | Fail-closed verification (`supported` / `not supported` / `not determinable`) of structural claims |
