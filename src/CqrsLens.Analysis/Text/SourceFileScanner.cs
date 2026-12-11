@@ -389,8 +389,10 @@ internal static partial class SourceFileScanner {
     }
 
     internal sealed class NamespaceMap {
+        // A file-scoped namespace starts a line or follows a using directive / assembly attribute on the same line
+        // (`using MediatR; namespace App;`), as minified or generated files write it.
         private static readonly Regex FileScopedRegex = new(
-            @"^[ \t]*namespace\s+(@?\w+(?:\.@?\w+)*)\s*;", RegexOptions.Multiline | RegexOptions.Compiled, TimeSpan.FromSeconds(2));
+            @"(?:^|(?<=[;\]]))[ \t]*namespace\s+(@?\w+(?:\.@?\w+)*)\s*;", RegexOptions.Multiline | RegexOptions.Compiled, TimeSpan.FromSeconds(2));
         private static readonly Regex BlockRegex = new(@"\bnamespace\s+(@?\w+(?:\.@?\w+)*)\s*\{", RegexOptions.Compiled, TimeSpan.FromSeconds(2));
         private readonly string _fileScoped; private readonly int _fileScopedIndex;
         private readonly List<(string Name, int Start, int End)> _blocks;

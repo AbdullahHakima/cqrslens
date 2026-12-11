@@ -27,6 +27,8 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
         phases.Record("Scan: ApplyScan");
         DiscoverTransitiveDbContexts(ordered, hierarchy, result, masks, identities);
         phases.Record("Scan: transitive DbContexts");
+        DiscoverTransitiveBehaviors(ordered, hierarchy, result, identities);
+        phases.Record("Scan: transitive behaviors");
         foreach (var (file, scan) in ordered) DiscoverMarkerRequests(scan, file, hierarchy, interfaceMap, markers, result, identities);
         phases.Record("Scan: marker requests");
         foreach (var (file, scan) in ordered) DiscoverMarkerNotifications(scan, file, hierarchy, interfaceMap, result, identities);
@@ -98,6 +100,51 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
                 SourceFileScanner.PopulateDbSets(file.Code, mask, addedInFile);
             }
         }
+    }
+    /// <summary>
+    /// Pipeline behaviors that reach <c>IPipelineBehavior&lt;,&gt;</c> through a base class or interface declared in source
+    /// (martinothamar/Mediator's <c>MessagePreProcessor</c>, <c>MessageExceptionHandler</c>), matching Roslyn's AllInterfaces.
+    /// </summary>
+    internal static void DiscoverTransitiveBehaviors(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan)> ordered,
+        TypeHierarchy hierarchy, AnalysisResult result, SourceFileScanner.ScanIdentityIndex? identities = null) {
+        identities ??= new SourceFileScanner.ScanIdentityIndex(result);
+        var interfacesByIdentity = new Dictionary<string, CSharpScanner.InterfaceDecl>(StringComparer.Ordinal);
+        foreach (var (_, scan) in ordered)
+            foreach (var iface in scan.InterfaceDecls) interfacesByIdentity.TryAdd(CSharpScanner.TypeIdentity(iface.FullName, iface.TypeParameters.Count), iface);
+        var implemented = new List<TypeHierarchy.ImplementedInterface>();
+        foreach (var (file, scan) in ordered) {
+            foreach (var decl in scan.Classes) {
+                if (decl.IsAbstract || decl.BaseRawNames.Count == 0 || decl.BaseRawNames.Contains("IPipelineBehavior") ||
+                    !DerivesFromPipelineBehavior(decl) || !identities.TryAddBehavior(decl, file.ProjectName))
+                    continue;
+                result.Behaviors.Add(new BehaviorInfo {
+                    Name = decl.Name, ProjectName = file.ProjectName, Location = SourceLocation.Create(file.Path, result.RootPath, file.Code, decl.NameIndex),
+                });
+            }
+        }
+        bool DerivesFromPipelineBehavior(CSharpScanner.ClassDecl start) {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            return Visit(start, 0);
+            bool Visit(CSharpScanner.ClassDecl current, int depth) {
+                if (depth > 32 || !visited.Add(CSharpScanner.TypeIdentity(current.FullName, current.TypeParameters.Count))) return false;
+                if (IsPipelineBehaviorBase(current.BaseList)) return true;
+                implemented.Clear();
+                hierarchy.CollectImplementedInterfaces(current, implemented);
+                if (implemented.Any(i => (CSharpScanner.SimpleNameFromIdentity(i.Identity) == "IPipelineBehavior" && i.Arity == 2) ||
+                                         (interfacesByIdentity.TryGetValue(i.Identity, out var decl) && IsPipelineBehaviorBase(decl.BaseList))))
+                    return true;
+                foreach (var part in CSharpScanner.SplitTopLevel(current.BaseList)) {
+                    var (name, args) = CSharpScanner.ParseTypeReference(part);
+                    var resolved = hierarchy.TryResolveClass(name, current.Namespace, current.Usings, current.ContainingTypes, args.Count, out _);
+                    if (resolved is not null && Visit(resolved, depth + 1)) return true;
+                }
+                return false;
+            }
+        }
+        static bool IsPipelineBehaviorBase(string baseList) => CSharpScanner.SplitTopLevel(baseList).Any(part => {
+            var (name, args) = CSharpScanner.ParseTypeReference(part);
+            return CSharpScanner.SimpleName(name) == "IPipelineBehavior" && args.Count == 2;
+        });
     }
     private static bool DerivesFromDbContext(CSharpScanner.ClassDecl start, TypeHierarchy hierarchy) {
         var visited = new HashSet<string>(StringComparer.Ordinal);

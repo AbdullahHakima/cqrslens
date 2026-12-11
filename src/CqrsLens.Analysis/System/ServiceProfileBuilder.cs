@@ -70,7 +70,7 @@ internal static class ServiceProfileBuilder {
             foreach (var ep in projEps) if (ep.Kind == SystemEntrypointKind.MessageConsumer && !string.IsNullOrWhiteSpace(ep.RouteOrTrigger)) consumedSet.Add(ep.RouteOrTrigger);
             foreach (var nh in projNotifHandlers) if (!string.IsNullOrWhiteSpace(nh.NotificationName)) consumedSet.Add(nh.NotificationName);
             var profile = new ServiceProfileInfo {
-                ProjectName = project.Name, Layer = project.Layer,
+                ProjectName = project.Name, Layer = project.Layer, ProjectFilePath = project.FilePath,
                 RuntimeRole = ClassifyRole(context, project, testProj, projFiles, http, grpc, worker, consumer, blazor, razor),
                 HttpEndpointCount = http, GrpcEndpointCount = grpc, WorkerCount = worker, MessageConsumerCount = consumer,
                 RequestCount = projReqs.Count, DbContextCount = projDbs.Count,
@@ -82,25 +82,101 @@ internal static class ServiceProfileBuilder {
             result.ServiceProfiles.Add(profile);
         }
     }
-    internal static void DetectArchitectureStyles(SystemEntrypointDiscovery.Context context)
-    { ArgumentNullException.ThrowIfNull(context); DetectArchitectureStylesCore(context.Result, context); }
+    internal static void DetectArchitectureStyles(SystemEntrypointDiscovery.Context context, bool perSolution = true)
+    { ArgumentNullException.ThrowIfNull(context); DetectArchitectureStylesCore(context.Result, context, perSolution); }
     internal static void DetectArchitectureStyles(AnalysisResult result)
-    { ArgumentNullException.ThrowIfNull(result); DetectArchitectureStylesCore(result, null); }
-    private static void DetectArchitectureStylesCore(AnalysisResult result, SystemEntrypointDiscovery.Context? context) {
+    { ArgumentNullException.ThrowIfNull(result); DetectArchitectureStylesCore(result, null, perSolution: false); }
+    private const string MicroservicesStyle = "Microservices / Distributed";
+    private static void DetectArchitectureStylesCore(AnalysisResult result, SystemEntrypointDiscovery.Context? context, bool perSolution) {
         result.ArchitectureStyles.Clear();
+        result.SolutionStyles.Clear();
+        var groups = perSolution ? SolutionGroups(result) : [];
+        if (groups.Count < 2) { result.ArchitectureStyles.AddRange(ComputeStyles(result, context, null, out _)); return; }
+        // Independent solutions in one repository (template + sample, book chapters, modules) are separate systems. Each
+        // is classified on its own, and the repository's styles are the union of its solutions' styles (plus the styles
+        // of projects no solution lists), so a style only appears when one system actually has it.
+        var listed = new HashSet<ProjectInfo>(); // ProjectInfo has reference equality
+        var union = new List<string>();
+        foreach (var (path, projects) in groups) {
+            var styles = ComputeStyles(CreateView(result, projects), context, projects, out var hosts);
+            var info = new SolutionStyleInfo { Path = path, HostCount = hosts };
+            info.Projects.AddRange(projects.Select(p => p.Name).Order(StringComparer.OrdinalIgnoreCase));
+            info.Styles.AddRange(styles);
+            result.SolutionStyles.Add(info);
+            listed.UnionWith(projects);
+            union.AddRange(styles);
+        }
+        var unlisted = result.Projects.Where(p => !listed.Contains(p)).ToHashSet();
+        if (unlisted.Count > 0) union.AddRange(ComputeStyles(CreateView(result, unlisted), context, unlisted, out _));
+        result.ArchitectureStyles.AddRange(StyleOrder.Where(union.Contains));
+    }
+    private static readonly string[] StyleOrder = [
+        MicroservicesStyle, "Modular Monolith", "Clean Architecture", "CQRS / Mediator", "Layered / N-Tier", "Event-Driven", "Minimal API",
+        "MVC / Controllers", "gRPC Services", "Blazor / Razor UI", "Background Workers",
+    ];
+
+    /// <summary>Solution files (.sln/.slnx; filters are subsets and are skipped) mapped to the scanned projects they list. Identical project sets count once.</summary>
+    private static List<(string Path, HashSet<ProjectInfo> Projects)> SolutionGroups(AnalysisResult result) {
+        var groups = new List<(string Path, HashSet<ProjectInfo> Projects)>();
+        if (string.IsNullOrWhiteSpace(result.RootPath) || !Directory.Exists(result.RootPath) || result.Projects.Count == 0) return groups;
+        var byPath = new Dictionary<string, ProjectInfo>(PathComparer.Ordinal);
+        foreach (var p in result.Projects) byPath.TryAdd(Path.GetFullPath(p.FilePath), p);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var files = ProjectFileDiscovery.FindMatchingFiles(result.RootPath, SolutionExtensions, null).Order(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files) {
+            SolutionScope scope;
+            try { scope = SolutionFileReader.Read(file); } catch (InvalidDataException) { continue; }
+            var projects = scope.ProjectPaths.Select(p => byPath.GetValueOrDefault(Path.GetFullPath(p))).OfType<ProjectInfo>()
+                .ToHashSet();
+            if (projects.Count == 0 || !seen.Add(string.Join(";", projects.Select(p => Path.GetFullPath(p.FilePath)).Order(StringComparer.Ordinal)))) continue;
+            groups.Add((Path.GetRelativePath(result.RootPath, file).Replace(Path.DirectorySeparatorChar, '/'), projects));
+        }
+        return groups;
+    }
+    private static readonly HashSet<string> SolutionExtensions = new(StringComparer.OrdinalIgnoreCase) { ".sln", ".slnx" };
+
+    /// <summary>
+    /// The slice of a result that belongs to the given projects; only the collections style detection reads. Ownership is
+    /// decided by project file or source location, because project names repeat across the solutions of one repository.
+    /// </summary>
+    private static AnalysisResult CreateView(AnalysisResult result, IReadOnlySet<ProjectInfo> projects) {
+        var names = projects.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var files = projects.Select(p => Path.GetFullPath(p.FilePath)).ToHashSet(PathComparer.Ordinal);
+        bool Owns(SourceLocation? location, string? projectName) {
+            if (location is null || string.IsNullOrEmpty(location.File)) return projectName is not null && names.Contains(projectName);
+            var full = Path.Combine(result.RootPath, location.File.Replace('/', Path.DirectorySeparatorChar));
+            return ProjectLocator.FindOwningProject(result.Projects, full) is { } owner && projects.Contains(owner);
+        }
+        var view = new AnalysisResult { RootPath = result.RootPath, HasConfiguredLayers = result.HasConfiguredLayers };
+        view.Projects.AddRange(result.Projects.Where(projects.Contains));
+        view.ServiceProfiles.AddRange(result.ServiceProfiles.Where(p => p.ProjectFilePath is { } f ? files.Contains(Path.GetFullPath(f)) : names.Contains(p.ProjectName)));
+        view.SystemEntrypoints.AddRange(result.SystemEntrypoints.Where(e => Owns(e.Location, e.ProjectName)));
+        view.IntegrationFlows.AddRange(result.IntegrationFlows.Where(f => Owns(f.Location, f.FromProject) && names.Contains(f.ToProject)));
+        view.Requests.AddRange(result.Requests.Where(r => Owns(r.Location, r.ProjectName)));
+        view.Handlers.AddRange(result.Handlers.Where(h => Owns(h.Location, h.ProjectName)));
+        view.Behaviors.AddRange(result.Behaviors.Where(b => Owns(b.Location, b.ProjectName)));
+        view.DbContexts.AddRange(result.DbContexts.Where(d => Owns(d.Location, d.ProjectName)));
+        if (view.Requests.Count > 0 || view.Handlers.Count > 0) view.Conventions.AddRange(result.Conventions);
+        return view;
+    }
+
+    private static List<string> ComputeStyles(AnalysisResult result, SystemEntrypointDiscovery.Context? context, IReadOnlySet<ProjectInfo>? projectSet,
+        out int hostCount) {
         var nonTestProfiles = result.ServiceProfiles.Where(p => p.RuntimeRole != ServiceRuntimeRole.Tests).ToList();
         var nonTestProjects = result.Projects.Where(p => !IsTestProject(p, result.ServiceProfiles)).ToList();
-        var hostCount = nonTestProfiles.Count > 0 ? nonTestProfiles.Count(p => p.RuntimeRole is ServiceRuntimeRole.Api or ServiceRuntimeRole.Worker)
+        hostCount = nonTestProfiles.Count > 0 ? nonTestProfiles.Count(p => p.RuntimeRole is ServiceRuntimeRole.Api or ServiceRuntimeRole.Worker)
             : result.SystemEntrypoints.Where(e => e.Kind is SystemEntrypointKind.Http or SystemEntrypointKind.Grpc or SystemEntrypointKind.Worker && !string.IsNullOrWhiteSpace(e.ProjectName))
                 .Select(e => e.ProjectName!).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        var isMicro = hostCount >= 2 || (nonTestProfiles.Any(p => p.RuntimeRole == ServiceRuntimeRole.Orchestrator) && result.IntegrationFlows.Count > 0);
+        // Two or more runnable services make a distributed system. An orchestrator (Aspire AppHost) is not a service itself:
+        // an AppHost plus one API is a single deployable with local dependencies, not microservices.
+        var isMicro = hostCount >= 2;
         var isCqrs = result.Requests.Count > 0 || result.Handlers.Count > 0 || result.Behaviors.Count > 0 || result.Conventions.Count > 0 ||
                      nonTestProfiles.Any(p => HasTech(p, "MediatR") || HasTech(p, "Wolverine"));
         var isClean = (result.HasConfiguredLayers || LayerModelConfidence.IsAsserted(result.Projects)) &&
                       nonTestProjects.Any(p => string.Equals(p.Layer, "Domain", StringComparison.OrdinalIgnoreCase)) &&
                       nonTestProjects.Any(p => string.Equals(p.Layer, "Application", StringComparison.OrdinalIgnoreCase) || string.Equals(p.Layer, "Infrastructure", StringComparison.OrdinalIgnoreCase));
         (bool Cond, string Label)[] styles = [
-            (isMicro, "Microservices / Distributed"), (!isMicro && HasModularMonolithSignals(result, nonTestProjects), "Modular Monolith"),
+            (isMicro, MicroservicesStyle), (!isMicro && HasModularMonolithSignals(result, nonTestProjects), "Modular Monolith"),
             (isClean, "Clean Architecture"), (isCqrs, "CQRS / Mediator"),
             (!isCqrs && !isClean && HasLayeredNTierSignals(result, nonTestProjects, nonTestProfiles), "Layered / N-Tier"),
             (result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.MessageConsumer) ||
@@ -109,12 +185,12 @@ internal static class ServiceProfileBuilder {
                                       HasTech(p, "RabbitMQ") || HasTech(p, "Kafka") || HasTech(p, "Azure Service Bus")), "Event-Driven"),
             (nonTestProfiles.Any(p => HasTech(p, "Minimal API")) || result.SystemEntrypoints.Any(e =>
                 e.Kind == SystemEntrypointKind.Http && (e.Name.StartsWith("Map", StringComparison.Ordinal) || e.Name.Contains(".Map", StringComparison.Ordinal))), "Minimal API"),
-            (HasMvcControllerSignals(result, context), "MVC / Controllers"),
+            (HasMvcControllerSignals(result, context, projectSet), "MVC / Controllers"),
             (result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Grpc) || nonTestProfiles.Any(p => p.GrpcEndpointCount > 0), "gRPC Services"),
             (result.SystemEntrypoints.Any(e => e.Kind is SystemEntrypointKind.Blazor or SystemEntrypointKind.RazorPage) || nonTestProfiles.Any(p => HasTech(p, "Blazor") || HasTech(p, "Razor Pages")), "Blazor / Razor UI"),
             (result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Worker) || nonTestProfiles.Any(p => p.WorkerCount > 0 || p.RuntimeRole == ServiceRuntimeRole.Worker), "Background Workers"),
         ];
-        foreach (var (cond, label) in styles) if (cond) result.ArchitectureStyles.Add(label);
+        return styles.Where(s => s.Cond).Select(s => s.Label).ToList();
     }
     private static ServiceRuntimeRole ClassifyRole(SystemEntrypointDiscovery.Context context, ProjectInfo project, TestProjectInfo? testProj,
         List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> projFiles, int http, int grpc, int worker, int consumer, int blazor, int razor) {
@@ -128,7 +204,10 @@ internal static class ServiceProfileBuilder {
         if (string.Equals(project.Sdk, "Microsoft.NET.Sdk.Worker", StringComparison.OrdinalIgnoreCase) ||
             ((worker > 0 || consumer > 0) && http == 0 && grpc == 0 && IsExecutableHost(project, projFiles)))
             return ServiceRuntimeRole.Worker;
-        return string.Equals(project.Sdk, "Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) || http > 0 || grpc > 0
+        // Endpoints mapped in a plain class library (modular-monolith modules, Aspire ServiceDefaults' health endpoints) are
+        // served by whichever host references it; the library is not a runnable API.
+        return string.Equals(project.Sdk, "Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) ||
+               ((http > 0 || grpc > 0) && IsExecutableHost(project, projFiles))
             ? ServiceRuntimeRole.Api : ServiceRuntimeRole.Library;
     }
     private static List<string> DetectTechnologies(SystemEntrypointDiscovery.Context context, ProjectInfo project, TestProjectInfo? testProj,
@@ -236,9 +315,10 @@ internal static class ServiceProfileBuilder {
            (nonTest.Any(p => HasAnyToken(p.Name, ServiceTierTokens)) && (nonTest.Any(p => HasAnyToken(p.Name, DataTierTokens)) || result.DbContexts.Count > 0)) ||
            (profiles.Any(p => p.RuntimeRole is ServiceRuntimeRole.Api or ServiceRuntimeRole.Ui or ServiceRuntimeRole.Worker) && profiles.Any(p => p.RuntimeRole == ServiceRuntimeRole.Library)) ||
            result.SystemEntrypoints.Any(e => e.CalledServices.Count > 0 && (e.TouchedDbContexts.Count > 0 || result.DbContexts.Count > 0));
-    private static bool HasMvcControllerSignals(AnalysisResult result, SystemEntrypointDiscovery.Context? context)
+    private static bool HasMvcControllerSignals(AnalysisResult result, SystemEntrypointDiscovery.Context? context, IReadOnlySet<ProjectInfo>? projectSet)
         => result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Http && (e.Name.Contains("Controller.", StringComparison.Ordinal) || e.Name.Contains("ControllerBase.", StringComparison.Ordinal))) ||
            (context is not null && context.ParsedFiles.Any(f => !context.IsTestFile(f.File) &&
+               (projectSet is null || (ProjectLocator.FindOwningProject(context.Result.Projects, f.File.Path) is { } owner && projectSet.Contains(owner))) &&
                (f.Scan.Classes.Any(d => !d.IsAbstract && d.BaseRawNames.Any(b => b is "ControllerBase" or "Controller" or "ApiController" or "BaseController")) ||
                 ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapControllers(") ||
                 ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapControllerRoute(") ||

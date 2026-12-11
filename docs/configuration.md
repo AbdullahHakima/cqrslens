@@ -56,6 +56,7 @@ unknown key or invalid value fails with exit code `1` instead of being ignored.
 | `layers` | Project-name to layer overrides; they replace the naming/folder classifier and feed the layer checks. |
 | `rules` | Per-rule severity: `off`, `warning`, or `error`. |
 | `architectureRules` | Your own dependency and naming rules; see [Custom architecture rules](#custom-architecture-rules). |
+| `metrics` | Optional handler size and complexity limits; see [Handler metric limits](#handler-metric-limits). |
 
 Glob patterns use `/` separators and are matched case-insensitively:
 
@@ -79,10 +80,42 @@ For example, `**/Generated/**` excludes generated source in every folder, while
 - `UnreachableRequest`
 - `UnpublishedNotification`
 - `AmbiguousProjectName`
+- `HandlerTooLong`, `HandlerTooManyDependencies`, `HandlerHighFanOut`, `HandlerTooComplex` (only when the matching
+  [metric limit](#handler-metric-limits) is set)
 
 Turning a rule `off` removes its findings from the report and from `--strict`
 evaluation. Promoting a rule to `error` makes `--strict` fail when that finding
 exists.
+
+## Handler metric limits
+
+Every report measures each request and notification handler from its syntax, with no build: lines of code,
+constructor dependencies, fan-out (distinct source-declared types it uses) and the highest cyclomatic complexity of
+any member. The exact counting rules are in [design/handler-metrics.md](design/handler-metrics.md).
+
+Limits are opt-in. Each one you set turns on one warning, raised when a production handler goes above it:
+
+```json
+{
+  "metrics": {
+    "maxHandlerLines": 150,
+    "maxConstructorDependencies": 6,
+    "maxFanOut": 15,
+    "maxCyclomaticComplexity": 10
+  },
+  "rules": { "HandlerTooComplex": "error" }
+}
+```
+
+| Limit | Check code |
+| --- | --- |
+| `maxHandlerLines` | `HandlerTooLong` |
+| `maxConstructorDependencies` | `HandlerTooManyDependencies` |
+| `maxFanOut` | `HandlerHighFanOut` |
+| `maxCyclomaticComplexity` | `HandlerTooComplex` |
+
+Limits are inclusive: a handler exactly at the limit passes. Values must be positive whole numbers. Handlers in test
+projects are measured but never checked. Use `rules` to make a check an `error` for `--strict`, or turn it `off`.
 
 ## Custom architecture rules
 

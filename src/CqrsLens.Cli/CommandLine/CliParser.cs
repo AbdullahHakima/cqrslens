@@ -40,6 +40,12 @@ public static class CliParser {
                     options.ImpactKind = ParseImpactKind(
                         reader.ReadValue("--impact-kind", "a value: project, entity, dbcontext, datastore, service, notification, handler, request, entrypoint, or event"));
                     break;
+                case "--hotspots": options.Hotspots = true; break;
+                case "--since":
+                    options.HotspotsSince = ReadNonEmptyValue(reader, "--since", "a value, e.g. --since \"6 months ago\"");
+                    if (!HotspotAnalyzer.IsValidSince(options.HotspotsSince))
+                        throw new CliParseException($"error: invalid --since value '{options.HotspotsSince}' - use e.g. \"6 months ago\" or 2026-01-01.");
+                    break;
                 case "--tdd-check": options.TddCheckPath = ReadNonEmptyValue(reader, "--tdd-check", "a value, e.g. --tdd-check feature.slice.json"); break;
                 case "--test-results":
                     options.TestResultsPath = ReadNonEmptyValue(reader, "--test-results", "a value, e.g. --test-results TestResults/run.trx");
@@ -190,15 +196,21 @@ public static class CliParser {
         if (options.ImpactKind is not null && options.ImpactTarget is null) throw new CliParseException("error: --impact-kind requires --impact <target>.");
         if (options.TestResultsPath is not null && options.TddCheckPath is null)
             throw new CliParseException("error: --test-results requires --tdd-check <file>.");
+        if (options.HotspotsSince is not null && !options.Hotspots) throw new CliParseException("error: --since requires --hotspots.");
         var activeJsonModes = (options.ProposalPath is not null ? 1 : 0) + (options.SliceDesignPath is not null ? 1 : 0) + (options.DraftSliceRequest is not null ? 1 : 0) +
-            (options.ImpactTarget is not null ? 1 : 0) + (options.TddCheckPath is not null ? 1 : 0);
-        if (activeJsonModes > 1) throw new CliParseException("error: use only one of --proposal, --slice-design, --draft-slice, --impact, or --tdd-check.");
+            (options.ImpactTarget is not null ? 1 : 0) + (options.TddCheckPath is not null ? 1 : 0) + (options.Hotspots ? 1 : 0);
+        if (activeJsonModes > 1) throw new CliParseException("error: use only one of --proposal, --slice-design, --draft-slice, --impact, --tdd-check, or --hotspots.");
         if (options.ProposalPath is not null) ValidateModelingCommand(options, "--proposal", allowStrict: true);
         if (options.SliceDesignPath is not null) ValidateModelingCommand(options, "--slice-design", allowStrict: true);
         if (options.DraftSliceRequest is not null && (HasReportOptions(options) || options.Strict))
             throw new CliParseException("error: --draft-slice writes JSON to stdout and cannot be combined with scan report, CI, or MCP options.");
         if (options.ImpactTarget is not null) ValidateModelingCommand(options, "--impact", allowStrict: false);
         if (options.TddCheckPath is not null) ValidateModelingCommand(options, "--tdd-check", allowStrict: true);
+        if (options.Hotspots) {
+            ValidateModelingCommand(options, "--hotspots", allowStrict: false);
+            if (options.Format is not null && options.Format is not ("json" or "md"))
+                throw new CliParseException("error: --hotspots supports --format json or md.");
+        }
     }
     private static void ValidateModelingCommand(CliOptions options, string flag, bool allowStrict) {
         if (!allowStrict && options.Strict)
@@ -284,6 +296,8 @@ public static class CliParser {
                         "Trace bidirectional dependency, slice, entrypoint, cross-service flow, and test-coverage impact for " +
                         "TARGET (--format json|md|html, -o, --render)."), ("--impact-kind KIND",
                         "Optional target kind for --impact: project, entity, dbcontext, datastore, service, notification, handler, request, entrypoint, or event."),
+                    ("--hotspots", "Rank slices by git churn x handler size (--since WHEN, --format json|md, -o). Works without git: ranks by size."),
+                    ("--since WHEN", "History window for --hotspots, as git understands it (default: 12 months ago)."),
                     ("--tdd-check FILE|DIR", "Evaluate the closed-loop TDD phase for a *.slice.json file or directory across CQRS or universal kinds " +
                         "(Endpoint, Grpc, Worker, Consumer, Service; --format json|md|html, -o, --render, --strict)."), ("--test-results FILE",
                         "Optional Visual Studio .trx runtime test results file passed to --tdd-check."), ("--markers LIST",

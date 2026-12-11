@@ -22,4 +22,7 @@ public sealed class CqrsRequest {
     public List<RequestPropertyInfo> Properties { get; } = new(); public List<string> Entrypoints { get; } = new();
     public List<string> TouchedEntities { get; } = new(); public List<string> PublishedNotifications { get; } = new();
     public List<string> DispatchedRequests { get; } = new();
+
+    /// <summary>Ways this slice can fail and the HTTP status each produces (R8).</summary>
+    public List<FailurePathInfo> FailurePaths { get; } = new();
 }

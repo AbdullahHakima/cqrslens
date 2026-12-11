@@ -54,8 +54,9 @@ public static class ConfigurationLoader {
             var layers = ValidateLayers(path, config.Layers);
             var rules = ValidateRules(path, config.Rules);
             var architectureRules = ValidateArchitectureRules(path, config.ArchitectureRules);
+            var metricThresholds = ValidateMetricThresholds(path, config.Metrics);
             return new CqrsLensSettings(path, analysis, markers, handlerMarkers, include, exclude, layers, rules, render, watermark, cqrsMapSplit) {
-                ArchitectureRules = architectureRules,
+                ArchitectureRules = architectureRules, MetricThresholds = metricThresholds,
             };
         }
         private static CqrsMapSplitMode? ValidateCqrsMapSplit(string path, string? value) {
@@ -183,6 +184,17 @@ public static class ConfigurationLoader {
             }
             return result;
         }
+        private static MetricThresholds ValidateMetricThresholds(string path, MetricThresholdsConfiguration? metrics) {
+            if (metrics is null) return MetricThresholds.None;
+            int? Positive(string property, int? value) => value is null or > 0 ? value
+                : throw Invalid(path, $"metrics.{property} must be a positive whole number, got {value}");
+            return new MetricThresholds {
+                MaxHandlerLines = Positive("maxHandlerLines", metrics.MaxHandlerLines),
+                MaxConstructorDependencies = Positive("maxConstructorDependencies", metrics.MaxConstructorDependencies),
+                MaxFanOut = Positive("maxFanOut", metrics.MaxFanOut),
+                MaxCyclomaticComplexity = Positive("maxCyclomaticComplexity", metrics.MaxCyclomaticComplexity),
+            };
+        }
         private static List<RuleSelector> Selectors(string path, string id, string property, IReadOnlyList<string>? values) {
             var list = new List<RuleSelector>();
             foreach (var value in values ?? Array.Empty<string>()) {
@@ -206,6 +218,12 @@ public static class ConfigurationLoader {
         public List<string>? Include { get; set; } public List<string>? Exclude { get; set; }
         public Dictionary<string, string>? Layers { get; set; } public Dictionary<string, string>? Rules { get; set; }
         public List<ArchitectureRuleConfiguration>? ArchitectureRules { get; set; }
+        public MetricThresholdsConfiguration? Metrics { get; set; }
+    }
+
+    internal sealed class MetricThresholdsConfiguration {
+        public int? MaxHandlerLines { get; set; } public int? MaxConstructorDependencies { get; set; }
+        public int? MaxFanOut { get; set; } public int? MaxCyclomaticComplexity { get; set; }
     }
 
     internal sealed class ArchitectureRuleConfiguration {
@@ -243,6 +261,8 @@ public static class ConfigurationLoader {
             ArchitectureChecker.OrphanValidatorCode, ArchitectureChecker.OrphanNotificationCode,
             ArchitectureChecker.AmbiguousProjectNameCode, ArchitectureChecker.UnreachableRequestCode,
             ArchitectureChecker.UnpublishedNotificationCode, ArchitectureChecker.CircularServiceDependencyCode,
+            MetricThresholdChecks.HandlerTooLongCode, MetricThresholdChecks.HandlerTooManyDependenciesCode,
+            MetricThresholdChecks.HandlerHighFanOutCode, MetricThresholdChecks.HandlerTooComplexCode,
         };
     }
 }

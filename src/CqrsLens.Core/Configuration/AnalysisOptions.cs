@@ -34,4 +34,7 @@ public sealed class AnalysisOptions {
 
     /// <summary>User-defined dependency and convention rules from .cqrslens.json.</summary>
     public IReadOnlyList<ArchitectureRule> ArchitectureRules { get; init; } = [];
+
+    /// <summary>Handler metric limits from .cqrslens.json; each configured limit turns on one check.</summary>
+    public MetricThresholds MetricThresholds { get; init; } = MetricThresholds.None;
 }

@@ -675,6 +675,8 @@ public static class ReportGenerator {
             md.AppendLine($"| Projects | {result.Projects.Count} |");
             if (result.ArchitectureStyles.Count > 0)
                 md.AppendLine($"| Architecture styles | {TableCell(string.Join(", ", result.ArchitectureStyles))} |");
+            foreach (var solution in result.SolutionStyles)
+                md.AppendLine($"| Solution `{TableCell(solution.Path)}` | {TableCell($"{solution.Projects.Count} project(s), {solution.HostCount} service(s): {string.Join(", ", solution.Styles)}")} |");
             var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
                 result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
             if (isZeroCqrsSystem) {
@@ -746,6 +748,8 @@ public static class ReportGenerator {
             } else {
                 MarkdownCqrsWriter.Write(md, result, cqrsMapSplit);
                 MarkdownValidationCoverageWriter.Write(md, result);
+                MarkdownFailurePathsWriter.Write(md, result);
+                MarkdownHandlerMetricsWriter.Write(md, result);
                 MarkdownDiagramWriter.WriteFlow(md, result);
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownSequenceWriter.Write(md, result);
@@ -815,6 +819,48 @@ public static class ReportGenerator {
             var solution = view.Solution;
             md.AppendLine($"| **{TableCell(solution.Project)}** | **{solution.Requests}** | " +
                           $"**{solution.Covered}** | **{TableCell(ValidationCoverageView.CoverageText(solution))}** | " + $"**{solution.Validators}** |");
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownFailurePathsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var requests = FailurePathText.RequestsWithFailures(result).ToList();
+            if (requests.Count == 0) return;
+            md.AppendLine("## Failure Paths");
+            md.AppendLine();
+            md.AppendLine("_How each slice can fail and the HTTP status the caller sees. Statuses come from mappings found in source " +
+                          "(mapped), library defaults when no mapping exists (convention), or ASP.NET Core's 500 for an exception nothing maps (unhandled)._");
+            md.AppendLine();
+            md.AppendLine("| Slice | Failure | Raised by | HTTP | Where |");
+            md.AppendLine("| --- | --- | --- | --- | --- |");
+            foreach (var request in requests)
+                foreach (var path in request.FailurePaths)
+                    md.AppendLine($"| {TableCell(request.Name)} | `{TableCell(path.Failure)}` | {TableCell(FailurePathText.Origin(path))} | " +
+                                  $"{TableCell(FailurePathText.Status(path))} | {TableCell(path.Location?.ToString() ?? "")} |");
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownHandlerMetricsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var rows = HandlerMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            md.AppendLine("## Handler Metrics");
+            md.AppendLine();
+            var limits = HandlerMetricsView.DescribeThresholds(result.MetricThresholds);
+            md.AppendLine($"_Measured from syntax, no build. Complexity is the highest McCabe count of any member. " +
+                          (limits is null ? "No limits are configured (`metrics` in .cqrslens.json)." : $"Limits: {MarkdownText(limits)}.") +
+                          (rows.Count > HandlerMetricsView.MaxRows ? $" The {HandlerMetricsView.MaxRows} most complex of {rows.Count} handlers are shown." : "") + "_");
+            md.AppendLine();
+            md.AppendLine("| Handler | Lines | Ctor deps | Fan-out | Complexity | Over limit | Where |");
+            md.AppendLine("| --- | ---: | ---: | ---: | ---: | --- | --- |");
+            foreach (var row in rows.Take(HandlerMetricsView.MaxRows)) {
+                var m = row.Metrics;
+                var complexity = m.MostComplexMember is null ? $"{m.CyclomaticComplexity}" : $"{m.CyclomaticComplexity} ({m.MostComplexMember})";
+                md.AppendLine($"| {TableCell(row.Name)} | {m.Lines} | {m.ConstructorDependencies} | {m.FanOut} | {TableCell(complexity)} | " +
+                              $"{(row.Breaches.Count == 0 ? "" : "⚠ " + TableCell(string.Join(", ", row.Breaches)))} | {TableCell(row.Location?.ToString() ?? "")} |");
+            }
             md.AppendLine();
         }
     }

@@ -99,6 +99,7 @@ public static class ArchitectureDiffer {
                         LayerOverrides = baseSettings.LayerOverrides.Count > 0 ? baseSettings.LayerOverrides : options.LayerOverrides,
                         RuleSeverities = baseSettings.RuleSeverities.Count > 0 ? baseSettings.RuleSeverities : options.RuleSeverities,
                         ArchitectureRules = baseSettings.ArchitectureRules.Count > 0 ? baseSettings.ArchitectureRules : options.ArchitectureRules,
+                        MetricThresholds = baseSettings.MetricThresholds.Any ? baseSettings.MetricThresholds : options.MetricThresholds,
                     });
                 if (!string.IsNullOrWhiteSpace(baselinePath)) {
                     var baseline = BaselineStore.Read(baselinePath);

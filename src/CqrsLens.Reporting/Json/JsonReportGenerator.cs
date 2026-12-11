@@ -31,6 +31,11 @@ public static class JsonReportGenerator {
                 ElapsedMilliseconds = result.ElapsedMilliseconds, RootName = rootName,
                 Watermark = result.Watermark, Conventions = result.Conventions.Count > 0 ? result.Conventions.ToList() : null,
                 ArchitectureStyles = result.ArchitectureStyles.Count > 0 ? result.ArchitectureStyles.ToList() : null,
+                Solutions = result.SolutionStyles.Count > 0 ? result.SolutionStyles.ToList() : null,
+                ExceptionMappings = result.ExceptionMappings.Count > 0
+                    ? result.ExceptionMappings.Select(m => new JsonExceptionMapping {
+                        Failure = m.Failure, StatusCode = m.StatusCode, Project = m.ProjectName, Location = ToJsonLocation(m.Location),
+                    }).ToList() : null,
                 DiscoveredFileCount = result.DiscoveredFileCount, FileCount = result.FileCount,
                 BaselineApplied = result.BaselineApplied, CanRunStrictChecks = result.CanRunStrictChecks, Summary = new JsonSummary {
                     Projects = result.Projects.Count, Requests = result.Requests.Count, Handlers = result.Handlers.Count, Validators = result.Validators.Count,
@@ -53,6 +58,10 @@ public static class JsonReportGenerator {
                         TouchedEntities = r.TouchedEntities.Count > 0 ? r.TouchedEntities.ToList() : null,
                         PublishedNotifications = r.PublishedNotifications.Count > 0 ? r.PublishedNotifications.ToList() : null,
                         DispatchedRequests = r.DispatchedRequests.Count > 0 ? r.DispatchedRequests.ToList() : null, Location = ToJsonLocation(r.Location),
+                        FailurePaths = r.FailurePaths.Count > 0 ? r.FailurePaths.Select(f => new JsonFailurePath {
+                            Failure = f.Failure, Kind = f.Kind, Origin = f.Origin, Via = f.Via, StatusCode = f.StatusCode, StatusSource = f.StatusSource,
+                            MappingLocation = ToJsonLocation(f.MappingLocation), Location = ToJsonLocation(f.Location),
+                        }).ToList() : null,
                     }).ToList(), Handlers = result.Handlers.OrderBy(h => h.FullName, StringComparer.Ordinal)
                     .ThenBy(h => h.RequestName, StringComparer.Ordinal).Select(h => new JsonHandler {
                         Name = h.Name, Namespace = EmptyToNull(h.Namespace), FullName = h.FullName, RequestName = h.RequestName,
@@ -60,7 +69,7 @@ public static class JsonReportGenerator {
                         TouchedEntities = h.TouchedEntities.Count > 0 ? h.TouchedEntities.ToList() : null,
                         PublishedNotifications = h.PublishedNotifications.Count > 0 ? h.PublishedNotifications.ToList() : null,
                         DispatchedRequests = h.DispatchedRequests.Count > 0 ? h.DispatchedRequests.ToList() : null, Project = h.ProjectName,
-                        Location = ToJsonLocation(h.Location),
+                        Location = ToJsonLocation(h.Location), Metrics = JsonHandlerMetrics.From(h.Metrics),
                     }).ToList(), Validators = result.Validators.OrderBy(v => v.FullName, StringComparer.Ordinal)
                     .ThenBy(v => v.TargetType, StringComparer.Ordinal).Select(v => new JsonValidator {
                         Name = v.Name, Namespace = EmptyToNull(v.Namespace), FullName = v.FullName, TargetType = v.TargetType,
@@ -106,7 +115,7 @@ public static class JsonReportGenerator {
                         TouchedEntities = h.TouchedEntities.Count > 0 ? h.TouchedEntities.ToList() : null,
                         PublishedNotifications = h.PublishedNotifications.Count > 0 ? h.PublishedNotifications.ToList() : null,
                         DispatchedRequests = h.DispatchedRequests.Count > 0 ? h.DispatchedRequests.ToList() : null, Project = h.ProjectName,
-                        Location = ToJsonLocation(h.Location),
+                        Location = ToJsonLocation(h.Location), Metrics = JsonHandlerMetrics.From(h.Metrics),
                     }).ToList(), Endpoints = result.Endpoints.Count > 0 ? result.Endpoints.Select(e => new JsonEndpoint {
                             Name = e.Name, HttpMethod = e.HttpMethod, Route = e.Route, TargetRequest = e.TargetRequestName,
                             TargetRequestFullName = e.TargetRequestFullName, Inferred = e.IsInferred,

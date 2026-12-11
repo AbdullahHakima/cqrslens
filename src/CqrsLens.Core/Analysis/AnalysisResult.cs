@@ -81,6 +81,9 @@ public sealed class AnalysisResult {
     /// <summary>User-defined rules evaluated for <see cref="Checks"/>, so reports can describe their codes. Internal so JSON contracts stay unchanged.</summary>
     internal IReadOnlyList<ArchitectureRule> ArchitectureRules { get; set; } = [];
 
+    /// <summary>Handler metric limits the checks used, so reports can mark breaches.</summary>
+    public MetricThresholds MetricThresholds { get; set; } = MetricThresholds.None;
+
     /// <summary>True when checks were compared with a baseline file.</summary>
     public bool BaselineApplied { get; set; }
 
@@ -99,6 +102,11 @@ public sealed class AnalysisResult {
 
     /// <summary>Architecture styles inferred across the scanned system.</summary>
     public List<string> ArchitectureStyles { get; } = new();
+    /// <summary>Per-solution styles; filled only for a folder scan that contains two or more solutions with scanned projects.</summary>
+    public List<SolutionStyleInfo> SolutionStyles { get; } = new();
+
+    /// <summary>Failure → HTTP status mappings declared in source (R8).</summary>
+    public List<ExceptionMappingInfo> ExceptionMappings { get; } = new();
 
     /// <summary>Internal per-service dependency and persistence summary populated during system scanning for universal change-impact traversal. Kept internal so JSON contracts stay unchanged.</summary>
     internal Dictionary<string, ServiceClassEffect> ServiceClassEffects { get; } = new(StringComparer.Ordinal);
@@ -130,6 +138,9 @@ public sealed class AnalysisResult {
     public const string ProjectNotFoundCode = "ProjectNotFound";
     public const string SourceFileSkippedCode = "SourceFileSkipped"; public const string RoslynScanFailureCode = "RoslynScanFailure";
     public const string RoslynUnresolvedContractsCode = "RoslynUnresolvedContracts"; public const string AmbiguousLinkCode = "AmbiguousLink";
+
+    /// <summary>Roslyn mode found the same fully-qualified type declared in several projects, so bindings to it are ambiguous. A warning that explains a gap; it does not block strict checks.</summary>
+    public const string RoslynDuplicateTypesCode = "RoslynDuplicateTypes";
 
     /// <summary>A shape contract has multiple source candidates and no local/using match. Informational only: it explains a gap without changing check severity.</summary>
     public const string AmbiguousContractCode = "AmbiguousContract";

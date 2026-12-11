@@ -16,4 +16,7 @@ public sealed class HandlerInfo {
     /// <summary>Namespaces imported by the declaring file, used by the linker.</summary>
     internal List<string> ImportedNamespaces { get; } = new();
     public string? ProjectName { get; set; } public SourceLocation? Location { get; set; }
+
+    /// <summary>Size and coupling measured from the declaration; null when the declaration could not be found.</summary>
+    public HandlerMetrics? Metrics { get; set; }
 }

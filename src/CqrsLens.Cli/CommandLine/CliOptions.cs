@@ -26,4 +26,5 @@ public sealed class CliOptions {
     public bool? Ascii { get; set; } public bool Mcp { get; set; }
     public List<string> AllowedRoots { get; } = new(); public bool AllowExternalPaths { get; set; }
     public bool Profile { get; set; }
+    public bool Hotspots { get; set; } public string? HotspotsSince { get; set; }
 }

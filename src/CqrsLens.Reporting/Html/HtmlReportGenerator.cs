@@ -65,6 +65,11 @@ public static class HtmlReportGenerator {
             foreach (var style in result.ArchitectureStyles)
                 html.Append($"<span class=\"tech-badge\">{Encode(style)}</span>");
             html.AppendLine("</div>");
+            foreach (var solution in result.SolutionStyles) {
+                html.Append($"<div class=\"tech-badges\"><span class=\"meta\"><code>{Encode(solution.Path)}</code> ({solution.Projects.Count} projects, {solution.HostCount} services):</span>");
+                foreach (var style in solution.Styles) html.Append($"<span class=\"tech-badge\">{Encode(style)}</span>");
+                html.AppendLine("</div>");
+            }
         }
         if (!string.IsNullOrWhiteSpace(result.Watermark)) {
             var stamp = ConsoleArtwork.RenderWatermarkStamp(result.Watermark, useColor: false);
@@ -180,6 +185,8 @@ public static class HtmlReportGenerator {
                 html.AppendLine("<div class=\"portal-body\">");
                 HtmlDiagramSectionRenderer.AppendCqrs(html, result, renderMode, cqrsMapSplit);
                 HtmlValidationCoverageSectionRenderer.Append(html, result);
+                HtmlFailurePathsSectionRenderer.Append(html, result);
+                HtmlHandlerMetricsSectionRenderer.Append(html, result);
                 var seqHtml = new StringBuilder();
                 HtmlSequenceSectionRenderer.Append(seqHtml, result, renderMode);
                 if (seqHtml.Length > 0) {
@@ -953,6 +960,43 @@ public static class HtmlReportGenerator {
             html.AppendLine($"<tr><td><strong>{Encode(solution.Project)}</strong></td>" + $"<td><strong>{solution.Requests}</strong></td>" +
                             $"<td><strong>{solution.Covered}</strong></td>" + $"<td><strong>{Encode(ValidationCoverageView.CoverageText(solution))}</strong></td>" +
                             $"<td><strong>{solution.Validators}</strong></td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlFailurePathsSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var requests = FailurePathText.RequestsWithFailures(result).ToList();
+            if (requests.Count == 0) return;
+            html.AppendLine("<h2>Failure Paths</h2>");
+            html.AppendLine("<p class=\"note\">How each slice can fail and the HTTP status the caller sees: mapped in source, " +
+                            "a library default (convention), or ASP.NET Core's 500 for an exception nothing maps (unhandled).</p>");
+            html.AppendLine("<table><thead><tr><th>Slice</th><th>Failure</th><th>Raised by</th><th>HTTP</th><th>Where</th></tr></thead><tbody>");
+            foreach (var request in requests)
+                foreach (var path in request.FailurePaths)
+                    html.AppendLine($"<tr><td>{Encode(request.Name)}</td><td><code>{Encode(path.Failure)}</code></td>" +
+                                    $"<td>{Encode(FailurePathText.Origin(path))}</td><td>{Encode(FailurePathText.Status(path))}</td>" +
+                                    $"<td>{Encode(path.Location?.ToString() ?? "")}</td></tr>");
+            html.AppendLine("</tbody></table>");
+        }
+    }
+
+    internal static class HtmlHandlerMetricsSectionRenderer {
+        internal static void Append(StringBuilder html, AnalysisResult result) {
+            var rows = HandlerMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            html.AppendLine("<h2>Handler Metrics</h2>");
+            var limits = HandlerMetricsView.DescribeThresholds(result.MetricThresholds);
+            html.AppendLine("<p class=\"note\">Measured from syntax, no build. Complexity is the highest McCabe count of any member. " +
+                            Encode(limits is null ? "No limits are configured (metrics in .cqrslens.json)." : $"Limits: {limits}.") +
+                            (rows.Count > HandlerMetricsView.MaxRows ? $" The {HandlerMetricsView.MaxRows} most complex of {rows.Count} handlers are shown." : "") + "</p>");
+            html.AppendLine("<table><thead><tr><th>Handler</th><th>Lines</th><th>Ctor deps</th><th>Fan-out</th><th>Complexity</th><th>Over limit</th><th>Where</th></tr></thead><tbody>");
+            foreach (var row in rows.Take(HandlerMetricsView.MaxRows)) {
+                var m = row.Metrics;
+                var complexity = m.MostComplexMember is null ? $"{m.CyclomaticComplexity}" : $"{m.CyclomaticComplexity} ({m.MostComplexMember})";
+                html.AppendLine($"<tr><td>{Encode(row.Name)}</td><td>{m.Lines}</td><td>{m.ConstructorDependencies}</td><td>{m.FanOut}</td>" +
+                                $"<td>{Encode(complexity)}</td><td>{Encode(string.Join(", ", row.Breaches))}</td><td>{Encode(row.Location?.ToString() ?? "")}</td></tr>");
+            }
             html.AppendLine("</tbody></table>");
         }
     }

@@ -75,8 +75,8 @@ The testbed column gives the measured effect.
 | B10 | Medium | A dispatch argument was resolved against a class-wide variable map, which drops names declared in two methods. `var cmd = …; Send(cmd)` in two methods became unresolved. | **Fixed** `8ff3590`. The enclosing member's scope is checked first. |
 | B11 | Low (usability) | `--focus DoesNotExist` gave an unfocused report with no warning. `--impact` and `--draft-slice` with a typo gave a bare `not_found`. | **Fixed** `ddb6dc7`. A stderr warning lists the closest names (role suffixes such as Command/Query are ignored), and draft `candidates` are filled in. Exit codes are unchanged (D7). |
 | B9 | Gap | MassTransit / NServiceBus consumers and request clients are not modelled as CQRS handlers. masstransit-twitch shows 0 requests, although its consumers do appear as system entrypoints and as broker tech. | Remaining → R1 |
-| B12 | Low | MCP tools accept only folder paths, not solution files, so the CLI and MCP differ. | Remaining → R4 |
-| B13 | Low | Style detection still reports "Microservices" for an Aspire AppHost plus one web app (ardalis), and for repos that contain several independent solutions. | Remaining → R5. Partly mitigated by scanning a single `.sln` (B6). |
+| B12 | Low | MCP tools accept only folder paths, not solution files, so the CLI and MCP differ. | Fixed in Phase 3 (R4, 0b6d8b5). |
+| B13 | Low | Style detection still reports "Microservices" for an Aspire AppHost plus one web app (ardalis), and for repos that contain several independent solutions. | Fixed in Phase 3 (R5). |
 | B14 | Low | The existing competitive doc says "13 MCP tools" and "zero text/Roslyn parity deltas". The server exposes 14 tools, and the testbed found deltas: large before this pass, small now (R6). | Remaining → R7 (docs) |
 
 No crashes, hangs or unhandled exceptions were seen on any repo or edge fixture. All of these were handled correctly: spaces, Arabic paths, CRLF, UTF-16, broken csproj, CPM, global usings, partial classes, primary-constructor dispatch, record struct and multi-interface handlers.
@@ -143,13 +143,13 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | — | B1–B8, B10, B11 | **Done** (commits above) |
 | R1 | Model MassTransit `IConsumer<T>`, NServiceBus `IHandleMessages<T>` and Brighter `RequestHandler<T>` as handlers. `IRequestClient<T>` / `Send` / `Publish` become dispatch edges. Add MissingConsumer / UnpublishedMessage checks. | **Done** in Phase 2 (P2.1: `3c50b8c`, `c75caa4`, `9c915e7`, `f9a8190`). |
 | R2 | Rules in `.cqrslens.json`: `forbid` / `require` dependencies by namespace or type glob, naming rules for requests/handlers, and "handlers must be internal/sealed". | **Done** in Phase 2 (P2.2: `4bdac3f`, `393fdfa`, `28d8973`, `7284561`). Visibility/sealed rules were not part of it; see P2.2. |
-| R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Proposed.** Roslyn syntax only, no build. |
-| R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Proposed.** Touches the security path guard, so it should be reviewed on its own (not rushed into this pass). Workaround: pass the folder. |
-| R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Proposed.** A heuristic change that needs labelled samples to avoid swinging the other way. |
-| R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2 (see Phase 3). |
+| R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Done** (P3.5: design `4dc0919`, implementation `7db1ba4`). Handlers only; other types are future work. |
+| R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Done** (P3.1, 0b6d8b5). |
+| R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Done** (P3.2). Limitation: a distributed system split across several solutions is not detected. |
+| R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2. **Done in P3.3**: those three are fixed or explained, and the remaining deltas are inherent and reported by a diagnostic. |
 | R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
-| R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Proposed** |
-| R9 | `--hotspots`: git churn × handler size per slice. | **Proposed** |
+| R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Done** (P3.4: design `6597b27`, implementation `a95b7f5`). |
+| R9 | `--hotspots`: git churn × handler size per slice. | **Done** (P3.6: design `f86bc13`, implementation `f8d9ddc`). |
 | R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
 | R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Proposed.** Changes the supported test matrix; owner's call. |
 | R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Still proposed.** `be90f71` extended `CompileItemOwnership` (honours `<Compile Remove>`) for the source scan only; the 18 downstream `FindOwningProject` call sites are unchanged. Rare (linked files only). |
@@ -236,3 +236,232 @@ These four commits followed P2.2 (after `9d0c3a4`); each has a regression test a
 | `eea3b27` | Text mode no longer reports a class deriving from a source-declared abstract base as an unresolved contract | mediatr-lib diagnostics 6 vs 0 |
 
 Testbed parity at the start of Phase 3 (run6, 15 repos): 12 repos identical on every counted field. Left: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2.
+
+# Phase 3 (started 2026-12-06, Africa/Cairo)
+
+## P3.1 R4: MCP accepts solution and project paths: done (0b6d8b5)
+
+- MCP `path` now goes through the same `ScanPreparer.ResolveScanTarget` as the CLI and accepts a folder, `.sln`, `.slnx`, `.slnf` or `.csproj`.
+- Decision: `McpPathGuard.TryValidateScanTarget` checks the solution's root and **every listed project, including missing ones**, against the allowed roots **before** any existence check. Otherwise the error text would reveal whether a file outside the workspace exists. A test pins this.
+- Decision: `.slnf` is resolved without reading its parent `.sln` from outside the roots. Symlinked solutions and projects are canonicalised before the containment check.
+- Decision: the MCP scan cache key is `root|mode|scope`, so a solution scan and a folder scan of the same root never share an entry. Settings are read from the solution's folder.
+- Decision: `diff_architecture` rejects a scoped head compared against a folder base, because that comparison would be misleading.
+- Tests: `McpSolutionPathTests` (11), covering traversal, symlinks, outside roots, solutions that list outside projects, the no-probe error and cache separation.
+
+## P3.2 R5: per-solution architecture styles: done
+
+Root causes:
+1. Any orchestrator (Aspire AppHost) with at least one integration flow made a repo "Microservices / Distributed". Now only **two or more runnable hosts** count; an AppHost plus one API is a single deployable.
+2. A plain class library that maps endpoints was profiled as an API host. Examples: modular-monolith module projects (evo-arch `Fitnet.Common.Api`) and Aspire `ServiceDefaults` health endpoints. The API role now needs `Sdk.Web` or an executable host.
+3. Repos with several independent solutions (template + sample, book chapters, ABP modules) were classified as one system.
+
+Decisions:
+- When a **folder** scan finds 2 or more `.sln`/`.slnx` files, each solution is classified on its own view (`solutionStyles` in the result; `solutions` in JSON; a row in the Markdown, HTML, DNA and console outputs). Projects that no solution lists form one extra group. Identical project sets are deduplicated, and `.slnf` files are ignored because they are filters.
+- The repository's styles are the **union** of the per-solution styles, so a label always traces back to one solution that earns it.
+- Views decide ownership by **file location and project path, not project name**, because ABP templates and book chapters reuse names.
+- A scan of one solution file (`ProjectScope` set) keeps the old single classification and shows no per-solution breakdown.
+- The JSON `solutions` field is additive and omitted when empty. Schema consumers are unaffected.
+- Known limitation: a distributed system split across several solutions, each with one host, is not reported as Microservices (evo-arch chapter 3, "microservice extraction"). Linking solutions through shared contracts or a broker is possible future work.
+
+Verified on labelled samples (text mode):
+
+| Repo | Expected | Before | After |
+|---|---|---|---|
+| ardalis/CleanArchitecture | not Microservices (AppHost + 1 web; template + sample) | Microservices | CQRS / Mediator; 3 solutions, 1 host each |
+| dotnet/eShop | Microservices | Microservices | Microservices; `eShop.slnx` has 8 hosts (ServiceDefaults is no longer counted) |
+| modular monolith (kgrzybek) | Modular Monolith | Modular Monolith | unchanged |
+| evo-arch, chapter 2 "modules separation" | Modular Monolith | (merged into repo) | Modular Monolith, 1 host |
+| ABP | per solution | one label for 33 solutions | framework and module dev solutions (AuthServer + HttpApi.Host + Web) are distributed; templates/console is not |
+| jt-clean | unchanged | Clean Architecture, CQRS, Minimal API | unchanged |
+
+Tests: `ArchitectureStyleSolutionTests` (5): AppHost + 1 API, AppHost + 2 APIs, a library that maps endpoints, repeated project names across solutions, and independent single-API solutions together with a single-solution scan. Red check: 4 of 5 fail without the change. The AppHost fixture wires a database through `WithReference`, so it has the integration flow the old rule keyed on. The one that passes (AppHost + 2 APIs) guards against swinging the other way.
+
+## P3.3 R6: remaining text/Roslyn deltas: done
+
+Each delta was root-caused on the testbed (run7 = `_logs/run7.jsonl`, both modes, all 18 repos).
+
+| Delta | Root cause | Outcome |
+|---|---|---|
+| mediator-sg behaviors 13 vs 32 | Text mode only recognised classes that name `IPipelineBehavior` directly. martinothamar/Mediator's `MessagePreProcessor`, `MessagePostProcessor` and `MessageExceptionHandler` reach it through abstract base classes. | **Fixed** in `3646d95`: text now follows base classes and source-declared interfaces, as Roslyn's `AllInterfaces` does. Result: 32 vs 32. |
+| edge requests/handlers 8 vs 7 (new fixture; not in run6) | Text mode missed a file-scoped namespace on the same line as a using directive (`using MediatR; namespace App; ...`), so those types landed in the global namespace. | **Fixed** in `b8943d6`. Result: 7 vs 7. Both modes now merge the two `App` projects' identical `App.PingCommand`, because shape identity is keyed by project name (see R12). |
+| evo-arch warnings 32 vs 33 | **Inherent to Roslyn mode's single compilation.** The folder holds four book chapters that redeclare the same fully-qualified types (`EvolutionaryArchitecture.Fitnet.Contracts.IntegrationEvents.ContractSignedEvent` exists in chapters 2, 3 and 4). In one compilation, `IIntegrationEventHandler<ContractSignedEvent>` is ambiguous, so Roslyn drops that handler and warns "has no handler". Text mode resolves by name and keeps it. Scanning one chapter's solution gives identical results in both modes (verified on `Chapter-2-modules-separation/Src/Fitnet.slnx`: 3 handlers, 10 warnings each). | **Explained and reported** in `78fe0ab`: the new `RoslynDuplicateTypes` warning names the count and one example with both project paths, and recommends scanning one solution. Count difference unchanged. |
+| brighter handlers 346 vs 285 (new repo; not in run6) | Same cause: the samples copy namespaced types (`HelloWorld.GreetingCommand` in several samples, `Greeting` in two transforms samples). The `RoslynDuplicateTypes` warning fires. Roslyn also reports 5 handler entries that text does not: one handler in a top-level `Program.cs`, and two nested test-double handler names counted once per containing class (text dedupes them). | **Inherent** (duplicate types). The 5 Roslyn-only entries are left open: low value, tests and samples only. |
+| abp diagnostics 1 vs 2 (now 1 vs 3) | Roslyn alone can say it could not bind FluentValidation's `IPropertyValidator`, because there is no build and no package metadata (`RoslynUnresolvedContracts`). Text mode has no binding step to fail. The third diagnostic is the new duplicate-types warning (ABP templates and module test fixtures). | **Inherent**: the diagnostics describe Roslyn-only limits. |
+| eshop-modernizing, eventsourcing, nsb-workshop, mediator-sg diagnostics +1 in Roslyn | The new duplicate-types warning: copies of samples or chapters. | **By design.** |
+
+Decisions:
+- Duplicate-type warning scope: only types named in some declaration's base list count (requests, events, handler targets). Duplicated extension-method holders and DTOs do not change what the scan finds, and counting them fired on 10 of 18 repos (jt-clean's two `DependencyInjection` classes, for example). Partial declarations are compared by **project file**, not project name, because chapters repeat project names. `Program` is excluded: every web host declares `partial class Program` for `WebApplicationFactory<Program>`.
+- It is a **warning that does not block strict checks.** It explains possible misses; it does not invalidate the rest of the scan.
+- Not done: compiling each project against its own reference closure, which would remove the ambiguity at the cost of compiling shared files once per closure (281 projects in ABP). The diagnostic plus a per-solution scan is the supported path. Logged as future work.
+
+Style changes seen in run7 (from R5, recorded here because run7 is the first full run after it):
+- todoapi: no longer Microservices. Its AppHost runs one API and one Blazor web front end, which is client/server, not a service mesh.
+- eshop-modernizing: was Microservices and is now **Modular Monolith**, through `eShopLegacyMVC.sln`. That sln holds the legacy MVC app and its ported copy, each with a DbContext, which trips the existing "two DbContext projects means modular monolith" signal. **Known weakness, left open**: that heuristic predates this pass, and a better signal needs its own labelled samples.
+- abp and eventsourcing: gained styles because the repo label is now the union of per-solution labels.
+
+## P3.4 R8: failure paths per slice: done (design 6597b27, implementation a95b7f5)
+
+Design note: `docs/design/failure-paths.md`. Each request gets `failurePaths`: what can fail (exception type or result
+failure such as `Result.NotFound` / `Error.Validation`), where it is raised (handler, validator, service, domain, with
+`via` and a location), and the HTTP status with its source (`mapped` from a source-declared mapping, `convention`, or
+`unmapped`). The source-declared mappings found are listed once in JSON `exceptionMappings`. Shown in JSON, the Markdown
+and HTML "Failure Paths" section, the agent slice ("Fails with"), and MCP `trace_slice`.
+
+Decisions:
+- **Source-declared mappings win over conventions.** Recognised mapping shapes: `switch` arms (`NotFoundException =>`,
+  `case NotFoundException:`, `NotFoundException e =>`), `catch (X)` blocks, `typeof(X)` dictionaries (Jason Taylor's
+  `ProblemDetailsExceptionHandler`), `MapToStatusCode<X>`, and Ardalis `ResultStatus.Y` / ErrorOr `ErrorType.Y` switches.
+  The status is read from `StatusCodes.StatusNNN`, `HttpStatusCode.Name`, `Status = NNN` or `Results`/`TypedResults`
+  helpers within the arm. Only statuses ≥ 400 count. Test projects are skipped.
+- A mapping applies through the exception's **source-declared ancestry** (a `TodoNotFoundException : NotFoundException`
+  inherits the 404). Mappings in projects that reference the handler's project are preferred, so a sample's middleware
+  does not decide a template's status. When candidates disagree, the status is left empty and marked `mapped`: no guess.
+- **Unmapped exceptions report 500** (what ASP.NET Core does); unmapped result failures report no status, because the
+  endpoint decides.
+- **Validators report what the validation behavior actually raises**, not a blanket 400. eShop's behavior throws
+  `OrderingDomainException`, which nothing maps, so eShop's validators correctly show 500. amantinband's returns
+  `Error.Validation`, mapped to 400 by its `ApiController`. Only without such a behavior does the
+  `ValidationException → 400` convention apply.
+- **Fail-closed following.** Services are followed through the existing service-call edges (depth 3). Domain methods
+  are followed only when the called name is declared by exactly one domain class. Same-class helpers are followed two
+  levels deep. Constructor `ArgumentNullException` guards are dropped because they fail at DI time, not per request.
+
+Verified (both modes give identical failure paths on all four repos):
+
+| Repo | Slices with paths | Paths (mapped / unmapped) | Mappings | Notable |
+|---|---|---|---|---|
+| jt-clean | 9 / 11 | 15 (11 / 4) | 4, all in `ProblemDetailsExceptionHandler` | validators → 400; `Guard.Against.NotFound` → 404; `UnsupportedColourException` from domain `Colour.From` → 500 (a real unhandled path) |
+| dotnet/eShop | 3 / 8 | 6 (0 / 6) | 0 | `CancelOrder`/`ShipOrder`: `OrderingDomainException` from the validator behavior and from `Order.Set*Status` → 500; `CreateOrder`: `ArgumentNullException` via `IntegrationEventLogService.SaveEventAsync` → 500 |
+| ardalis/CleanArchitecture | 15 / 23 | 16 (16 / 0) | 10 | `Result.NotFound` → 404 and `Result.Invalid` → 400 via the endpoint/extension switches; `DeleteContributor` found through `DeleteContributorService` |
+| amantinband/clean-architecture | 7 / 12 | 14 (14 / 0) | 4 in `ApiController` | `Error.NotFound` → 404, `Error.Conflict` → 409, `Error.Validation` → 400; this repo maps `Error.Unauthorized` → 403, and the report says so |
+
+Full testbed run8 (`_logs/run8.jsonl`): all 18 repos exit 0, no slowdown flagged; the only count changes versus run7
+come from edge's namespace fix (P3.3).
+
+Tests: `FailurePathTests` (10): a Clean Architecture fixture in both modes; JSON, Markdown, agent and MCP surfaces;
+Ardalis Result through a service; ErrorOr by convention; an eShop-style wrapping validation behavior; an ErrorOr
+validation behavior; four mapping shapes, with a test-project mapping excluded. Red check: all fail without the analyzer.
+
+Left open (scope limits, documented in the design note):
+- Behaviors other than validation (authorization behaviors that throw `ForbiddenAccessException`) are not attached to
+  slices yet; a behavior applies to every request, which needs the behavior's constraints to be precise.
+- Statuses written directly in endpoint bodies (`return Results.NotFound()` without a handler failure) are not failure
+  paths of the handler and are not reported.
+- Framework-thrown exceptions (EF `DbUpdateConcurrencyException`, `OperationCanceledException`) are not inferred.
+- Polymorphic or name-ambiguous domain calls are not followed (fail-closed).
+
+## P3.5 R3: handler metrics with opt-in limits: done (design 4dc0919, implementation 7db1ba4)
+
+Design note: `docs/design/handler-metrics.md`; user docs: `docs/configuration.md#handler-metric-limits`.
+
+Decisions:
+- **Syntax only, shared by both modes.** Each file that declares a handler is parsed once with Roslyn's parser (no
+  compilation), so text and Roslyn modes give the same numbers by construction. Verified: identical metrics on all 18
+  repos for every handler both modes find (the only differences are the brighter/evo-arch handlers one mode does not
+  find at all, the inherent duplicate-type cases from P3.3).
+- **Scope is handlers** (request and notification), because R3 is about slices. The calculator takes any type
+  declaration, so services or entities can be added later without new counting rules.
+- **Metrics:** code lines (lines holding a token, so comments and blank lines do not count), constructor parameters
+  (primary constructors included), fan-out to source-declared types (framework types cannot be told apart without a
+  compilation, so they are left out on purpose), and the highest McCabe complexity of any member (lambdas count toward
+  their member; on a tie the report names a method, not the constructor).
+- **Limits are opt-in** (`metrics` in `.cqrslens.json`). Default limits would add warnings to every existing baseline
+  and CI run on upgrade, and good limits differ between vertical-slice and layered codebases. Each configured limit
+  enables one warning code (`HandlerTooLong`, `HandlerTooManyDependencies`, `HandlerHighFanOut`, `HandlerTooComplex`);
+  `rules` can raise them to `error` for `--strict`. Limits are inclusive. Test-project handlers are measured but not
+  checked. The JSON schema and the rule-code list were updated, and limits are part of the analysis cache key.
+- The metrics are additive JSON (`metrics` on `handlers[]` and `notificationHandlers[]`); no existing field changed.
+
+Verified (text mode, with limits lines 60 / dependencies 5 / fan-out 10 / complexity 8 given through `--config`):
+
+| Repo | Most complex handler (lines, ctor deps, fan-out, complexity) | Findings |
+|---|---|---|
+| jt-clean | `UpdateTodoListCommandHandler` (20, 1, 4, 2) | none: thin template handlers |
+| dotnet/eShop | `CreateOrderCommandHandler` (35, 5, 7, 6) | none (5 dependencies is at the limit) |
+| ardalis/CleanArchitecture | `CheckoutHandler` (35, 3, 13, 5) | 1 `HandlerHighFanOut` |
+| brighter | `FireSchedulerRequestHandler` (84, 2, 12, 12) | 2 too long, 1 high fan-out, 1 too complex |
+| modular monolith (kgrzybek) | `AuthenticateCommandHandler` (47, 1, 7, 4) | 10 too long, 3 high fan-out |
+
+Full testbed run9 (`_logs/run9.jsonl`): all 36 runs exit 0 and every count is unchanged from run8. The new phase costs
+0.1-0.4 s per repo in text mode, most of it the first use of the Roslyn parser; brighter (346 handlers) is the largest
+at 0.38 s.
+
+Tests: `HandlerMetricsTests` (5): exact metrics in both modes (comment and blank lines, primary constructor, discard
+switch arm, nested types and framework types excluded from fan-out, notification handler); opt-in limits with
+inclusive bounds, a severity override and a skipped test-project handler; config parsing and rejection of non-positive
+or unknown limits; JSON, Markdown, agent and MCP `trace_slice`. Red check: the 4 analysis tests fail without the
+analyzer call (the config test does not depend on it).
+
+Left open:
+- Metrics for services, repositories and domain types.
+- Semantic fan-out (framework types, resolved symbols) needs a compilation, which R3 excludes.
+- The Roslyn parser's first-use cost in text mode is paid even when no report shows metrics; parsing could be skipped
+  for `--format agent --slice` runs that touch one slice. Not worth the complexity at 0.1-0.4 s.
+
+## P3.6 R9: `--hotspots`: done (design f86bc13, implementation f8d9ddc)
+
+Design note: `docs/design/hotspots.md`; CLI reference: `docs/cli-reference.md`.
+
+Decisions:
+- One `git log --no-merges --no-renames --relative --since=<window> --name-only -- .` per run, in the scan root. `--relative` gives
+  scan-root relative paths directly, which replaced the planned top-level mapping. Merges and renames are not followed (CodeMaat's default).
+- A slice's files are its request, handler and validator files. A commit touching several of them counts once. Score =
+  commits × handler lines (R3).
+- Degrades, never fails: no git binary, not a repository, a git error, or a 2-minute timeout still exits 0 with
+  `churnSource: unavailable`, the reason, and slices ranked by handler size. A shallow clone is used as is, flagged
+  `shallow: true`, with a note that churn is truncated.
+- `--since` is validated (letters, digits, space, `.:-+/`, no leading `-`) and passed as `--since=<value>` without a shell.
+- Test-project slices are left out. A solution file as the path scans its folder, so history is the folder's.
+
+Verified on testbed clones with real history (the clones were shallow; `git fetch --unshallow` gave jt-clean 1005 commits,
+ardalis 807, eShop 376):
+- jt-clean, `--since "5 years ago"`: 642 commits read; `GetTodosQuery` 4 commits, 2 authors, 35 lines, score 140. Cross-checked
+  with plain `git log` on its file: 4 commits, 2 authors.
+- ardalis: top slice `AddToDoItemCommand` (5 commits, 2 authors, 26 lines, 130); eShop: `CreateOrderCommand` (2 commits, 35 lines, 70).
+- Shallow clone (`--depth 20` of jt-clean): flagged shallow, 20 commits, counts truncated as reported.
+- Folder with `.git` removed: exit 0, ranked by size with "the folder is not inside a git repository".
+- modmono (135 handlers): 1.9 s including the scan.
+
+Tests: `HotspotTests` (11): distinct commits and authors per slice (a commit that touches handler and validator counts once);
+subfolder scoping and window; no git; git that cannot run; a real `--depth 2` shallow clone; `--since` validation; the CLI
+path and its rejected combinations. Red check: 4 fail with the churn join disabled.
+
+Left open: line-level churn and temporal coupling between slices; an MCP tool; a complexity-weighted score.
+
+## P3.7 Final verification (Phase 3)
+
+- Release build, `-warnaserror`: 0 warnings, 0 errors.
+- Tests: **1128 passed** at 800d517 (R4 already in; 68 skipped, 1196 total), **1169 passed** at the end (68 skipped, 0 failed, 1237 total).
+  41 new tests: R5 5, R6 10, R8 10, R3 5, R9 11.
+- Harness, 18 repos × 2 modes (`_logs/run10.jsonl`): all 36 runs exit 0.
+- Against run5 (the last full table in section 2), every difference first appears in run6 or later and traces to a documented change:
+  phase 2 fixes (P2.1 consumers: masstransit-twitch requests 0→6; P2.3: mediator-sg requests 82→78 and errors 6→0, mediatr-lib
+  diagnostics 6→0, jt-clean Roslyn diagnostics 1→0, B8 `SourceNotCompiled` diagnostics on ardalis, orchardcore diagnostics 12→2), and
+  phase 3 style changes (R5: ardalis, todoapi, evo-arch, eshop-modernizing no longer Microservices; abp, eventsourcing gained union styles).
+  Three smaller shifts appear at run6 and have been constant since, and were **not individually root-caused**: modmono projects 47→46,
+  eventsourcing and mediator-sg unresolved dispatches +1, mediatr-lib notifications 14→13. Brighter, edge and nsb-workshop are new since run5.
+- Wall time: run5 took 98.8 s for 15 repos × 2 modes; run10 took 121.0 s for 18 repos × 2 modes (three new repos). The new analysis phases
+  (failure paths, handler metrics) cost 0.1-1.0 s on the largest repo (brighter); no per-repo slowdown beyond that.
+
+Final numbers (run10; text / Roslyn):
+
+| Repo | Time (s) | Requests | Handlers | Errors | Warnings | Unresolved dispatches |
+| --- | --- | --- | --- | --- | --- | --- |
+| abp | 7.58 / 19.03 | 0 / 0 | 0 / 0 | 0 / 0 | 4 / 4 | 0 / 0 |
+| orchardcore | 5.33 / 13.72 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 | 0 / 0 |
+| modmono | 1.81 / 3.37 | 105 / 105 | 105 / 105 | 0 / 0 | 204 / 204 | 26 / 26 |
+| mediator-sg | 1.46 / 2.56 | 78 / 78 | 72 / 72 | 0 / 0 | 13 / 13 | 37 / 37 |
+| mediatr-lib | 1.25 / 2.46 | 64 / 64 | 60 / 60 | 0 / 0 | 5 / 5 | 12 / 12 |
+| ardalis-clean | 0.95 / 2.41 | 23 / 23 | 23 / 23 | 0 / 0 | 34 / 34 | 0 / 0 |
+| amantin-clean | 0.75 / 1.61 | 12 / 12 | 9 / 9 | 0 / 0 | 3 / 3 | 4 / 4 |
+| jt-clean | 0.8 / 1.51 | 11 / 11 | 11 / 11 | 0 / 0 | 5 / 5 | 3 / 3 |
+| eventsourcing | 2.36 / 6.23 | 9 / 9 | 9 / 9 | 0 / 0 | 7 / 7 | 241 / 241 |
+| eshop | 1.56 / 2.96 | 8 / 8 | 8 / 8 | 0 / 0 | 5 / 5 | 11 / 11 |
+| evo-arch | 1.36 / 2.51 | 6 / 6 | 6 / 6 | 0 / 0 | 32 / 33 | 9 / 9 |
+| brighter | 6.73 / 18.04 | 377 / 377 | 346 / 285 | 23 / 23 | 74 / 74 | 6 / 6 |
+| eshop-modernizing | 0.7 / 1.61 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| eshoponweb | 0.95 / 1.91 | 2 / 2 | 2 / 2 | 0 / 0 | 0 / 0 | 0 / 0 |
+| masstransit-twitch | 0.7 / 1.15 | 6 / 6 | 6 / 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| nsb-workshop | 0.9 / 1.56 | 3 / 3 | 3 / 3 | 0 / 0 | 0 / 0 | 0 / 0 |
+| edge | 0.45 / 0.95 | 7 / 7 | 7 / 7 | 0 / 0 | 9 / 9 | 0 / 0 |
+| todoapi | 0.5 / 1.3 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |

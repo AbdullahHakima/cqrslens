@@ -148,6 +148,8 @@ public static class AgentReportGenerator {
         sb.AppendLine($"- **Mediator / Dispatch**: `{mediatorLabel}`");
         if (result.ArchitectureStyles.Count > 0)
             sb.AppendLine($"- **Architecture Styles**: {string.Join(", ", result.ArchitectureStyles.Select(s => $"`{s}`"))}");
+        foreach (var solution in result.SolutionStyles)
+            sb.AppendLine($"  - Solution `{solution.Path}` ({solution.Projects.Count} projects, {solution.HostCount} services): {string.Join(", ", solution.Styles.Select(s => $"`{s}`"))}");
         var directEntrypoints = result.SystemEntrypoints.Where(e => e.ExecutionStyle != SystemExecutionStyle.Cqrs).ToList();
         if (directEntrypoints.Count > 0) {
             var styleCounts = directEntrypoints.GroupBy(e => SystemViewFilter.StyleLabel(e.ExecutionStyle), StringComparer.OrdinalIgnoreCase)
@@ -511,7 +513,7 @@ public static class AgentReportGenerator {
         IReadOnlyDictionary<string, ValidatorInfo> validatorsByFull, IReadOnlyDictionary<string, ValidatorInfo> validatorsBySimple,
         IReadOnlyDictionary<string, CqrsNotification> notificationsByFull, IReadOnlyDictionary<string, CqrsNotification> notificationsBySimple,
         IReadOnlyDictionary<string, NotificationHandlerInfo> notifHandlersByFull, IReadOnlyDictionary<string, NotificationHandlerInfo> notifHandlersBySimple,
-        bool allowSimpleNameEndpointFallback) {
+        bool allowSimpleNameEndpointFallback, MetricThresholds? thresholds = null) {
         var response = string.IsNullOrEmpty(r.ResponseType) ? "void" : r.ResponseType;
         sb.AppendLine($"### [{r.Kind}] `{r.Name}` → `{response}`");
         var contractLoc = FormatLoc(r.Location);
@@ -548,6 +550,10 @@ public static class AgentReportGenerator {
                 var hProj = !string.IsNullOrEmpty(h?.ProjectName) && h!.ProjectName != r.ProjectName ? $" [Project: `{h.ProjectName}`]" : "";
                 sb.AppendLine($"- **Handler**: `{hSimple}`{FormatLoc(h?.Location)}{hProj}");
                 if (h is null) continue;
+                if (h.Metrics is { } metrics) {
+                    var breaches = HandlerMetricsView.Breaches(metrics, thresholds ?? MetricThresholds.None);
+                    sb.AppendLine($"  - **Metrics**: {HandlerMetricsView.Summary(metrics)}{(breaches.Count == 0 ? "" : $" ⚠ over limit: {string.Join(", ", breaches)}")}");
+                }
                 if (h.Dependencies.Count > 0)
                     sb.AppendLine($"  - **Dependencies**: {JoinLimited(h.Dependencies, MaxListItems, d => $"`{d}`")}");
                 if (h.TouchedEntities.Count > 0)
@@ -576,6 +582,8 @@ public static class AgentReportGenerator {
             if (r.Handlers.Count > 5)
                 sb.AppendLine($"  - _+{r.Handlers.Count - 5} more handler(s)._");
         }
+        if (r.FailurePaths.Count > 0)
+            sb.AppendLine($"- **Fails with**: {JoinLimited(r.FailurePaths, MaxListItems, f => $"`{f.Failure}` → {FailurePathText.Status(f)} via {FailurePathText.Origin(f)}{FormatLoc(f.Location)}")}");
         sb.AppendLine();
     }
     internal static void AppendDirectEntrypoint(StringBuilder sb, SystemEntrypointInfo ep) {
@@ -697,7 +705,7 @@ public static class AgentReportGenerator {
                     var one = new StringBuilder();
                     AppendSlice(one, r, endpointsByRequest, handlersByFull, handlersBySimple, validatorsByFull, validatorsBySimple,
                         notificationsByFull, notificationsBySimple, notifHandlersByFull, notifHandlersBySimple,
-                        allowSimpleNameEndpointFallback: !duplicateRequestNames.Contains(r.Name));
+                        allowSimpleNameEndpointFallback: !duplicateRequestNames.Contains(r.Name), result.MetricThresholds);
                     // Keep a single trace under roughly 4k tokens even when a payload or handler
                     // dependency list is unusually large. Full (unfiltered) reports are not capped.
                     if (filter is not null && sliceText.Length > 0 && sliceText.Length + one.Length > MaxTraceCharacters) { outputTruncated = true; break; }
@@ -1234,6 +1242,18 @@ public static class AgentReportGenerator {
         var endpoints = ResolvedEndpointNodes(request, endpointsByRequest, allowSimpleNameEndpointFallback);
         if (endpoints.Count > 0) slice["endpoints"] = endpoints;
         if (request.Entrypoints.Count > 0) slice["entrypoints"] = StringArray(request.Entrypoints);
+        if (request.FailurePaths.Count > 0) {
+            var failures = new JsonArray();
+            foreach (var path in request.FailurePaths) {
+                var node = new JsonObject { ["failure"] = path.Failure, ["kind"] = path.Kind, ["origin"] = path.Origin, ["statusSource"] = path.StatusSource };
+                if (path.Via is not null) node["via"] = path.Via;
+                if (path.StatusCode is { } status) node["statusCode"] = status;
+                if (path.MappingLocation is { } mapping) node["mappingLocation"] = $"{mapping.File}:{mapping.Line}";
+                if (path.Location is { } loc) node["location"] = $"{loc.File}:{loc.Line}";
+                failures.Add(node);
+            }
+            slice["failurePaths"] = failures;
+        }
         return slice;
     }
     private static JsonObject RequestNode(CqrsRequest request) {
@@ -1277,6 +1297,14 @@ public static class AgentReportGenerator {
             var h = Resolve(name, handlersByFull, handlersBySimple);
             var node = ShapeNode(name, h?.Name, h?.FullName, h?.ProjectName, h?.Location);
             if (h is not null) AddHandlerArrays(node, h.Dependencies, h.TouchedEntities, h.PublishedNotifications, h.DispatchedRequests);
+            if (h?.Metrics is { } m) {
+                var metrics = new JsonObject {
+                    ["lines"] = m.Lines, ["constructorDependencies"] = m.ConstructorDependencies, ["fanOut"] = m.FanOut,
+                    ["cyclomaticComplexity"] = m.CyclomaticComplexity,
+                };
+                if (m.MostComplexMember is not null) metrics["mostComplexMember"] = m.MostComplexMember;
+                node["metrics"] = metrics;
+            }
             nodes.Add(node);
         }
         return nodes;

@@ -395,6 +395,7 @@ public static class ConsoleArtwork {
                                    result.Behaviors.Count == 0 && (result.SystemEntrypoints.Count > 0 || result.ServiceProfiles.Count > 0);
             var rows = new List<(string Label, string Value)> { ("Projects", Count(result.Projects.Count)), };
             if (result.ArchitectureStyles.Count > 0) rows.Add(("Architecture Styles", string.Join(", ", result.ArchitectureStyles)));
+            if (result.SolutionStyles.Count > 0) rows.Add(("Solutions", $"{result.SolutionStyles.Count} (styles per solution in the report)"));
             var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
                 result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
             if (isZeroCqrsSystem) {
