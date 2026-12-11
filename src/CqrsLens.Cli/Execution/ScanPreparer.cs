@@ -25,13 +25,13 @@ internal static class ScanPreparer {
     /// A folder scans every project beneath it. A <c>.sln</c>/<c>.slnx</c>/<c>.slnf</c> file scans exactly the C# projects it lists
     /// (from their common directory), and a <c>.csproj</c> file scans that one project.
     /// </summary>
-    private static (string Root, string ConfigRoot, IReadOnlySet<string>? ProjectScope) ResolveScanTarget(string path) {
-        if (Directory.Exists(path)) { var dir = Path.GetFullPath(path); return (dir, dir, null); }
+    internal static ScanTarget ResolveScanTarget(string path) {
+        if (Directory.Exists(path)) { var dir = Path.GetFullPath(path); return new ScanTarget(dir, dir, null); }
         if (!File.Exists(path)) throw new CliFailureException($"path not found: {path}", ExitCodes.PathNotFound);
         var full = Path.GetFullPath(path);
         var fileDir = Path.GetDirectoryName(full)!;
         if (full.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            return (fileDir, fileDir, new HashSet<string>(PathComparer.Ordinal) { full });
+            return new ScanTarget(fileDir, fileDir, new HashSet<string>(PathComparer.Ordinal) { full });
         if (!SolutionFileReader.IsSolutionFile(full))
             throw new CliFailureException($"'{path}' is a file; pass a folder, a .sln/.slnx/.slnf solution, or a .csproj project.", ExitCodes.Usage);
         SolutionScope scope;
@@ -40,7 +40,7 @@ internal static class ScanPreparer {
         if (scope.ProjectPaths.Count == 0)
             throw new CliFailureException($"none of the C# projects listed in '{path}' exist on disk.", ExitCodes.NoProjects);
         // Missing projects stay in the scope so the analyzer reports them as ProjectNotFound diagnostics.
-        return (scope.RootPath, fileDir, scope.ProjectPaths.Concat(scope.MissingProjectPaths).ToHashSet(PathComparer.Ordinal));
+        return new ScanTarget(scope.RootPath, fileDir, scope.ProjectPaths.Concat(scope.MissingProjectPaths).ToHashSet(PathComparer.Ordinal));
     }
     private static string? ResolveCiRoot(string? raw) {
         if (raw is null) return null;

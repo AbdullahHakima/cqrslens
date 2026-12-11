@@ -99,7 +99,9 @@ public static class Analyzer {
         phases.Record("Service profiles");
         ServiceProfileBuilder.DetectArchitectureStyles(systemContext);
         phases.Record("Architecture styles");
-        result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(ArchitectureChecker.RunChecks(result), options.RuleSeverities));
+        result.ArchitectureRules = options.ArchitectureRules;
+        result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
+            ArchitectureChecker.RunChecks(result).Concat(CustomRuleChecker.Run(result, parsedFiles, options.ArchitectureRules)), options.RuleSeverities));
         phases.Record("Architecture checks");
         options.Progress?.Invoke(new ScanProgress("Scan complete", 4, 4, $"{result.Requests.Count} request(s), {result.Handlers.Count} handler(s)"));
         stopwatch.Stop();
@@ -131,6 +133,7 @@ public static class Analyzer {
         var handlerMarkerSet = MediatorConventions.EffectiveHandlerMarkers(options.HandlerMarkers, result.Conventions);
         scanner.Scan(workspace, markerSet, handlerMarkerSet, result);
         if (result.Conventions.Contains(MediatorConventions.WolverineName)) MediatorConventions.ApplyWolverine(workspace, result);
+        MessageBusConventions.Apply(workspace, result);
         result.SkippedFiles.Sort(StringComparer.OrdinalIgnoreCase);
         result.FileCount = Math.Max(0, result.DiscoveredFileCount - result.SkippedFiles.Count);
     }
@@ -191,6 +194,11 @@ public static class Analyzer {
                 sb.Append("\u001eL:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value);
             foreach (var kv in opts.RuleSeverities.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                 sb.Append("\u001eR:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value?.ToString() ?? "off");
+            // Custom rules change Checks, so a cached result is only reusable under the same rule set.
+            foreach (var rule in opts.ArchitectureRules)
+                sb.Append("\u001eA:").Append(rule.Id).Append('|').Append(rule.Kind).Append('|').Append(rule.Severity).Append('|').Append(rule.Because)
+                  .Append('|').AppendJoin(',', rule.From).Append('|').AppendJoin(',', rule.MustNotDependOn).Append('|').Append(rule.Transitive)
+                  .Append('|').Append(rule.Types).Append('|').AppendJoin(',', rule.In).Append('|').Append(rule.NameMatches).Append('|').Append(rule.NamespaceMatches);
             return sb.ToString();
         }
 

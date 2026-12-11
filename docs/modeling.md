@@ -250,7 +250,7 @@ project boundaries stayed clean.
 
 ## Security and path confinement
 
-- **MCP path confinement (`McpPathGuard`)**: Tool `path` arguments, `diff_architecture` `base`, and `verify_tdd_cycle` `testResultsPath` default to the MCP startup workspace root (`options.Path`), blocking path traversal, sibling-prefix bypasses, control characters, and symlink escapes. Pass repeatable `--allow-root DIR` (or `--allow-external-paths` for unrestricted mode) when launching `cqrslens --mcp`.
+- **MCP path confinement (`McpPathGuard`)**: Tool `path` arguments, `diff_architecture` `base`, and `verify_tdd_cycle` `testResultsPath` default to the MCP startup workspace root (`options.Path`), blocking path traversal, sibling-prefix bypasses, control characters, and symlink escapes. A tool `path` may also be a `.sln`/`.slnx`/`.slnf` solution or a `.csproj` project, scanning only the listed projects (as the CLI does); every project a solution lists, present or missing, must resolve inside the allowed roots, and `diff_architecture` still needs a folder head when its base is a folder. Pass repeatable `--allow-root DIR` (or `--allow-external-paths` for unrestricted mode) when launching `cqrslens --mcp`.
 - **DTD/XXE-safe XML & bounded reads**: `.csproj`, `Directory.Build.*`, and `.trx` parsing disallow DTDs/external entities (`SafeXmlLoader`), and config/report/baseline/proposal/design readers enforce a 32 MB size limit (`BoundedFileReader`).
 
 ## Universal non-MediatR modeling examples

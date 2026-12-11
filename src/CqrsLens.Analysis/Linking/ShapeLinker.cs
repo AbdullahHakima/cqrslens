@@ -80,10 +80,15 @@ internal static partial class ShapeLinker {
         });
     }
     private static void LinkNotifications(AnalysisResult result) {
+        var declared = result.Notifications.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        bool IsCatchAll(NotificationHandlerInfo h) => h.NotificationName is "INotification" or "IAsyncNotification" && !declared.Contains(h.NotificationName);
         if (result.NotificationHandlers.Count > 0) {
-            var known = result.Notifications.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+            var known = new HashSet<string>(declared, StringComparer.Ordinal);
             var materialized = new List<CqrsNotification>();
-            foreach (var h in result.NotificationHandlers) {
+            // Source order, not scanner order, picks the representative handler, so both scanner modes agree.
+            foreach (var h in result.NotificationHandlers.OrderBy(h => h.Location?.File, StringComparer.Ordinal).ThenBy(h => h.Location?.Line)) {
+                // INotificationHandler<INotification> subscribes to every notification; it is not a notification type of its own.
+                if (IsCatchAll(h)) continue;
                 if (!string.IsNullOrEmpty(h.NotificationName) && known.Add(h.NotificationName)) {
                     materialized.Add(new CqrsNotification {
                         Name = h.NotificationName, Namespace = h.NotificationNamespace ?? h.Namespace, ProjectName = h.ProjectName, Location = h.Location,
@@ -94,6 +99,7 @@ internal static partial class ShapeLinker {
         }
         var index = new LinkIndex<CqrsNotification>(result.Notifications, n => n.FullName, n => n.Name, n => n.ProjectName);
         foreach (var h in result.NotificationHandlers.OrderBy(h => h.Name, StringComparer.OrdinalIgnoreCase)) {
+            if (IsCatchAll(h)) continue;
             var notif = index.Resolve(h.NotificationName, h.NotificationNamespace, h.Namespace, h.ImportedNamespaces,
                 h.ProjectName, h.ContainingTypes, h.NotificationFullNameHint);
             if (notif is null) {

@@ -141,18 +141,18 @@ NDepend having an MCP server removes the "only MCP tool" argument. The argument 
 | ID | Task | Status / reason |
 | --- | --- | --- |
 | — | B1–B8, B10, B11 | **Done** (commits above) |
-| R1 | Model MassTransit `IConsumer<T>`, NServiceBus `IHandleMessages<T>` and Brighter `RequestHandler<T>` as handlers. `IRequestClient<T>` / `Send` / `Publish` become dispatch edges. Add MissingConsumer / UnpublishedMessage checks. Split into 4 commits: shapes, flow edges, checks, report wiring. | **Proposed.** Feature work that needs a data-model design (D8). Highest-impact remaining item for distributed .NET teams. |
-| R2 | Rules in `.cqrslens.json`: `forbid` / `require` dependencies by namespace or type glob, naming rules for requests/handlers, and "handlers must be internal/sealed". | **Proposed.** Closes the ArchUnitNET/NetArchTest gap without needing a build. |
+| R1 | Model MassTransit `IConsumer<T>`, NServiceBus `IHandleMessages<T>` and Brighter `RequestHandler<T>` as handlers. `IRequestClient<T>` / `Send` / `Publish` become dispatch edges. Add MissingConsumer / UnpublishedMessage checks. | **Done** in Phase 2 (P2.1: `3c50b8c`, `c75caa4`, `9c915e7`, `f9a8190`). |
+| R2 | Rules in `.cqrslens.json`: `forbid` / `require` dependencies by namespace or type glob, naming rules for requests/handlers, and "handlers must be internal/sealed". | **Done** in Phase 2 (P2.2: `4bdac3f`, `393fdfa`, `28d8973`, `7284561`). Visibility/sealed rules were not part of it; see P2.2. |
 | R3 | Type-level metrics: handler size, constructor dependency count and fan-out, plus cyclomatic complexity from the Roslyn backend. | **Proposed.** Roslyn syntax only, no build. |
 | R4 | MCP `path` accepts `.sln` / `.slnx` / `.slnf` / `.csproj`, sharing `ScanPreparer.ResolveScanTarget`. The MCP cache key includes the scope. | **Proposed.** Touches the security path guard, so it should be reviewed on its own (not rushed into this pass). Workaround: pass the folder. |
 | R5 | Style heuristic: an Aspire AppHost with one runnable service should not be "Microservices". Repos with several solutions should be reported per solution. | **Proposed.** A heuristic change that needs labelled samples to avoid swinging the other way. |
-| R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Proposed.** Each needs a root-cause investigation; all are small. |
+| R6 | Close the remaining text/Roslyn deltas: evo-arch warnings 32 vs 33, mediator-sg handlers 78 vs 76, mediatr-lib diagnostics 6 vs 0, jt-clean diagnostics 0 vs 1. | **Partly done** (P2.3): mediator-sg handlers `be90f71`, MediatR/Mediator catch-all notification `539b5a7`, jt-clean diagnostics `10299d8`, mediatr-lib diagnostics `eea3b27`. Left at the start of Phase 3: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2 (see Phase 3). |
 | R7 | Update `competitive-analysis-and-security-audit.md`: 14 tools, NDepend MCP, the parity statement, and solution-file input. | **Proposed.** Docs only. Left for the owner to approve the positioning wording. |
 | R8 | Failure paths per slice: `throw` sites in handlers and validators, mapped to HTTP status through exception-middleware conventions. | **Proposed** |
 | R9 | `--hotspots`: git churn × handler size per slice. | **Proposed** |
 | R10 | VS Code extension or a `dotnet tool` LSP-lite exposing the slice map. | **Proposed.** Largest effort. |
 | R11 | Test-host runtime: add `RollForward` or a `net10.0` target to the test project, so machines with only .NET 10 can run the suite. | **Proposed.** Changes the supported test matrix; owner's call. |
-| R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Proposed.** Rare (linked files only); fix by routing through `CompileItemOwnership`. |
+| R12 | Downstream helpers (`ProjectLocator.FindOwningProject` in modelling and reporting) still use folder ownership, so a *linked* file's later lookups return no project. | **Still proposed.** `be90f71` extended `CompileItemOwnership` (honours `<Compile Remove>`) for the source scan only; the 18 downstream `FindOwningProject` call sites are unchanged. Rare (linked files only). |
 
 ## 7. How to reproduce
 
@@ -162,3 +162,77 @@ bash _harness/fullcheck.sh            # Release build with -warnaserror plus the
 python3 _harness/run.py eshop abp     # text and Roslyn scans, results in _out/, one JSON line per run
 python3 _harness/mcp_probe.py <root>  # MCP stdio smoke test
 ```
+
+---
+
+# Phase 2 (started 2026-12-04, Africa/Cairo)
+
+## P2.1 Message-bus consumers: done
+
+The design note is `docs/design/message-bus-consumers.md`.
+
+| Commit | Change |
+| --- | --- |
+| `3c50b8c` | Design note |
+| `c75caa4` | Consumers modelled as slices: MassTransit (`IConsumer<T>`, `Batch<T>` unwrapped, `Fault<T>` skipped, state machines, class sagas), NServiceBus (`IHandleMessages<T>`, `IAmStartedByMessages<T>`), Rebus and Brighter |
+| `9c915e7` | Dispatch verbs: `GetResponse` on `IRequestClient<T>`, `SendLocal`, `Post` / `DepositPost` |
+| `f9a8190` | Bus-aware checks |
+
+Verified results. Text and Roslyn give identical counts on every row.
+
+| Testbed | Before | After |
+| --- | --- | --- |
+| MassTransit/Sample-Twitch | 0 requests, 0 handlers | 6 commands, 5 events, 11 consumers; 0 errors, 0 warnings |
+| Particular/Workshop, `exercises/04-integration/after` (NServiceBus) | 0 / 0 | 3 commands, 2 events (`OrderSubmittedEvent` has 3 subscribers including a saga); 0 warnings |
+| BrighterCommand/Brighter, `samples/WebAPI` | 0 / 0 | 3 commands, 1 event; 1 true warning (`TodoCreated` has no producer in the sample) |
+
+The full Workshop repo collapses to 3 commands and 2 events, because every exercise copies the same types under the same namespaces, so identical full names merge. This is inherent to that repo layout. The Brighter *library* repo declares `IRequest` in source, so its own Command/Event types are picked up by the mediator scanner as requests; that is expected for the library itself, not for applications that use it.
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| D9 | Bus messages reuse `CqrsRequest` / `CqrsNotification` with `ViaMarker` = the bus name, instead of new model types | Every downstream feature (slices, trace, draft, impact, diagrams, MCP, claims) works without changes. Wolverine already used this approach. |
+| D10 | Kind is decided in this order: explicit marker, then production verbs, then naming, then the default **event** | Events allow 0..N consumers, so the default never produces a false MultipleHandlers error. |
+| D11 | Consumers only count when there is bus evidence: a using, a package, or a qualified base name | A homegrown `IConsumer<T>` is not MassTransit. Covered by a regression test. |
+| D12 | "No producer" stays a **Warning** with a note, rather than a new Info severity | `CheckSeverity` has only two levels. A third would change the JSON/SARIF schema, summary counts and rule-override values. The finding can be baselined. |
+| D13 | CommandWithoutValidator is skipped for bus messages. MultipleHandlers is skipped only when each handler is in a different project. | Competing consumers per endpoint are a normal bus pattern. Validators on bus contracts are rare. Two handlers in one endpoint are still flagged. |
+
+Still out of scope for P2.1:
+- topology and routing
+- `RespondAsync` pairing
+- MassTransit `Init<T>` inside state-machine `PublishAsync` lambdas, which is not yet a dispatch site
+- CAP, Dapr and Kafka riders, which remain system entrypoints only
+
+## P2.2 Custom dependency and naming rules: done
+
+| Commit | Change |
+| --- | --- |
+| `4bdac3f` | `architectureRules` model, strict validation and JSON schema; plumbed into the CLI, MCP and diff analysis options |
+| `393fdfa` | Dependency rules: layer/project graph (transitive, shortest path), packages of reached projects, `using` directives and project `<Using>` items; namespace sources; scan cache key includes the rule set |
+| `28d8973` | Convention rules: name and namespace patterns for requests, commands, queries, handlers, notifications, notification handlers, validators and DbContexts, optionally scoped |
+| `7284561` | SARIF descriptors for custom rules (configured level + reason), `--strict`/SARIF/MCP integration tests, docs in `docs/configuration.md` |
+
+SARIF output already existed (`--sarif`); only the descriptor for unknown codes changed.
+
+Verified on jason-taylor/CleanArchitecture with six probe rules, identical in text and Roslyn mode: `Application` references EF Core directly and imports `Microsoft.EntityFrameworkCore` (true: the template's `IApplicationDbContext` exposes `DbSet<T>`), and `Web` references `Infrastructure` (true: composition root). No naming or namespace findings, which matches the template's conventions.
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| D14 | Rules are a new `architectureRules` array, with the rule kind inferred from its fields (`from`/`mustNotDependOn` vs `types`) rather than a `kind` property | One less field to get wrong; a rule that mixes both shapes is rejected with a specific message. |
+| D15 | Rule ids become check codes and may not clash with built-in codes; ids are case-insensitively unique | Findings then flow through baselines, SARIF, `--strict` and MCP filters without new plumbing, and a typo cannot shadow a built-in rule. |
+| D16 | Dependency evidence is project references, evaluated PackageReferences and written `using` directives; fully qualified names in code are not scanned | These are exact in both scanner modes; textual FQN matching would be noisy. The limit is documented. |
+| D17 | Project and package targets are transitive by default, and only unique project names are followed | Matches how NuGet and MSBuild flow references; follows the same ambiguity rule as the built-in layer checks. `"transitive": false` opts out. |
+| D18 | A trailing `.*` in a pattern also matches the bare prefix | Same meaning as ArchUnit's "reside in namespace or below"; avoids having to write two selectors. |
+| D19 | Custom rules are kept on `AnalysisResult` as an internal property | SARIF can describe them while the JSON report contract stays unchanged. |
+
+## P2.3 Text/Roslyn parity fixes: done
+
+These four commits followed P2.2 (after `9d0c3a4`); each has a regression test and a green suite.
+
+| Commit | Change | Delta closed |
+| --- | --- | --- |
+| `be90f71` | `<Compile Remove>` is honoured when attributing source files; removed files are reported through `SourceNotCompiled` | mediator-sg: about 200 test resources under `resources\*.cs` with duplicate full names produced phantom handlers, 6 false MultipleHandlers errors and the 78 vs 76 handler delta |
+| `539b5a7` | `INotificationHandler<INotification>` is a catch-all subscriber, not a notification named `INotification`; materialised external notifications pick their representative handler in source order | False "never published" and namespace/file differences between modes on MediatR and Mediator |
+| `10299d8` | Roslyn mode no longer warns about loose files outside every project (dotnet-new item templates) | jt-clean diagnostics 0 vs 1 |
+| `eea3b27` | Text mode no longer reports a class deriving from a source-declared abstract base as an unresolved contract | mediatr-lib diagnostics 6 vs 0 |
+
+Testbed parity at the start of Phase 3 (run6, 15 repos): 12 repos identical on every counted field. Left: evo-arch warnings 32 vs 33, mediator-sg behaviors 13 vs 32, abp diagnostics 1 vs 2.

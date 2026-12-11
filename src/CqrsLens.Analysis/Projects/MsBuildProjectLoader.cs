@@ -153,13 +153,8 @@ internal static class MsBuildProjectLoader {
                     }
                     case "Compile": {
                         // Relative item paths resolve against the project directory, also when written in Directory.Build.props.
-                        var rawCompile = el.Attribute("Include")?.Value;
-                        if (string.IsNullOrWhiteSpace(rawCompile) || rawCompile.Contains('$', StringComparison.Ordinal)) break;
-                        foreach (var raw in rawCompile.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
-                            if (!raw.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !raw.EndsWith('*')) continue;
-                            var absolute = CompileItemOwnership.NormalizeAbsolute(info.DirectoryPath, raw);
-                            if (absolute is not null && !info.CompileIncludes.Contains(absolute, StringComparer.OrdinalIgnoreCase)) info.CompileIncludes.Add(absolute);
-                        }
+                        AddCompileItems(info, el.Attribute("Include")?.Value, info.CompileIncludes);
+                        AddCompileItems(info, el.Attribute("Remove")?.Value, info.CompileRemoves);
                         break;
                     }
                     case "PackageReference": {
@@ -241,6 +236,14 @@ internal static class MsBuildProjectLoader {
             if (valid) return "net" + numeric.Replace(".", string.Empty, StringComparison.Ordinal);
         }
         return trimmed;
+    }
+    private static void AddCompileItems(ProjectInfo info, string? rawItems, List<string> target) {
+        if (string.IsNullOrWhiteSpace(rawItems) || rawItems.Contains('$', StringComparison.Ordinal)) return;
+        foreach (var raw in rawItems.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+            if (!raw.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !raw.EndsWith('*')) continue;
+            var absolute = CompileItemOwnership.NormalizeAbsolute(info.DirectoryPath, raw);
+            if (absolute is not null && !target.Contains(absolute, StringComparer.OrdinalIgnoreCase)) target.Add(absolute);
+        }
     }
     private static string StripGlobalPrefix(string value) => value.StartsWith("global::", StringComparison.Ordinal) ? value[8..].Trim() : value;
     private static string ResolveRelativeInclude(string xmlDir, string rawInclude, string projectDir) {

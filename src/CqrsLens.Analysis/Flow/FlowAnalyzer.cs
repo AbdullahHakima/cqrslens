@@ -4,7 +4,7 @@ namespace CqrsLens;
 
 /// <summary>Builds the solution-wide flow graph: resolved dispatch call sites, structural edges and handler-to-handler/notification dispatch edges.</summary>
 internal static partial class FlowAnalyzer {
-    [GeneratedRegex(@"\.\s*(?<method>Send|SendAsync|Publish|PublishAsync|InvokeAsync)\s*(?<open>[<(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    [GeneratedRegex(@"\.\s*(?<method>Send|SendAsync|SendLocal|Publish|PublishAsync|InvokeAsync|Post|PostAsync|DepositPost|DepositPostAsync|GetResponse)\s*(?<open>[<(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex DispatchCallRegex();
 
     [GeneratedRegex(@"(?:(?<dot>\.)\s*|(?<![\w@.]))(?<method>AddDomainEvent|RaiseDomainEvent|QueueDomainEvent|RegisterDomainEvent|PublishDomainEvent|EnqueueDomainEvent)\s*(?<open>[<(])", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
@@ -43,7 +43,8 @@ internal static partial class FlowAnalyzer {
     private static bool ContainsDispatchName(string code, SourceMask mask) => ContainsMaskedToken(code, mask, ".Send") ||
            ContainsMaskedToken(code, mask, ".Publish") || ContainsMaskedToken(code, mask, ".InvokeAsync") ||
            ContainsMaskedToken(code, mask, "DomainEvent") || ContainsMaskedToken(code, mask, "vents.Add") ||
-           ContainsMaskedToken(code, mask, "vents.Enqueue") || ContainsMaskedToken(code, mask, "vents.Push");
+           ContainsMaskedToken(code, mask, "vents.Enqueue") || ContainsMaskedToken(code, mask, "vents.Push") ||
+           ContainsMaskedToken(code, mask, ".Post") || ContainsMaskedToken(code, mask, ".DepositPost") || ContainsMaskedToken(code, mask, ".GetResponse");
     private static bool ContainsMaskedToken(string code, SourceMask mask, string token) {
         var index = 0;
         while (index < code.Length) {
@@ -182,6 +183,12 @@ internal static partial class FlowAnalyzer {
             var (start, end) = SystemMessagingScanner.FindLocalScopeBounds(file.Code, mask, decl, locationIndex);
             return memberScope = SystemMessagingScanner.BuildScopeVariableMap(file.Code, mask, start, Math.Min(end, bodyEnd), baseMembers: null);
         }
+        if (method == "GetResponse") {
+            // MassTransit request/response: the message is IRequestClient<T>'s T; GetResponse<TResponse> names the reply.
+            if (RequestClientMessageType(receiver, receiverTypes, MemberScope) is { } requestType)
+                TryResolveAndRecord(ctx, requestType, decl, imports, file, isTest, location, publishLike: false);
+            return;
+        }
         var argType = TypeFromArgument(ExtractFirstArgument(file.Code, mask, openParen + 1), receiverTypes, MemberScope);
         if (TryResolveAndRecord(ctx, genericType, decl, imports, file, isTest, location, publishLike)) return;
         if (TryResolveAndRecord(ctx, argType, decl, imports, file, isTest, location, publishLike)) return;
@@ -219,6 +226,13 @@ internal static partial class FlowAnalyzer {
             });
         }
         return true;
+    }
+    private static string? RequestClientMessageType(string? receiver, Dictionary<string, string> receiverTypes, Func<Dictionary<string, string>> memberScope) {
+        if (receiver is null) return null;
+        var name = receiver.TrimStart('@');
+        if (!memberScope().TryGetValue(name, out var declared) && !receiverTypes.TryGetValue(name, out declared)) return null;
+        var (typeName, args) = CSharpSyntax.ParseTypeReference(declared);
+        return CSharpScanner.SimpleName(typeName) == "IRequestClient" && args.Count == 1 ? args[0] : null;
     }
     private static string? TypeFromArgument(string argument, Dictionary<string, string> receiverTypes, Func<Dictionary<string, string>> memberScope) {
         var arg = argument.Trim();

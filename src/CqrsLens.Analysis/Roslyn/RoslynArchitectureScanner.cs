@@ -72,7 +72,9 @@ internal sealed class RoslynArchitectureScanner : IArchitectureScanner {
             }
             projectTrees[i] = (file, tree, model);
         }
-        if (unresolved.Count > 0) {
+        // Loose files outside every project (dotnet-new templates, scripts) are never compiled, so a binding failure there is noise.
+        var looseFiles = projectLabel == "(no project)" && result.Projects.Count > 0;
+        if (unresolved.Count > 0 && !looseFiles) {
             result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.RoslynUnresolvedContractsCode,
                 AnalysisDiagnosticSeverity.Warning, $"Roslyn could not bind {string.Join(", ", unresolved)} in project `{projectLabel}`. " +
                 "Add the package/using or use text mode for a fallback scan.", firstUnresolvedLoc, projectLabel));

@@ -246,7 +246,7 @@ public static class CliRunner {
             ProjectScope = ProjectScope,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,
-            RuleSeverities = Settings.RuleSeverities,
+            RuleSeverities = Settings.RuleSeverities, ArchitectureRules = Settings.ArchitectureRules,
         };
     }
 

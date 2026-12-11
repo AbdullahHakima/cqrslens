@@ -47,7 +47,7 @@ internal static partial class SourceFileScanner {
     [GeneratedRegex(
         @"(?m)^[ \t]*(?<global>global[ \t]+)?using[ \t]+(?<static>static[ \t]+)?(?:(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*)?(?<target>(?:global::)?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:[ \t]*<[^;{}]*>)?)[ \t]*;",
         RegexOptions.None, matchTimeoutMilliseconds: 2000)]
-    private static partial Regex UsingRegex();
+    internal static partial Regex UsingRegex();
 
     [GeneratedRegex(@"\bDbSet\s*<\s*([^<>]*(?:<[^<>]*>[^<>]*)*)\s*>\s+(\w+)", RegexOptions.Singleline, matchTimeoutMilliseconds: 2000)]
     private static partial Regex DbSetRegex();

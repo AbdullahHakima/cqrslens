@@ -310,7 +310,8 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
     internal static void RecordShapeResolutionGap(AnalysisResult result, SourceFile file, int sourceIndex, string owner, string reference,
         TypeHierarchy hierarchy, IReadOnlyList<string> ambiguousCandidates, string role) {
         if (ambiguousCandidates.Count > 0) { RecordAmbiguous(result, file, sourceIndex, owner, reference, ambiguousCandidates, role); return; }
-        if (hierarchy.HasInterface(reference)) return;
+        // A source-declared base (interface or class) was resolved and simply does not reach a shape root: not a gap.
+        if (hierarchy.HasInterface(reference) || hierarchy.HasClass(reference)) return;
         var hint = role == "handler" ? "Name an external handler wrapper with --handler-markers / handlerMarkers to link it."
             : "FastEndpoints `Validator<T>` is recognized; other external validator wrappers are not linked yet.";
         result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.UnresolvedContractCode, AnalysisDiagnosticSeverity.Info,

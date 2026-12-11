@@ -33,7 +33,7 @@ internal sealed class SourceWorkspace {
         }).ToList();
         foreach (var (project, count) in notCompiled.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
             result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.SourceNotCompiledCode, AnalysisDiagnosticSeverity.Info,
-                $"{count} source file(s) under `{project}` are not listed in its <Compile> items, so the project does not build them; they were not scanned.",
+                $"{count} source file(s) under `{project}` are not compiled by it (not listed in its <Compile> items, or removed with <Compile Remove>); they were not scanned.",
                 null, project));
         result.DiscoveredFileCount = files.Count;
         // `files` is already sorted OrdinalIgnoreCase by FindSourceFiles; indexed arrays

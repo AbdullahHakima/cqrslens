@@ -27,6 +27,43 @@ internal static class McpPathGuard {
         }
         return true;
     }
+    /// <summary>
+    /// Validates an MCP scan path: a folder, a <c>.sln</c>/<c>.slnx</c>/<c>.slnf</c> solution, or a <c>.csproj</c> project.
+    /// For a file, the scan root and every project the file lists (present or missing) must also lie inside the allowed
+    /// roots after symlink resolution, so a solution cannot pull projects from outside the workspace into a scan.
+    /// </summary>
+    public static bool TryValidateScanTarget(string? rawPath, string workspaceRoot, IReadOnlyList<string> allowedRoots,
+        bool allowExternalPaths, out ScanTarget target, out string? error) {
+        target = null!;
+        if (string.IsNullOrWhiteSpace(rawPath) && !(rawPath is not null && rawPath.Any(char.IsControl))) {
+            if (!TryResolveTargetDirectory(null, workspaceRoot, allowedRoots, allowExternalPaths, out var root, out error)) return false;
+            target = new ScanTarget(root, root, null);
+            return true;
+        }
+        if (!TryValidatePath(rawPath!, workspaceRoot, allowedRoots, allowExternalPaths, out var fullPath, out error)) return false;
+        if (Directory.Exists(fullPath)) { target = new ScanTarget(fullPath, fullPath, null); return true; }
+        if (!File.Exists(fullPath)) { error = $"path not found: {rawPath}"; return false; }
+        if (!fullPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && !SolutionFileReader.IsSolutionFile(fullPath)) {
+            error = $"'{rawPath}' is a file; pass a folder, a .sln/.slnx/.slnf solution, or a .csproj project.";
+            return false;
+        }
+        if (!allowExternalPaths && SolutionFileReader.IsSolutionFile(fullPath)) {
+            // Check every listed project before anything reports on their existence, so a solution cannot be used to
+            // probe for files outside the roots.
+            SolutionScope listed;
+            try { listed = SolutionFileReader.Read(fullPath); }
+            catch (InvalidDataException ex) { error = ex.Message; return false; }
+            foreach (var path in listed.ProjectPaths.Concat(listed.MissingProjectPaths).Prepend(listed.RootPath)) {
+                if (!TryValidatePath(path, workspaceRoot, allowedRoots, allowExternalPaths: false, out _, out _)) {
+                    error = $"'{rawPath}' lists a project outside the allowed MCP workspace roots.";
+                    return false;
+                }
+            }
+        }
+        try { target = ScanPreparer.ResolveScanTarget(fullPath); }
+        catch (CliFailureException ex) { error = ex.Message; return false; }
+        return true;
+    }
     public static bool TryValidatePath(string rawPath, string workspaceRoot, IReadOnlyList<string> allowedRoots,
         bool allowExternalPaths, out string fullPath, out string? error) {
         fullPath = string.Empty;

@@ -29,4 +29,6 @@ public sealed class ProjectInfo {
     public List<string> DefineConstants { get; } = new();
     // <Compile Include> items as absolute '/'-separated paths or globs, resolved against the project directory.
     public List<string> CompileIncludes { get; } = new();
+    // <Compile Remove> items in the same form; a file removed here and not re-included is not compiled by this project.
+    public List<string> CompileRemoves { get; } = new();
 }

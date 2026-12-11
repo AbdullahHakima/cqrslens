@@ -71,6 +71,8 @@ public static class ArchitectureChecker {
     private static void RunRequestHandlerChecks(AnalysisResult result, IReadOnlySet<string> testProjects, List<CheckFinding> findings) {
         var testHandlers = result.Handlers.Where(h => IsInTestProject(h.ProjectName, testProjects))
             .Select(h => h.FullName).ToHashSet(StringComparer.Ordinal);
+        var handlerProjects = result.Handlers.GroupBy(h => h.FullName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().ProjectName, StringComparer.Ordinal);
         foreach (var r in result.Requests) {
             if (IsInTestProject(r.ProjectName, testProjects)) continue;
             var handlers = r.Handlers.Where(h => !testHandlers.Contains(h)).ToList();
@@ -78,13 +80,20 @@ public static class ArchitectureChecker {
                 findings.Add(new CheckFinding(CheckSeverity.Error, MissingHandlerCode, $"Request `{r.FullName}` has no handler.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
             else if (handlers.Count == 0)
                 findings.Add(new CheckFinding(CheckSeverity.Error, MissingHandlerCode, $"Request `{r.FullName}` has no production handler; only test-project handler(s) were found ({string.Join(", ", r.Handlers)}).", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
-            else if (handlers.Count > 1)
+            else if (handlers.Count > 1 && !IsCompetingBusConsumers(r, handlers, handlerProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Error, MultipleHandlersCode, $"Request `{r.FullName}` has {handlers.Count} handlers ({string.Join(", ", handlers)}); a request should have a single handler.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
         }
     }
+    /// <summary>Bus commands handled on separate endpoints (projects) are competing consumers by design, not duplicate handlers.</summary>
+    private static bool IsCompetingBusConsumers(CqrsRequest request, List<string> handlers, Dictionary<string, string?> handlerProjects)
+        => IsBusMessage(request.ViaMarker) &&
+           handlers.Select(h => handlerProjects.GetValueOrDefault(h) ?? "").Distinct(StringComparer.OrdinalIgnoreCase).Count() == handlers.Count;
+    private static bool IsBusMessage(string? viaMarker) => viaMarker is not null && MessageBusConventions.BusMarkers.Contains(viaMarker);
+    private const string ExternalProducerNote = " Bus messages are often produced by another service; if so, this warning can be baselined.";
     private static void RunRequestValidatorChecks(AnalysisResult result, IReadOnlySet<string> testProjects, List<CheckFinding> findings) {
+        // Bus messages are validated at the producing edge or by bus filters, not by FluentValidation on the message.
         foreach (var r in result.Requests)
-            if (r.Kind == "Command" && r.Validators.Count == 0 && !IsInTestProject(r.ProjectName, testProjects))
+            if (r.Kind == "Command" && r.Validators.Count == 0 && !IsBusMessage(r.ViaMarker) && !IsInTestProject(r.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, CommandWithoutValidatorCode, $"Command `{r.FullName}` has no validator.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
         if (result.Validators.Count == 0 || result.Requests.Count == 0) return;
         var linked = new HashSet<string>(result.Requests.SelectMany(r => r.Validators), StringComparer.OrdinalIgnoreCase);
@@ -120,12 +129,14 @@ public static class ArchitectureChecker {
         foreach (var r in result.Requests)
             if (r.Handlers.Count > 0 && !prodReq.Contains(r.FullName) && !IsInTestProject(r.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, UnreachableRequestCode,
-                    $"Request `{r.FullName}` has {r.Handlers.Count} handler(s) but no production call site." + (testReq.Contains(r.FullName) ? " Only test-project call site(s) were found." : "") + unresolvedNote,
+                    $"Request `{r.FullName}` has {r.Handlers.Count} handler(s) but no production call site." + (testReq.Contains(r.FullName) ? " Only test-project call site(s) were found." : "") + unresolvedNote +
+                    (IsBusMessage(r.ViaMarker) ? ExternalProducerNote : ""),
                     Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
         foreach (var n in result.Notifications)
             if (n.Handlers.Count > 0 && !prodNotif.Contains(n.FullName) && !IsInTestProject(n.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, UnpublishedNotificationCode,
-                    $"Notification `{n.FullName}` has {n.Handlers.Count} handler(s) but no production publisher." + (testNotif.Contains(n.FullName) ? " Only test-project publisher(s) were found." : "") + unresolvedNote,
+                    $"Notification `{n.FullName}` has {n.Handlers.Count} handler(s) but no production publisher." + (testNotif.Contains(n.FullName) ? " Only test-project publisher(s) were found." : "") + unresolvedNote +
+                    (IsBusMessage(n.ViaMarker) ? ExternalProducerNote : ""),
                     Target: n.FullName, Location: n.Location, ProjectName: n.ProjectName));
     }
     private static void SortFindings(List<CheckFinding> findings) => findings.Sort((a, b) => {

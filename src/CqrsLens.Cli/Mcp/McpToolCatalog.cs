@@ -17,13 +17,13 @@ internal static class McpToolCatalog {
             Tool("get_architecture_dna",
                 "Returns a compact, token-efficient Architectural DNA summary of any .NET solution: detected architecture styles (Layered / N-Tier, MVC + Service Layer, Minimal APIs, gRPC, Event-Driven / Microservices, Blazor / Razor, Workers, Clean Architecture, Modular Monolith, plus CQRS / MediatR / Wolverine when present), layer & project topology, direct entrypoint/flow counts, EF Core DbContexts, and CQRS conventions when used. Call this first to orient yourself. Set includeIndex=true only when you need the full one-line slice index.",
                 Obj(new JsonObject {
-                    ["path"] = PathProperty("Optional solution or repository folder path. Defaults to the path configured when launching the MCP server."),
+                    ["path"] = PathProperty("Optional repository folder, .sln/.slnx/.slnf solution or .csproj project path. Defaults to the path configured when launching the MCP server."),
                     ["analysis"] = AnalysisProperty("Optional scanner backend: 'text' (default, fast) or 'roslyn'."),
                     ["includeIndex"] = BoolProp("Include the full one-line index of every slice (default false; the compact summary is usually enough)."),
                 })), Tool("get_system_overview",
                 "Returns a compact, high-signal system overview across any .NET solution: detected architecture styles, runtime service roles (Api, Worker, Ui, Orchestrator, Library), detected technologies, cross-service integration flows (integration events, Aspire wiring, HTTP/gRPC clients, shared DbContexts), all HTTP/gRPC/Blazor/Razor/worker/consumer entrypoints (both direct non-MediatR and CQRS paths), and uncovered blind spots. Optionally pass 'service' to zoom into one project/service or set includeTests=true to include test projects.",
                 Obj(new JsonObject {
-                    ["path"] = PathProperty("Optional solution or repository folder path. Defaults to the path configured when launching the MCP server."),
+                    ["path"] = PathProperty("Optional repository folder, .sln/.slnx/.slnf solution or .csproj project path. Defaults to the path configured when launching the MCP server."),
                     ["analysis"] = AnalysisProperty("Optional scanner backend: 'text' (default, fast) or 'roslyn'."),
                     ["service"] = StrProp("Optional project or service name filter to zoom into one service/project."),
                     ["includeTests"] = BoolProp("Include test projects in the overview (default false)."),
@@ -112,7 +112,7 @@ internal static class McpToolCatalog {
         prop["description"] = description;
         return prop;
     }
-    internal static JsonObject PathProperty(string description = "Optional solution or repository folder path.") => StrProp(description);
+    internal static JsonObject PathProperty(string description = "Optional repository folder, .sln/.slnx/.slnf solution or .csproj project path.") => StrProp(description);
     internal static JsonObject AnalysisProperty(string description = "Optional scanner backend: 'text' or 'roslyn'.") => StrProp(description, "text", "roslyn");
     private static JsonObject LimitProperty(int maximum, string description)
         => new() { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = maximum, ["description"] = description };
