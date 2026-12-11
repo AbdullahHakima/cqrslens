@@ -150,6 +150,11 @@ public static class AgentReportGenerator {
             sb.AppendLine($"- **Architecture Styles**: {string.Join(", ", result.ArchitectureStyles.Select(s => $"`{s}`"))}");
         foreach (var solution in result.SolutionStyles)
             sb.AppendLine($"  - Solution `{solution.Path}` ({solution.Projects.Count} projects, {solution.HostCount} services): {string.Join(", ", solution.Styles.Select(s => $"`{s}`"))}");
+        if (result.Workspace is { } workspace) {
+            sb.AppendLine($"- **Workspace Topology**: {WorkspaceTopologyRenderer.Summary(workspace)}");
+            foreach (var link in workspace.Links.GroupBy(l => (l.FromUnit, l.ToUnit)).Take(20))
+                sb.AppendLine($"  - `{link.Key.FromUnit}` → `{link.Key.ToUnit}`: {string.Join(", ", link.Select(l => l.Kind).Distinct().Order().Select(WorkspaceTopologyRenderer.KindLabel))}");
+        }
         var directEntrypoints = result.SystemEntrypoints.Where(e => e.ExecutionStyle != SystemExecutionStyle.Cqrs).ToList();
         if (directEntrypoints.Count > 0) {
             var styleCounts = directEntrypoints.GroupBy(e => SystemViewFilter.StyleLabel(e.ExecutionStyle), StringComparer.OrdinalIgnoreCase)

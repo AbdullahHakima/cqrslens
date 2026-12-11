@@ -712,6 +712,7 @@ public static class ReportGenerator {
             var checkWarnings = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Warning);
             md.AppendLine($"| Architecture checks | {checkErrors} error(s), {checkWarnings} warning(s) |");
             md.AppendLine();
+            WorkspaceTopologyRenderer.AppendMarkdown(md, result);
         }
     }
 
