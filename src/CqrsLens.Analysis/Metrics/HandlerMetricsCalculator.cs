@@ -6,9 +6,24 @@ namespace CqrsLens;
 
 /// <summary>Measures one type declaration from syntax alone. The counting rules are in docs/design/handler-metrics.md.</summary>
 internal static class HandlerMetricsCalculator {
-    public static HandlerMetrics Measure(TypeDeclarationSyntax type, IReadOnlySet<string> sourceTypeNames) {
+    public static HandlerMetrics Measure(TypeDeclarationSyntax type, IReadOnlySet<string> sourceTypeNames) => Complete(MeasureSyntax(type), sourceTypeNames);
+
+    /// <summary>
+    /// Everything <see cref="Measure"/> reads from the declaration alone. Fan-out also needs the scan's type names, so it keeps the
+    /// distinct names the type references (minus its own and nested type names) and <see cref="Complete"/> counts the source types
+    /// among them. Splitting it this way lets a rescan reuse the syntax half for an unchanged file (docs/design/incremental-rescans.md).
+    /// </summary>
+    internal sealed record SyntaxMeasure(int CodeLines, int ConstructorDependencies, int Complexity, string? Member, IReadOnlyList<string> ReferencedNames);
+
+    internal static SyntaxMeasure MeasureSyntax(TypeDeclarationSyntax type) {
         var (complexity, member) = MostComplexMember(type);
-        return new HandlerMetrics(CodeLines(type), ConstructorDependencies(type), FanOut(type, sourceTypeNames), complexity, member);
+        return new SyntaxMeasure(CodeLines(type), ConstructorDependencies(type), complexity, member, ReferencedNames(type));
+    }
+
+    internal static HandlerMetrics Complete(SyntaxMeasure measure, IReadOnlySet<string> sourceTypeNames) {
+        var fanOut = 0;
+        foreach (var name in measure.ReferencedNames) if (sourceTypeNames.Contains(name)) fanOut++;
+        return new HandlerMetrics(measure.CodeLines, measure.ConstructorDependencies, fanOut, measure.Complexity, measure.Member);
     }
 
     /// <summary>Lines with at least one token. Trivia (comments, blank lines, directives) never adds a line; a token that spans lines adds each.</summary>
@@ -32,15 +47,16 @@ internal static class HandlerMetricsCalculator {
         return max;
     }
 
-    private static int FanOut(TypeDeclarationSyntax type, IReadOnlySet<string> sourceTypeNames) {
+    /// <summary>Fan-out candidates: distinct simple names used in the type, except the type's own and nested type names.</summary>
+    private static string[] ReferencedNames(TypeDeclarationSyntax type) {
         var own = new HashSet<string>(StringComparer.Ordinal) { type.Identifier.Text };
         foreach (var nested in type.DescendantNodes().OfType<BaseTypeDeclarationSyntax>()) own.Add(nested.Identifier.Text);
         var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in type.DescendantNodes().OfType<SimpleNameSyntax>()) {
             var text = name.Identifier.Text;
-            if (!own.Contains(text) && sourceTypeNames.Contains(text)) used.Add(text);
+            if (!own.Contains(text)) used.Add(text);
         }
-        return used.Count;
+        return [.. used];
     }
 
     private static (int Complexity, string? Member) MostComplexMember(TypeDeclarationSyntax type) {

@@ -15,7 +15,24 @@ internal static class ComponentMetricsAnalyzer {
     private const int MaxBaseDepth = 10;
 
     private sealed record Candidate(ComponentKind Kind, string File, int Line, string? Name);
-    private sealed record Declaration(TypeDeclarationSyntax Syntax, int FirstLine, int LastLine);
+
+    /// <summary>A type declaration of a file, reduced to what the analyzer reads, so it can be kept between scans without the tree.</summary>
+    private sealed record Declaration(string Identifier, int SpanStart, int FirstLine, int LastLine, string FullName, string[] DirectBases,
+        int IdentifierLine, int IdentifierColumn, HandlerMetricsCalculator.SyntaxMeasure Measure);
+
+    /// <summary>Per-file declarations: a pure function of the file's text, reused for unchanged files (docs/design/incremental-rescans.md).</summary>
+    private static readonly FileMemo<SourceFile, List<Declaration>> DeclarationsByFile = new();
+
+    private static List<Declaration> ParseDeclarations(SourceFile file) {
+        var root = CSharpSyntaxTree.ParseText(file.Code, ParseOptions).GetRoot();
+        return root.DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)
+            .OfType<TypeDeclarationSyntax>().Where(d => d is not InterfaceDeclarationSyntax).Select(d => {
+                var span = d.GetLocation().GetLineSpan();
+                var identifier = d.Identifier.GetLocation().GetLineSpan().StartLinePosition;
+                return new Declaration(d.Identifier.Text, d.SpanStart, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1, FullName(d),
+                    DirectBases(d).ToArray(), identifier.Line + 1, identifier.Character + 1, HandlerMetricsCalculator.MeasureSyntax(d));
+            }).ToList();
+    }
 
     public static void Analyze(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
         var filesByRelativePath = new Dictionary<string, SourceFile>(StringComparer.Ordinal);
@@ -58,16 +75,12 @@ internal static class ComponentMetricsAnalyzer {
             if (candidate?.Location is { } at) candidates.Add(new Candidate(ComponentKind.Service, at.File, at.Line, SimpleName(implementation)));
         }
 
-        // Parse each file that holds a candidate once, in parallel; files without candidates are never parsed.
+        // Parse and measure each file that holds a candidate once, in parallel; files without candidates are never parsed, and an
+        // unchanged file's declarations come from the previous scan.
         var trees = new System.Collections.Concurrent.ConcurrentDictionary<string, List<Declaration>>(StringComparer.Ordinal);
         Parallel.ForEach(candidates.Select(c => c.File).Distinct(StringComparer.Ordinal), relative => {
             if (!filesByRelativePath.TryGetValue(relative, out var file)) return;
-            var root = CSharpSyntaxTree.ParseText(file.Code, ParseOptions).GetRoot();
-            trees[relative] = root.DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)
-                .OfType<TypeDeclarationSyntax>().Where(d => d is not InterfaceDeclarationSyntax).Select(d => {
-                    var span = d.GetLocation().GetLineSpan();
-                    return new Declaration(d, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1);
-                }).ToList();
+            trees[relative] = DeclarationsByFile.Get(file, ParseDeclarations);
         });
         List<Declaration>? DeclarationsIn(string relative) => trees.TryGetValue(relative, out var found) ? found : null;
 
@@ -77,7 +90,7 @@ internal static class ComponentMetricsAnalyzer {
                 claimed.Add((location.File, found.SpanStart));
 
         // Kind order decides which kind a type gets when several apply; the stable sort keeps discovery order within a kind.
-        var chosen = new List<(TypeDeclarationSyntax Declaration, ComponentKind Kind, SourceFile File)>();
+        var chosen = new List<(Declaration Declaration, ComponentKind Kind, SourceFile File)>();
         foreach (var candidate in candidates.OrderBy(c => c.Kind)) {
             if (DeclarationsIn(candidate.File) is not { } declarations || Find(declarations, candidate.Name, candidate.Line) is not { } declaration) continue;
             if (!claimed.Add((candidate.File, declaration.SpanStart))) continue;
@@ -88,18 +101,13 @@ internal static class ComponentMetricsAnalyzer {
             };
             chosen.Add((declaration, kind, filesByRelativePath[candidate.File]));
         }
-        // Measuring walks every token of each type; the walks are independent and read-only, so they run in parallel.
-        var measured = new ComponentMetricsInfo[chosen.Count];
-        Parallel.For(0, chosen.Count, i => {
-            var (declaration, kind, file) = chosen[i];
-            var line = declaration.Identifier.GetLocation().GetLineSpan().StartLinePosition;
-            measured[i] = new ComponentMetricsInfo {
-                Name = declaration.Identifier.Text, FullName = FullName(declaration), Kind = kind, ProjectName = file.ProjectName,
-                Location = SourceLocation.FromLine(file.Path, result.RootPath, line.Line + 1, line.Character + 1),
-                Metrics = HandlerMetricsCalculator.Measure(declaration, sourceTypeNames),
-            };
-        });
-        result.ComponentMetrics.AddRange(measured);
+        foreach (var (declaration, kind, file) in chosen) {
+            result.ComponentMetrics.Add(new ComponentMetricsInfo {
+                Name = declaration.Identifier, FullName = declaration.FullName, Kind = kind, ProjectName = file.ProjectName,
+                Location = SourceLocation.FromLine(file.Path, result.RootPath, declaration.IdentifierLine, declaration.IdentifierColumn),
+                Metrics = HandlerMetricsCalculator.Complete(declaration.Measure, sourceTypeNames),
+            });
+        }
         result.ComponentMetrics.Sort((a, b) => {
             var byName = string.CompareOrdinal(a.FullName, b.FullName);
             return byName != 0 ? byName : string.CompareOrdinal(a.Location?.File, b.Location?.File);
@@ -107,11 +115,11 @@ internal static class ComponentMetricsAnalyzer {
     }
 
     /// <summary>The named declaration covering the line, or for an unnamed candidate (an entrypoint) the innermost type covering it.</summary>
-    private static TypeDeclarationSyntax? Find(List<Declaration> declarations, string? name, int line) {
+    private static Declaration? Find(List<Declaration> declarations, string? name, int line) {
         bool Covers(Declaration d) => line >= d.FirstLine && line <= d.LastLine;
-        if (name is null) return declarations.Where(Covers).OrderByDescending(d => d.Syntax.SpanStart).FirstOrDefault()?.Syntax;
-        var named = declarations.Where(d => d.Syntax.Identifier.Text == name).ToList();
-        return (named.FirstOrDefault(Covers) ?? (named.Count == 1 ? named[0] : null))?.Syntax;
+        if (name is null) return declarations.Where(Covers).OrderByDescending(d => d.SpanStart).FirstOrDefault();
+        var named = declarations.Where(d => d.Identifier == name).ToList();
+        return named.FirstOrDefault(Covers) ?? (named.Count == 1 ? named[0] : null);
     }
 
     /// <summary>Simple base names along the class's base chain, following scanned classes whose simple name is unique.</summary>
@@ -143,11 +151,11 @@ internal static class ComponentMetricsAnalyzer {
     private static bool IsDomainType(CSharpScanner.ClassDecl decl, Dictionary<string, List<CSharpScanner.ClassDecl>> classes) =>
         BaseChain(decl.BaseRawNames, classes).Any(IsEntityMarker);
 
-    private static bool IsAggregateRoot(TypeDeclarationSyntax declaration, Dictionary<string, List<CSharpScanner.ClassDecl>> classes) =>
-        BaseChain(DirectBases(declaration), classes).Any(IsAggregateMarker);
+    private static bool IsAggregateRoot(Declaration declaration, Dictionary<string, List<CSharpScanner.ClassDecl>> classes) =>
+        BaseChain(declaration.DirectBases, classes).Any(IsAggregateMarker);
 
-    private static bool IsController(TypeDeclarationSyntax declaration, Dictionary<string, List<CSharpScanner.ClassDecl>> classes) =>
-        declaration.Identifier.Text.EndsWith("Controller", StringComparison.Ordinal) || BaseChain(DirectBases(declaration), classes).Any(ControllerBases.Contains);
+    private static bool IsController(Declaration declaration, Dictionary<string, List<CSharpScanner.ClassDecl>> classes) =>
+        declaration.Identifier.EndsWith("Controller", StringComparison.Ordinal) || BaseChain(declaration.DirectBases, classes).Any(ControllerBases.Contains);
 
     private static string FullName(TypeDeclarationSyntax declaration) {
         var parts = new List<string>();

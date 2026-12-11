@@ -283,7 +283,7 @@ internal static partial class IntegrationFlowDiscovery {
             foreach (var decl in scan.Classes) {
                 if (decl.IsAbstract || context.DbContextsByFullName.ContainsKey(decl.FullName) ||
                     decl.BaseRawNames.Any(b => b is "Migration" || b.StartsWith("IDesignTimeDbContextFactory", StringComparison.Ordinal))) continue;
-                var deps = new List<string>(context.GetClassDependencies(decl, file.Code, mask, scan.Classes));
+                var deps = new List<string>(SystemEntrypointDiscovery.Context.GetClassDependencies(decl, file.Code, mask, scan.Classes));
                 foreach (var p in decl.Properties) if (p.Type.Length > 0) DeepSliceSyntax.AddUnique(deps, p.Type);
                 var loc = SourceLocation.Create(file.Path, context.Result.RootPath, file.Code, decl.NameIndex);
                 foreach (var dep in deps) {

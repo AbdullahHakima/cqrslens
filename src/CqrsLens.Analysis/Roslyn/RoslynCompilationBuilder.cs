@@ -90,11 +90,26 @@ internal static class RoslynCompilationBuilder {
         } else { Parallel.For(0, files.Count, i => result[i] = (files[i], ParseSourceFile(files[i], injectedByPath))); }
         return result.ToList();
     }
+    private sealed record ParsedTree(string Preamble, SyntaxTree Tree);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SourceFile, ParsedTree> TreesByFile = new();
+
+    /// <summary>
+    /// The file's syntax tree. An unchanged file (the analysis cache hands back the same <see cref="SourceFile"/>) with the same injected
+    /// usings gets the same tree object as the previous scan, which is what lets per-tree results be reused (P6.2).
+    /// </summary>
     internal static SyntaxTree ParseSourceFile(SourceFile file, IReadOnlyDictionary<string, List<UsingDirective>> injectedByPath) {
+        var preamble = injectedByPath.TryGetValue(file.Path, out var injected) && injected.Count > 0
+            ? string.Join("\n", injected.Select(u => u.ToUsingDeclaration())) + "\n#line 1\n" : "";
+        if (Analyzer.AnalysisWorkspaceCache.IsDisabled) return Parse(file, preamble);
+        if (TreesByFile.TryGetValue(file, out var cached) && string.Equals(cached.Preamble, preamble, StringComparison.Ordinal)) return cached.Tree;
+        var tree = Parse(file, preamble);
+        TreesByFile.AddOrUpdate(file, new ParsedTree(preamble, tree));
+        return tree;
+    }
+    private static SyntaxTree Parse(SourceFile file, string preamble) {
         var code = SourceFileScanner.StripGlobalUsingKeywords(file.Code);
-        if (injectedByPath.TryGetValue(file.Path, out var injected) && injected.Count > 0) {
+        if (preamble.Length > 0) {
             if (code.Length > 0 && code[0] == '\uFEFF') code = code[1..];
-            var preamble = string.Join("\n", injected.Select(u => u.ToUsingDeclaration())) + "\n#line 1\n";
             code = preamble + code;
         }
         return CSharpSyntaxTree.ParseText(code, ParseOptions, file.Path);

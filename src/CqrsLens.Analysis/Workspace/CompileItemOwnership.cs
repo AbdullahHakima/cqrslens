@@ -80,5 +80,20 @@ internal sealed class CompileItemOwnership {
     }
 
     private static bool IsGlob(string value) => value.IndexOfAny(['*', '?']) >= 0;
-    private static GlobPattern? TryGlob(string pattern) { try { return new GlobPattern(pattern); } catch (ArgumentException) { return null; } }
+    /// <summary>
+    /// Compiled globs by pattern text. A <see cref="GlobPattern"/> is immutable and a pure function of its pattern, and building its
+    /// NonBacktracking regex dominated this class's cost on every rescan (P6.2), so patterns are shared across scans. Bounded: the
+    /// cache is dropped when it grows past <see cref="MaxCachedGlobs"/> entries.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, GlobPattern?> GlobCache = new(StringComparer.Ordinal);
+    private const int MaxCachedGlobs = 20_000;
+
+    private static GlobPattern? TryGlob(string pattern) {
+        if (GlobCache.TryGetValue(pattern, out var cached)) return cached;
+        GlobPattern? glob;
+        try { glob = new GlobPattern(pattern); } catch (ArgumentException) { glob = null; }
+        if (GlobCache.Count >= MaxCachedGlobs) GlobCache.Clear();
+        GlobCache[pattern] = glob;
+        return glob;
+    }
 }

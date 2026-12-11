@@ -30,7 +30,7 @@ internal sealed class SourceWorkspace {
         Func<string, string?, string, ParsedSourceFile?>? tryReuse = null, Func<string, bool>? projectScopeFilter = null, SourceOverlays? overlays = null) {
         overlays ??= SourceOverlays.None;
         progress?.Invoke(new ScanProgress("Reading source files", 1, 4, $"{result.Projects.Count} project(s)"));
-        var files = CsprojParser.FindSourceFiles(root).Where(file => pathFilter.IsIncluded(
+        var files = ScanFiles.For(result).SourceFiles().Where(file => pathFilter.IsIncluded(
                 Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/')) &&
                 (projectScopeFilter is null || projectScopeFilter(file))).ToList();
         var ownership = new CompileItemOwnership(result.Projects);

@@ -24,35 +24,49 @@ internal static partial class FailureMappingScanner {
     [GeneratedRegex(@"[\s>\]?]$", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex DeclarationPrefixRegex();
 
+    /// <summary>A failure → status mapping found in a file, before the scan-specific project and location are attached.</summary>
+    private sealed record Mapping(string Failure, int StatusCode, int Index);
+
+    /// <summary>Mappings per file: a pure function of the file's text and mask, reused for unchanged files (docs/design/incremental-rescans.md).</summary>
+    private static readonly FileMemo<SourceMask, Mapping[]> MappingsByFile = new();
+
     internal static void Scan(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
         foreach (var (file, _, mask) in parsedFiles) {
             var code = file.Code;
             if (!LooksRelevant(code)) continue;
             var owner = ProjectLocator.FindOwningProject(result.Projects, file.Path);
             if (owner is not null && TestProjectDiscovery.IsTestProject(owner)) continue;
-            var keys = DeepSliceSyntax.SafeMatches(KeyRegex(), code).Where(m => mask.IsCode(m.Index)).ToList();
-            for (var i = 0; i < keys.Count; i++) {
-                var key = keys[i];
-                var failure = key.Groups["ex"].Success ? key.Groups["ex"].Value
-                    : key.Groups["rs"].Success ? "Result." + key.Groups["rs"].Value
-                    : "Error." + key.Groups["et"].Value;
-                if (failure is "Exception" or "Result.Ok" or "Result.Created" or "Result.NoContent" or "Error.None") continue;
-                int? status;
-                if (key.Groups["method"].Success) {
-                    status = StatusInMethod(code, mask, key.Groups["method"].Value);
-                } else {
-                    var armStart = key.Index + key.Length;
-                    var armEnd = Math.Min(code.Length, Math.Min(i + 1 < keys.Count ? keys[i + 1].Index : int.MaxValue, armStart + MaxArmLength));
-                    if (key.Value.StartsWith("catch", StringComparison.Ordinal)) armEnd = Math.Min(armEnd, CatchBlockEnd(code, mask, armStart));
-                    status = FailureStatusConventions.FirstStatus(code, mask, armStart, armEnd);
-                }
-                if (status is not { } code4xx5xx || code4xx5xx < 400) continue;
+            foreach (var mapping in MappingsByFile.Get(mask, _ => FindMappings(code, mask))) {
                 result.ExceptionMappings.Add(new ExceptionMappingInfo {
-                    Failure = failure, StatusCode = code4xx5xx, ProjectName = owner?.Name ?? file.ProjectName,
-                    Location = SourceLocation.Create(file.Path, result.RootPath, code, key.Index),
+                    Failure = mapping.Failure, StatusCode = mapping.StatusCode, ProjectName = owner?.Name ?? file.ProjectName,
+                    Location = SourceLocation.Create(file.Path, result.RootPath, code, mapping.Index),
                 });
             }
         }
+    }
+
+    private static Mapping[] FindMappings(string code, SourceMask mask) {
+        var mappings = new List<Mapping>();
+        var keys = DeepSliceSyntax.SafeMatches(KeyRegex(), code).Where(m => mask.IsCode(m.Index)).ToList();
+        for (var i = 0; i < keys.Count; i++) {
+            var key = keys[i];
+            var failure = key.Groups["ex"].Success ? key.Groups["ex"].Value
+                : key.Groups["rs"].Success ? "Result." + key.Groups["rs"].Value
+                : "Error." + key.Groups["et"].Value;
+            if (failure is "Exception" or "Result.Ok" or "Result.Created" or "Result.NoContent" or "Error.None") continue;
+            int? status;
+            if (key.Groups["method"].Success) {
+                status = StatusInMethod(code, mask, key.Groups["method"].Value);
+            } else {
+                var armStart = key.Index + key.Length;
+                var armEnd = Math.Min(code.Length, Math.Min(i + 1 < keys.Count ? keys[i + 1].Index : int.MaxValue, armStart + MaxArmLength));
+                if (key.Value.StartsWith("catch", StringComparison.Ordinal)) armEnd = Math.Min(armEnd, CatchBlockEnd(code, mask, armStart));
+                status = FailureStatusConventions.FirstStatus(code, mask, armStart, armEnd);
+            }
+            if (status is not { } code4xx5xx || code4xx5xx < 400) continue;
+            mappings.Add(new Mapping(failure, code4xx5xx, key.Index));
+        }
+        return mappings.ToArray();
     }
 
     private static int CatchBlockEnd(string code, SourceMask mask, int from) {

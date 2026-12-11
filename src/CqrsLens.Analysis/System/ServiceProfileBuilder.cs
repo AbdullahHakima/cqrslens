@@ -122,7 +122,7 @@ internal static class ServiceProfileBuilder {
         var byPath = new Dictionary<string, ProjectInfo>(PathComparer.Ordinal);
         foreach (var p in result.Projects) byPath.TryAdd(Path.GetFullPath(p.FilePath), p);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var files = ProjectFileDiscovery.FindMatchingFiles(result.RootPath, SolutionExtensions, null).Order(StringComparer.OrdinalIgnoreCase);
+        var files = ScanFiles.For(result).Matching(SolutionExtensions).Order(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files) {
             SolutionScope scope;
             try { scope = SolutionFileReader.Read(file); } catch (InvalidDataException) { continue; }

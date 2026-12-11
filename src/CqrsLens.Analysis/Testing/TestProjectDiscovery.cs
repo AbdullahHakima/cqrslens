@@ -393,7 +393,7 @@ public static partial class TestProjectDiscovery {
         if (cache.TestFiles is { } cached) return cached;
         var parsedFiles = new List<ParsedTestFile>();
         if (testProjects.Count == 0 || string.IsNullOrWhiteSpace(result.RootPath) || !Directory.Exists(result.RootPath)) return cache.TestFiles = parsedFiles;
-        foreach (var file in ProjectFileDiscovery.FindSourceFiles(result.RootPath)) {
+        foreach (var file in ScanFiles.For(result).SourceFiles()) {
             var owner = ProjectLocator.FindOwningProject(result.Projects, file);
             if (owner is null || !testProjects.Contains(owner)) continue;
             string code;

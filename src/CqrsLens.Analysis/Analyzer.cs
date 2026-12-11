@@ -42,13 +42,14 @@ public static class Analyzer {
             HasSourceFilters = options.Include.Count > 0 || options.Exclude.Count > 0,
         };
         options.CancellationToken.ThrowIfCancellationRequested();
+        ScanFiles.Register(result, root, preScanStats);
         var phases = new PhaseRecorder(result, options.CancellationToken);
-        DiscoverProjects(root, options, result);
+        DiscoverProjects(root, options, result, preScanStats);
         phases.Record("Discover projects");
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
         var tryReuse = priorParsed is null || preScanStats is null ? null
             : AnalysisWorkspaceCache.CreateReuseLookup(priorParsed, preScanStats);
-        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options), overlays);
+        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options, preScanStats), overlays);
         var cleanUsings = preScanStats is null ? null : AnalysisWorkspaceCache.CaptureCleanUsings(workspace);
         ScanShapes(workspace, scanner, markerSet, options, result);
         phases.Record("Scan shapes");
@@ -122,9 +123,9 @@ public static class Analyzer {
         if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, overlays, preScanStats, result, workspace, cleanUsings);
         return result;
     }
-    private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result) {
+    private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result, AnalysisWorkspaceCache.StatEntry[]? stats) {
         options.Progress?.Invoke(new ScanProgress("Discovering projects", 0, 4));
-        var projects = CsprojParser.LoadProjects(root);
+        var projects = ProjectDiscoveryMemo.Load(root, stats);
         result.Projects.AddRange(options.ProjectScope is { } scope ? projects.Where(p => scope.Contains(Path.GetFullPath(p.FilePath))) : projects);
         if (options.ProjectScope is { } listed) {
             foreach (var missing in listed.Where(p => !File.Exists(p)).OrderBy(p => p, StringComparer.Ordinal))
@@ -151,9 +152,9 @@ public static class Analyzer {
     }
     /// <summary>With a project scope, a source file is scanned only when its owning project (judged against every project
     /// under the root, so files of an unlisted nested project are not credited to a listed parent) is in scope.</summary>
-    private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options) {
+    private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options, AnalysisWorkspaceCache.StatEntry[]? stats) {
         if (options.ProjectScope is not { } scope) return null;
-        var ownership = new CompileItemOwnership(CsprojParser.LoadProjects(root));
+        var ownership = new CompileItemOwnership(ProjectDiscoveryMemo.Load(root, stats));
         return file => ownership.TryResolve(file, out var owner) && owner is not null && scope.Contains(Path.GetFullPath(owner.FilePath));
     }
     private static void RecordSkippedSourceDiagnostics(string root, AnalysisResult result) {
@@ -368,12 +369,14 @@ public static class Analyzer {
                 // tracking them too means an edit can never be missed through an option the key does not cover.
                 || ext.Equals(".sln", StringComparison.OrdinalIgnoreCase) || ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)) return true;
+                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)
+                // Project evaluation reads packages.config next to a project (MsBuildProjectLoader); P6.2 found an added one went unseen.
+                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
 
-        private static bool StatsMatch(StatEntry[] current, StatEntry[] prev, long nowTicks) {
+        internal static bool StatsMatch(StatEntry[] current, StatEntry[] prev, long nowTicks) {
             if (current.Length != prev.Length) return false;
             for (var i = 0; i < current.Length; i++) {
                 var c = current[i]; var p = prev[i];

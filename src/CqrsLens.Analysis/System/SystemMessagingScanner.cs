@@ -310,7 +310,7 @@ internal static partial class SystemMessagingScanner {
                     if (localMap is not null) return localMap;
                     var (s0, s1) = FindLocalScopeBounds(file.Code, mask, decl, match.Index);
                     return localMap = BuildScopeVariableMap(file.Code, mask, s0, s1,
-                        decl is not null ? context.GetClassMemberMap(decl, file.Code, mask, scan.Classes) : null);
+                        decl is not null ? SystemEntrypointDiscovery.Context.GetClassMemberMap(decl, file.Code, mask, scan.Classes) : null);
                 }
                 if (!isDomain && dotReceiver is not null && GetLocalMap().TryGetValue(dotReceiver, out var rType)) {
                     var rSimple = CSharpScanner.UnqualifiedTypeName(rType);
@@ -366,11 +366,20 @@ internal static partial class SystemMessagingScanner {
             : new Dictionary<string, string>(StringComparer.Ordinal);
         if (scopeEnd <= scopeStart || scopeStart < 0 || scopeEnd > code.Length) return map;
         var slice = alreadyMasked && scopeStart == 0 && scopeEnd == code.Length ? code : mask.CodeOnly(scopeStart, scopeEnd - scopeStart);
+        foreach (var (name, type) in ScopeDeclarationMemo.Get(slice, FindScopeDeclarations)) map[name] = type;
+        return map;
+    }
+
+    private static readonly ContentMemo<(string Name, string Type)[]> ScopeDeclarationMemo = new();
+
+    /// <summary>The typed and <c>var x = new T(...)</c> declarations in a masked slice, in the order they are applied (later wins).</summary>
+    private static (string Name, string Type)[] FindScopeDeclarations(string slice) {
+        var found = new List<(string, string)>();
         foreach (var m in DeepSliceSyntax.SafeMatches(TypedDeclarationRegex(), slice)) {
             var rawType = m.Groups["type"].Value.Trim();
             if (rawType.Length == 0 || NonTypeWords.Contains(rawType)) continue;
             var name = m.Groups["name"].Value.TrimStart('@');
-            if (name.Length > 0) map[name] = CompactTypeSpacing(rawType);
+            if (name.Length > 0) found.Add((name, CompactTypeSpacing(rawType)));
         }
         foreach (var m in DeepSliceSyntax.SafeMatches(VarDeclarationRegex(), slice)) {
             var name = m.Groups["name"].Value.TrimStart('@');
@@ -379,9 +388,9 @@ internal static partial class SystemMessagingScanner {
             if (init.StartsWith("await ", StringComparison.Ordinal)) init = init[6..].TrimStart();
             if (DeepSliceSyntax.SafeMatch(LeadingObjectCreationRegex(), init) is { Success: true } created &&
                 CompactTypeSpacing(created.Groups["type"].Value) is { Length: > 0 } createdType)
-                map[name] = createdType;
+                found.Add((name, createdType));
         }
-        return map;
+        return found.ToArray();
     }
     internal static (int Start, int End) FindLocalScopeBounds(string code, SourceMask mask, CSharpScanner.ClassDecl? decl, int index) {
         if (decl is null) return (0, code.Length);

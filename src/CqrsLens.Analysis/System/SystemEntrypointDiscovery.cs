@@ -41,11 +41,11 @@ internal static partial class SystemEntrypointDiscovery {
             var visited = new HashSet<string>(StringComparer.Ordinal) { decl.FullName };
             var queue = new Queue<(CSharpScanner.ClassDecl Decl, int Depth)>();
             EnqueueBases(context, decl, 1, visited, queue);
-            foreach (var (k, v) in context.GetClassMemberMap(decl, file.Code, mask, scan.Classes)) rawMembers[k] = v;
+            foreach (var (k, v) in SystemEntrypointDiscovery.Context.GetClassMemberMap(decl, file.Code, mask, scan.Classes)) rawMembers[k] = v;
             while (queue.Count > 0) {
                 var (baseDecl, depth) = queue.Dequeue();
                 if (!context.FileByClass.TryGetValue(baseDecl, out var baseEntry)) continue;
-                foreach (var (k, v) in context.GetClassMemberMap(baseDecl, baseEntry.File.Code, baseEntry.Mask, baseEntry.Scan.Classes))
+                foreach (var (k, v) in SystemEntrypointDiscovery.Context.GetClassMemberMap(baseDecl, baseEntry.File.Code, baseEntry.Mask, baseEntry.Scan.Classes))
                     rawMembers.TryAdd(k, v);
                 if (depth < 5) EnqueueBases(context, baseDecl, depth + 1, visited, queue);
             }
@@ -122,8 +122,8 @@ internal static partial class SystemEntrypointDiscovery {
         private readonly Dictionary<CSharpScanner.ClassDecl, CachedClassEffects> _classEffects = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<CSharpScanner.ClassDecl, ClassMethodIndex> _methodIndices = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<CSharpScanner.ClassDecl, ClassDataAccess> _dataAccess = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<CSharpScanner.ClassDecl, Dictionary<string, string>> _memberMaps = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<CSharpScanner.ClassDecl, List<string>> _classDeps = new(ReferenceEqualityComparer.Instance);
+        private static readonly FileMemo<CSharpScanner.ClassDecl, Dictionary<string, string>> MemberMaps = new();
+        private static readonly FileMemo<CSharpScanner.ClassDecl, List<string>> ClassDependencies = new();
         private readonly Dictionary<string, string> _genericRepoStores = new(StringComparer.OrdinalIgnoreCase);
         public IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> ParsedFiles { get; private init; } = null!;
         public AnalysisResult Result { get; private init; } = null!; public TypeHierarchy Hierarchy { get; private init; } = null!;
@@ -153,14 +153,20 @@ internal static partial class SystemEntrypointDiscovery {
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             return _publishedEventsByFile.TryGetValue(filePath, out var hits) ? hits : Array.Empty<PublishedEventHit>();
         }
-        public Dictionary<string, string> GetClassMemberMap(CSharpScanner.ClassDecl decl, string code, SourceMask mask, List<CSharpScanner.ClassDecl> classes)
-            => _memberMaps.TryGetValue(decl, out var cached) ? cached : (_memberMaps[decl] = SystemMessagingScanner.BuildClassMemberMap(decl, code, mask, classes));
-        public List<string> GetClassDependencies(CSharpScanner.ClassDecl decl, string code, SourceMask mask, List<CSharpScanner.ClassDecl> classes) {
-            if (_classDeps.TryGetValue(decl, out var cached)) return cached;
-            var deps = new List<string>();
-            ReceiverTypeMapBuilder.Extract(decl, code, mask, classes, deps);
-            return _classDeps[decl] = deps;
-        }
+        /// <summary>
+        /// A class's member name → type map, from its own file (code, mask and the file's classes must be the decl's file). Kept across
+        /// scans for unchanged files (<see cref="FileMemo{TKey, TValue}"/>); callers copy before changing it.
+        /// </summary>
+        public static Dictionary<string, string> GetClassMemberMap(CSharpScanner.ClassDecl decl, string code, SourceMask mask, List<CSharpScanner.ClassDecl> classes)
+            => MemberMaps.Get(decl, d => SystemMessagingScanner.BuildClassMemberMap(d, code, mask, classes));
+
+        /// <summary>A class's injected dependency types, from its own file; kept across scans like <see cref="GetClassMemberMap"/>.</summary>
+        public static List<string> GetClassDependencies(CSharpScanner.ClassDecl decl, string code, SourceMask mask, List<CSharpScanner.ClassDecl> classes)
+            => ClassDependencies.Get(decl, d => {
+                var deps = new List<string>();
+                ReceiverTypeMapBuilder.Extract(d, code, mask, classes, deps);
+                return deps;
+            });
         public bool TryGetCachedClassEffects(CSharpScanner.ClassDecl decl, out CachedClassEffects effects) => _classEffects.TryGetValue(decl, out effects!);
         public void SetCachedClassEffects(CSharpScanner.ClassDecl decl, CachedClassEffects effects) => _classEffects[decl] = effects;
         public ClassMethodIndex GetClassMethodIndex(CSharpScanner.ClassDecl decl, SourceFile file, CSharpScanner.FileScan scan, SourceMask mask)
@@ -573,21 +579,7 @@ internal static partial class SystemEntrypointDiscovery {
     private static partial Regex PageHandlerMethodRegex();
     private static void DiscoverRazorAndBlazor(Context context, List<SystemEntrypointInfo> target) {
         var root = context.Result.RootPath;
-        var cshtmlFiles = new List<string>();
-        var razorFiles = new List<string>();
-        if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root)) {
-            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            foreach (var p in Directory.EnumerateFiles(root, "*.*", opts)) {
-                var norm = p.Replace('\\', '/');
-                if (norm.Contains("/bin/", StringComparison.OrdinalIgnoreCase) || norm.Contains("/obj/", StringComparison.OrdinalIgnoreCase) ||
-                    norm.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase) || norm.Contains("/.git/", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (p.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase)) cshtmlFiles.Add(p);
-                else if (p.EndsWith(".razor", StringComparison.OrdinalIgnoreCase)) razorFiles.Add(p);
-            }
-            cshtmlFiles.Sort(PathComparer.Ordinal);
-            razorFiles.Sort(PathComparer.Ordinal);
-        }
+        var (cshtmlFiles, razorFiles) = ScanFiles.For(context.Result).EntrypointMarkup();
         var handledCshtml = new HashSet<string>(PathComparer.Ordinal);
         DiscoverPageModels(context, handledCshtml, target);
         DiscoverStandaloneRazorPages(context, root, cshtmlFiles, handledCshtml, target);
@@ -632,7 +624,7 @@ internal static partial class SystemEntrypointDiscovery {
             if (handledCshtml.Contains(cshtmlPath) || !ApiEndpointDiscovery.IsIncludedPath(context.PathFilter, root, cshtmlPath)) continue;
             var ownerProject = ProjectLocator.FindOwningProject(context.Result.Projects, cshtmlPath)?.Name;
             if (context.IsTestProject(ownerProject)) continue;
-            var markup = ApiEndpointDiscovery.TryReadMarkupFile(cshtmlPath);
+            var markup = ScanFiles.For(context.Result).ReadMarkup(cshtmlPath);
             if (markup is null || !markup.Contains("@page", StringComparison.Ordinal)) continue;
             var directive = ApiEndpointDiscovery.FindPageDirective(markup);
             if (!directive.Success) continue;
@@ -660,7 +652,7 @@ internal static partial class SystemEntrypointDiscovery {
                 if (hasCb) handledCodeBehind.Add(cbPath);
                 var ownerProject = hasCb ? cb.File.ProjectName : ProjectLocator.FindOwningProject(context.Result.Projects, razorPath)?.Name;
                 if (context.IsTestProject(ownerProject)) continue;
-                var markup = ApiEndpointDiscovery.TryReadMarkupFile(razorPath);
+                var markup = ScanFiles.For(context.Result).ReadMarkup(razorPath);
                 if (markup is null || !markup.Contains("@page", StringComparison.Ordinal)) continue;
                 var routes = ApiEndpointDiscovery.FindPageRoutes(markup);
                 if (routes.Count == 0) continue;
