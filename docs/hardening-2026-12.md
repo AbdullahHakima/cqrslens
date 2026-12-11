@@ -725,3 +725,68 @@ Design: [design/unsaved-buffers.md](design/unsaved-buffers.md).
   and a real serve session). Extension unit 68 → 74 (collection filters, temp file, serve/one-shot/old-CLI paths); integration
   11 → 12 (edit without saving → rescan sees it via serve and one-shot → revert → gone).
 - **Not supported (documented):** unsaved `.razor`/`.cshtml`/project files, and new files that do not exist on disk yet.
+
+## P6.2 Phase-level incremental rescans: done (ffdc451)
+
+Design: [design/incremental-rescans.md](design/incremental-rescans.md).
+
+- **Rule:** per-file results are memoized on the parse objects the P5 cache already reuses for an unchanged file (`SourceFile`,
+  `SourceMask`, `ClassDecl`, Roslyn `SyntaxTree`): an edit makes new keys, so there is no invalidation code. Anything that depends
+  on several files is split into a memoized per-file syntax part and a cheap per-scan join that always runs.
+- **Text phases memoized:** component-metric declarations and handler-metric syntax measures, failure mappings, class member maps
+  and dependencies, constructor parameters and class-level declarations, scope-variable declarations (content-keyed), compile-item
+  globs. **Reused across scans:** project evaluation (`ProjectDiscoveryMemo`: reused only when project stat entries, every MSBuild
+  file read and every build-file probe are unchanged; inputs younger than 2 s are never trusted), file listings filtered from the
+  scan's own stat walk (`ScanFiles`, falls back to the walk on a sort tie or an untracked extension), markup text.
+- **Roslyn:** syntax trees are reused for unchanged files. Per-file shape facts (requests, handlers, notifications, validators,
+  behaviors, DbContexts, unbound contracts) are computed as plain data and applied in the original order with the original
+  de-duplication. They are reused for unchanged files only when no file's *declaration skeleton* changed (SHA-256 of every token
+  and directive except member bodies), the contract stubs and markers match, and each edited file's text-scanner declarations are
+  unchanged. A declaration edit (new member, rename, base list) falls back to binding everything, as before.
+- **Bug found by the new test:** a newly added `packages.config` alone did not invalidate the P5 result cache. It is now tracked.
+- **Equivalence:** `IncrementalRescanTests` (13 tests: SampleShop copy in text and Roslyn through 9 disk edits incl. csproj,
+  Directory.Build.props, packages.config, add/empty/delete, each compared in JSON+Markdown+agent with a cold
+  `CQRSLENS_DISABLE_CACHE=1` scan right after the edit and after settling; unsaved-buffer edits on jt-clean/ardalis (text+Roslyn)
+  and eShop; memo reuse counters; skeleton hash; `Clone` reflection; listings; `FileMemo` bypass).
+  `benchmarks/incremental-equivalence.py` (warm `--serve` vs fresh process, 7 edits, json/agent/md): PASS on jt-clean, eShop,
+  ardalis and ABP in both modes.
+- **Timings, ABP, `serve-bench.py --repeat 3`, same machine, run back to back (Dec 11, ~07:00 Cairo time):**
+
+  | mode | serve after 1 edit, before (dad9621 bits) | after (ffdc451) | brief's reference |
+  |---|---:|---:|---:|
+  | text | 4104 ms | 2074 ms (-49%) | 3720 ms |
+  | Roslyn | 10868 ms | 4838 ms (-55%) | 8705 ms |
+
+  The machine was slower today than when the 3720/8705 references were measured; both "after" numbers are well below the
+  references too. Cold one-shot and first serve scans are unchanged (text ~8.9 s, Roslyn ~25 s); unchanged rescans stay ~235 ms.
+- **Gaps:** a declaration-level edit in Roslyn mode still rebinds every file (~7 s on ABP); the EF Roslyn model builder and the
+  framework fan-out pass are not incremental (~1.5 s and ~0.7–0.9 s of the Roslyn rescan); text "Scan shapes" (~0.5 s) is the
+  largest remaining text phase.
+
+## P6.3 Receiver-type-aware domain-call matching: done (483f30d)
+
+Design: [design/failure-paths-2.md §3.1](design/failure-paths-2.md).
+
+- `DomainCallResolver` decides which class `receiver.Name(...)` calls. Roslyn: the semantic model's method symbol (containing type
+  and its bases), else the receiver expression's type. Text: typed locals, `var x = new T(...)`, parameters, fields, properties,
+  constructor/primary-constructor parameters, type names (static calls), `new T(...).Name()`, `var x = [await] recv.Method(...)`
+  via the declared return type (Task unwrapped, one return type only), and `First/Single/Last/ElementAt/Find` on BCL sequences.
+  Two classes with the same name are decided by the using directives inside the namespace declaration, as in C#.
+- **Refuses to guess:** chained or computed receivers, unknown names, interfaces, `dynamic`, extension methods, ambiguous type
+  names and the same full name in two projects are not followed. The old "exactly one domain class declares this name" rule is
+  gone; a known type also follows a name two domain classes declare.
+- **Parity:** text and Roslyn give identical failure paths on jt-clean (34), eShop (15) and ardalis (28), identical to P6.2.
+- **Tests:** `DomainCallMatchingTests` (5 theories × 2 modes: a service method `_shipping.Ship()` / interface-typed local with the
+  same name as `Order.Ship` is not followed; typed via repository return type, static factory and inherited base method; element
+  from a typed collection at depth 2; namespace-using precedence; `dynamic` receiver refused). Two P5.3 expectations changed on
+  purpose: `line.Check()` (receiver `OrderLine`) and `list.Archive()` (receiver `TodoList`) are now followed instead of being
+  dropped for a shared name.
+- **Gaps:** text mode does not infer through chained calls, LINQ projections (`Select`), pattern variables or `out var`; Roslyn
+  can in principle resolve more than text there, which would show up as a parity difference (none on the three testbeds).
+
+## P6.4 Extension 0.3.0 release build
+
+- `/workspace/cqrslens-artifacts/noctua-vscode-0.3.0.vsix` (25 files) and
+  `/workspace/cqrslens-artifacts/noctua-vscode-0.3.0-jt-clean.png` (CreateTodoItemCommand slice, CodeLens, Problems panel).
+- Unit 74 passing; integration 12 passing on SampleShop, 12 on jt-clean, 12 against the installed .vsix. Not published.
+- .NET: 1252 passed, 68 skipped (corpus-dependent), 0 failed, build 0 warnings.
