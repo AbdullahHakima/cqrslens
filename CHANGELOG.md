@@ -6,6 +6,21 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- **EF Core data model (#6)**, identical in text and Roslyn mode:
+  - Entities registered with `modelBuilder.Entity<T>()`, `ApplyConfiguration(new XConfig())` or
+    `ApplyConfigurationsFromAssembly(...)` join their DbContext. Expression-bodied `OnModelCreating`/`Configure` are read.
+  - Getter-only collection navigations (`IReadOnlyCollection<OrderItem> OrderItems => _items.AsReadOnly()`) and getter-only
+    members that Fluent configuration names are mapped. `Ignore(x => x.P)` and `Ignore<T>()` are respected.
+  - Keys follow EF precedence: `HasNoKey`, `HasKey`, `[Keyless]`, `[PrimaryKey]`, `[Key]`, then the convention.
+  - Owned and complex types (`OwnsOne`/`OwnsMany` with nested blocks, `ComplexProperty`, `[Owned]`, `[ComplexType]`,
+    `Owned<T>()`) become entities linked to their owner (`||--o|`, `||--o{`, `||--||`, labelled `Nav (owned)`).
+  - Derived entities point at their nearest base entity (`baseEntity`); the ER diagram draws an `inherits` link.
+  - JSON entities gain `table`, `keyless`, `ownership` and `baseEntity`; properties gain `mappedFrom` (`field` or `shadow`)
+    for `Property("_field")` and `Property<T>("Name")`. The Markdown and HTML data-model tables gain a **Mapping** column.
+  - New MCP tool `get_data_model` (15 tools): per DbContext, a Mermaid `erDiagram` and a mapping table with sources, or JSON.
+    Filters: `dbContext`, `entity` (keeps direct neighbours), `match`, `limit`.
+  - `benchmarks/parity-check.py` compares the EF model (entities, properties, relationships) per DbContext.
+
 - **Architecture modeling & proposal upgrades**:
   - Evaluate hypothetical .NET projects and references through `--proposal` or
     `evaluate_architecture_proposal`, now detecting `SelfProjectReference`,
@@ -60,6 +75,8 @@ All notable changes to CqrsLens are documented here.
 
 ### Fixed
 
+- Text mode missed properties whose accessors have bodies (`public int Id { get => _id; protected set => _id = value; }`),
+  so eShop `Entity.Id` and jt-clean `TodoItem.Done` were absent from the ER diagram (#6).
 - MCP architecture diffs now show project reference changes and identify
   findings-only changes correctly.
 - Malformed JSON-RPC requests no longer terminate the MCP server, and explicit

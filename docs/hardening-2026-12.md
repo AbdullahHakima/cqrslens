@@ -886,3 +886,64 @@ Release build, one-shot CLI unless noted.
   ABP in text and Roslyn mode. ABP serve rescans after one edit: text ~1.7 s, Roslyn 2.7–3.9 s (P6.2: 2.1 s / 4.8 s).
 - Parity: as in P7.5.
 
+## Issue #6: EF Core ER diagram (branch `feat/ef-core-er-diagram`, based on `hardening/p7-gaps-parity-speed`)
+
+The ER diagram itself shipped in 0.6.0. The issue was still open, so this pass closed the gaps the testbeds showed, kept text and
+Roslyn mode on one shared rule set, and gave agents a direct way to ask for the model. PRs #74–#80 were not merged, so the branch
+is cut from the P7 head (5f339a3) and the PR targets `hardening/p7-gaps-parity-speed`.
+
+### What changed
+
+| Commit | Change |
+|---|---|
+| c4022a1 | Text mode mapped no property whose accessors had bodies. eShop `Entity.Id` and jt-clean `TodoItem.Done` were missing; Roslyn had them. |
+| f034110 | Getter-only collection navigations over backing fields (eShop `OrderItems => _orderItems.AsReadOnly()`) and getter-only members named by Fluent configuration are mapped in both modes. `Ignore(x => x.P)` and `Ignore<T>()` are respected. The rules live in `EfMappingRules`, shared by both builders. |
+| cb9d44d | Key precedence (`HasNoKey`, `HasKey`, `[Keyless]`, `[PrimaryKey]`, `[Key]`, convention); tables (`ToTable`, `[Table]`); members mapped by name (`Property("_field")` → `mappedFrom: field`, `Property<T>("X")` → `shadow`); owned and complex types (`OwnsOne`/`OwnsMany` with nested blocks, `ComplexProperty`, `[Owned]`, `[ComplexType]`, `Owned<T>()`) linked to their owner. |
+| 0076eca | Entities registered by `Entity<T>()`, `ApplyConfiguration(new XConfig())` and `ApplyConfigurationsFromAssembly(...)` join their context (eShop `ClientRequest`, eventsourcing `ChemicalReactionModel`, evo-arch `Annex`/`BindingContract`). Expression-bodied `OnModelCreating`/`Configure` are read. |
+| b04052c | `EntityInfo.BaseEntity`: the nearest base class that is also an entity of the context; JSON `baseEntity`; the ER diagram draws `Base ||..o| Derived : "inherits"`. Markdown and HTML data-model tables gain a **Mapping** column (table, owned/complex, keyless, base). |
+| 457ad91 | MCP tool `get_data_model` (now 15 tools): per DbContext, the Mermaid `erDiagram` plus a mapping table with sources, or JSON; filters `dbContext`, `entity` (keeps direct neighbours), `match`, `limit`. README, competitive doc and the package smoke updated to 15. |
+| ab82286 | `benchmarks/parity-check.py` compares the EF model per DbContext: entities (table, ownership, keyless, base), properties (type, PK/FK, target, mappedFrom) and relationships. |
+
+### Decisions
+
+- Getter-only properties are kept in a separate list (`ClassDecl.GetterOnlyProperties`), so the service-call, tracer and
+  messaging analyses that read `ClassDecl.Properties` see no change.
+- `ApplyConfigurationsFromAssembly` is resolved only when the assembly expression is clear: `GetExecutingAssembly()` or
+  `GetType().Assembly` (the context's project) and `typeof(T).Assembly` (T's project). Anything else is skipped, not guessed.
+- Derived entities keep their inherited properties in the model and JSON (that is what EF maps for them); the diagram adds the
+  `inherits` link rather than hiding columns.
+- Mermaid has no inheritance notation; a dotted, non-identifying `||..o|` link labelled `inherits` is used.
+- NDepend's MCP tool count is written in words in the competitive doc, so the "every digit count is ours" docs test stays strict.
+
+### Testbed results (text = Roslyn on every repo)
+
+| Repo | Entities | Relationships | Before this pass |
+|---|---:|---:|---|
+| ABP | 234 | 96 | 224 entities |
+| ardalis-clean | 11 | 4 | 0 relationships |
+| eShop | 10 | 7 | 3 relationships; `OrderItems`, `Buyer`, `Address`, `ClientRequest` missing |
+| eShopOnWeb | 9 | 6 | 2 relationships |
+| eventsourcing | 4 | 1 | `ChemicalReactionModel` missing |
+| evo-arch | 8 | 1 | registered entities missing |
+| jt-clean | 3 | 2 | owned `Colour` missing |
+| modmono | 20 | 3 | 3 entities without a key |
+
+`parity-check.py` on 12 testbeds: `efEntities`, `efProperties` and `efRelationships` are identical in every repo. The remaining
+differences are the known single-compilation deltas (P7.5).
+
+### Verification
+
+- .NET: see the PR description for the final counts; Release build with warnings as errors: 0 warnings.
+- `scripts/smoke-modeling.py` passes against the branch CLI (15 tools, `get_data_model` returns the ShopDbContext diagram).
+- Extension unit tests: 74 passing (the extension source is unchanged; JSON fields are additive).
+
+### Deferred, with reasons
+
+- ardalis-clean entities have no key in either mode: `Id` comes from `EntityBase` in the Ardalis.SharedKernel NuGet package,
+  which neither mode reads. Reading package metadata for keys is a separate feature.
+- ABP configures most entities in extension methods (`builder.ConfigureIdentity()`); following Fluent calls into other methods
+  needs call-graph resolution in the Fluent parser.
+- `ToView`/`ToSqlQuery`, table splitting, TPT/TPC strategy (`UseTptMappingStrategy`) and generic base configuration classes
+  (`BaseConfig<T> : IEntityTypeConfiguration<T>`) are not modelled.
+- Same-named DbContexts in different projects are still merged by Roslyn's single compilation (per-closure compilation, deferred
+  in P7.4).

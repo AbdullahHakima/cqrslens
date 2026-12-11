@@ -95,6 +95,8 @@ Everything below is **actual output** generated from [`samples/SampleShop`](samp
 
 ![ShopDbContext ER diagram (Customer, Order, OrderLine, Product)](docs/images/readme/er-shopdbcontext.svg)
 
+One ER diagram per DbContext, built the same way in text and Roslyn mode. Entities come from `DbSet<T>`, `modelBuilder.Entity<T>()`, `ApplyConfiguration(...)`/`ApplyConfigurationsFromAssembly(...)` registrations and navigations, including getter-only collection navigations over backing fields. Keys follow EF precedence (`HasNoKey`, `HasKey`, `[Keyless]`, `[PrimaryKey]`, `[Key]`, then the `Id`/`<Entity>Id` convention). Owned and complex types (`OwnsOne`/`OwnsMany`, `ComplexProperty`, `[Owned]`, `[ComplexType]`) are linked to their owner, and derived entities link to their base entity. `[NotMapped]`, `Ignore(...)` and `Ignore<T>()` are respected. Tables (`ToTable`, `[Table]`), keyless and owned flags, and field or shadow members appear in the JSON report and in the data-model table. Agents can ask for the same model with the `get_data_model` MCP tool.
+
 Reports also include **System at a Glance** (C4 Landscape, service inventory, cross-service flows, entrypoints catalog), **Direct Flows & Operation Sequences**, **CQRS Flow**, **Notifications Fan-Out**, **Pipeline Behaviors**, **Per-Request Sequences**, and **Architecture Checks** — exportable standalone via `--export-svg <dir>` or `--export-mermaid <dir>`.
 
 ---
