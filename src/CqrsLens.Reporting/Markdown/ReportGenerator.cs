@@ -357,11 +357,11 @@ public static class ReportGenerator {
             foreach (var context in view.Contexts.Where(c => c.EntityCount > 0)) {
                 md.AppendLine($"#### {MarkdownText(context.DisplayName)} — " + $"{context.EntityCount} entities, {context.RelationshipCount} relationships");
                 md.AppendLine();
-                md.AppendLine("| Entity | Key | Mapped DbSet |");
-                md.AppendLine("| --- | --- | --- |");
+                md.AppendLine("| Entity | Key | Mapped DbSet | Mapping |");
+                md.AppendLine("| --- | --- | --- | --- |");
                 foreach (var entity in context.Entities)
                     md.AppendLine($"| {TableCell(DataModelView.EntityLabel(context, entity))} | " + $"{TableCell(DataModelView.KeyLabel(entity))} | " +
-                                  $"{TableCell(DataModelView.DbSetLabel(context, entity))} |");
+                                  $"{TableCell(DataModelView.DbSetLabel(context, entity))} | {TableCell(DataModelView.MappingLabel(context, entity))} |");
                 if (context.Relationships.Count > 0) {
                     md.AppendLine();
                     md.AppendLine("| Principal | Dependent | Navigation | FK | Kind |");

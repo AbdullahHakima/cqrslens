@@ -104,6 +104,12 @@ internal sealed class EfCoreRoslynModelBuilder {
             RoslynArchitectureScanner.NamespaceOf(declaration.Symbol), RoslynArchitectureScanner.ContainingTypeNames(declaration.Symbol),
             declaration.File.ProjectName, RoslynArchitectureScanner.LocationOf(declaration.Symbol, _result.RootPath), mapped, GetKeyNames(declaration));
         EfCoreTextModelBuilder.ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, _keys, member => FindFieldType(declaration, member));
+        var seen = new HashSet<string>(StringComparer.Ordinal) { declaration.FullName };
+        for (var ancestor = FirstBaseClass(declaration); ancestor is not null && seen.Add(ancestor.FullName); ancestor = FirstBaseClass(ancestor)) {
+            if (!entityNames.Contains(ancestor.FullName)) continue;
+            entity.BaseEntity = ancestor.FullName;
+            break;
+        }
         return entity;
     }
     private string? FindFieldType(EntityDecl declaration, string member) {

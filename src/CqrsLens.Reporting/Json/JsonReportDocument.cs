@@ -74,7 +74,7 @@ internal sealed class JsonReportDocument {
         public string Name { get; set; } = ""; public string? Namespace { get; set; }
         public string FullName { get; set; } = ""; public string? Project { get; set; }
         public JsonLocation? Location { get; set; } public List<JsonEntityProperty> Properties { get; set; } = new();
-        public string? Table { get; set; } public bool? Keyless { get; set; } public string? Ownership { get; set; }
+        public string? Table { get; set; } public bool? Keyless { get; set; } public string? Ownership { get; set; } public string? BaseEntity { get; set; }
     }
 
     internal sealed class JsonEntityProperty {

@@ -16,4 +16,7 @@ public sealed class EntityInfo {
 
     /// <summary>True for <c>[Keyless]</c> or Fluent <c>HasNoKey()</c>.</summary>
     public bool IsKeyless { get; set; }
+
+    /// <summary>Full name of the nearest base class that is itself an entity in the same context (EF inheritance mapping); <see langword="null"/> otherwise.</summary>
+    public string? BaseEntity { get; set; }
 }

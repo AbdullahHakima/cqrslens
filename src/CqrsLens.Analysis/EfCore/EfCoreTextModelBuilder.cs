@@ -119,6 +119,12 @@ internal sealed partial class EfCoreTextModelBuilder {
         var entity = CreateEntityInfo(declaration.Name, declaration.Namespace, declaration.ContainingTypes,
             GetFile(declaration)?.ProjectName, LocationOf(declaration, declaration.DeclarationIndex), mapped, GetKeyNames(declaration));
         ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, _keys, member => FindFieldType(declaration, member));
+        var seen = new HashSet<string>(StringComparer.Ordinal) { declaration.FullName };
+        for (var ancestor = FirstBaseClass(declaration); ancestor is not null && seen.Add(ancestor.FullName); ancestor = FirstBaseClass(ancestor)) {
+            if (!entityNames.Contains(ancestor.FullName)) continue;
+            entity.BaseEntity = ancestor.FullName;
+            break;
+        }
         return entity;
     }
     private IReadOnlyList<string> GetKeyNames(CSharpScanner.ClassDecl declaration) {
