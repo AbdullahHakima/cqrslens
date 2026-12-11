@@ -5,12 +5,10 @@ namespace CqrsLens;
 internal static class ScanPreparer {
     public static PreparedScan Prepare(CliOptions options, bool requireProjects = true) {
         var path = options.Path!;
-        if (!Directory.Exists(path))
-            throw new CliFailureException($"path not found: {path}", ExitCodes.PathNotFound);
-        var root = Path.GetFullPath(path);
-        var settings = ConfigurationLoader.Load(root, options.ConfigPath);
+        var (root, configRoot, projectScope) = ResolveScanTarget(path);
+        var settings = ConfigurationLoader.Load(configRoot, options.ConfigPath);
         var ciRoot = ResolveCiRoot(options.CiRoot);
-        if (requireProjects && CsprojParser.FindProjectFiles(root).Count == 0) {
+        if (requireProjects && projectScope is null && CsprojParser.FindProjectFiles(root).Count == 0) {
             throw new CliFailureException($"no .csproj files found under: {path}{Environment.NewLine}" +
                 "CqrsLens scans .NET solutions - point it at a folder containing at least one project.", ExitCodes.NoProjects);
         }
@@ -20,7 +18,29 @@ internal static class ScanPreparer {
                 : settings.RenderMode ?? options.RenderMode, options.MarkersSpecified ? options.Markers : settings.Markers,
             options.HandlerMarkersSpecified ? options.HandlerMarkers : settings.HandlerMarkers,
             options.WatermarkSpecified ? options.Watermark : settings.Watermark, options.GeneratedAt, options.CqrsMapSplitSpecified ? options.CqrsMapSplit
-                : settings.CqrsMapSplit ?? options.CqrsMapSplit);
+                : settings.CqrsMapSplit ?? options.CqrsMapSplit) { ProjectScope = projectScope };
+    }
+
+    /// <summary>
+    /// A folder scans every project beneath it. A <c>.sln</c>/<c>.slnx</c>/<c>.slnf</c> file scans exactly the C# projects it lists
+    /// (from their common directory), and a <c>.csproj</c> file scans that one project.
+    /// </summary>
+    private static (string Root, string ConfigRoot, IReadOnlySet<string>? ProjectScope) ResolveScanTarget(string path) {
+        if (Directory.Exists(path)) { var dir = Path.GetFullPath(path); return (dir, dir, null); }
+        if (!File.Exists(path)) throw new CliFailureException($"path not found: {path}", ExitCodes.PathNotFound);
+        var full = Path.GetFullPath(path);
+        var fileDir = Path.GetDirectoryName(full)!;
+        if (full.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            return (fileDir, fileDir, new HashSet<string>(PathComparer.Ordinal) { full });
+        if (!SolutionFileReader.IsSolutionFile(full))
+            throw new CliFailureException($"'{path}' is a file; pass a folder, a .sln/.slnx/.slnf solution, or a .csproj project.", ExitCodes.Usage);
+        SolutionScope scope;
+        try { scope = SolutionFileReader.Read(full); }
+        catch (InvalidDataException ex) { throw new CliFailureException(ex.Message, ExitCodes.NoProjects); }
+        if (scope.ProjectPaths.Count == 0)
+            throw new CliFailureException($"none of the C# projects listed in '{path}' exist on disk.", ExitCodes.NoProjects);
+        // Missing projects stay in the scope so the analyzer reports them as ProjectNotFound diagnostics.
+        return (scope.RootPath, fileDir, scope.ProjectPaths.Concat(scope.MissingProjectPaths).ToHashSet(PathComparer.Ordinal));
     }
     private static string? ResolveCiRoot(string? raw) {
         if (raw is null) return null;

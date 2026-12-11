@@ -236,6 +236,8 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ matrix.runtime }}
+          # setup-dotnet v6 also installs the latest LTS runtime first; this job must have only the matrix runtime.
+          skip-lts-prepass: true
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/cqrslens-dotnet
 

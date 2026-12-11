@@ -289,11 +289,13 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
     }
     internal static void RecordRequestResolutionGap(
         AnalysisResult result, SourceFile file, int sourceIndex, string owner, TypeHierarchy.RequestShapeResolution shape) {
+        // Only request-shaped names are worth a diagnostic: every class with an ambiguous base would
+        // otherwise be reported (e.g. `App`, `FakeBusinessRule`, DbContexts on abp and evolutionary-architecture).
+        if (!LooksLikeRequestName(owner)) return;
         if (shape.AmbiguousCandidates.Count > 0) {
-            RecordAmbiguous(result, file, sourceIndex, owner, "base", shape.AmbiguousCandidates, "request base");
+            RecordAmbiguous(result, file, sourceIndex, owner, shape.AmbiguousCandidates[0], shape.AmbiguousCandidates, "request base");
             return;
         }
-        if (!owner.EndsWith("Command", StringComparison.Ordinal) && !owner.EndsWith("Query", StringComparison.Ordinal)) return;
         var unresolved = shape.UnresolvedBases.Where(n => n.EndsWith("Base", StringComparison.Ordinal) || n.Contains("Command", StringComparison.Ordinal) ||
                         n.Contains("Query", StringComparison.Ordinal) || n.Contains("Request", StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
@@ -303,6 +305,8 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
             "which has no source declaration. Request discovery stopped at that base type.",
             SourceLocation.Create(file.Path, result.RootPath, file.Code, sourceIndex), file.ProjectName));
     }
+    private static bool LooksLikeRequestName(string owner) =>
+        owner.EndsWith("Command", StringComparison.Ordinal) || owner.EndsWith("Query", StringComparison.Ordinal);
     internal static void RecordShapeResolutionGap(AnalysisResult result, SourceFile file, int sourceIndex, string owner, string reference,
         TypeHierarchy hierarchy, IReadOnlyList<string> ambiguousCandidates, string role) {
         if (ambiguousCandidates.Count > 0) { RecordAmbiguous(result, file, sourceIndex, owner, reference, ambiguousCandidates, role); return; }

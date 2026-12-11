@@ -13,11 +13,12 @@ public static class ArchitectureChecker {
         var findings = new List<CheckFinding>();
         var projectsByName = BuildProjectNameIndex(result);
         ReportAmbiguousNames(result, projectsByName, findings);
-        RunRequestHandlerChecks(result, findings);
+        var testProjects = CollectTestProjects(result);
+        RunRequestHandlerChecks(result, testProjects, findings);
         ProjectLayerChecks.Run(result, projectsByName, findings);
-        RunRequestValidatorChecks(result, findings);
-        RunNotificationChecks(result, findings);
-        RunFlowReachabilityChecks(result, findings);
+        RunRequestValidatorChecks(result, testProjects, findings);
+        RunNotificationChecks(result, testProjects, findings);
+        RunFlowReachabilityChecks(result, testProjects, findings);
         ServiceCycleChecks.Run(result, findings);
         SortFindings(findings);
         return findings;
@@ -61,23 +62,35 @@ public static class ArchitectureChecker {
                     $"Project name `{name}` is used by {projects.Count} projects; layer checks skip references to it.",
                     Target: name, Location: SourceLocation.FromLine(projects[0].FilePath, result.RootPath, 1, 1), ProjectName: name));
     }
-    private static void RunRequestHandlerChecks(AnalysisResult result, List<CheckFinding> findings) {
+    /// <summary>
+    /// Shapes declared in test projects are fixtures (test doubles, deliberately unhandled requests);
+    /// request/notification hygiene checks describe production code only.
+    /// </summary>
+    private static bool IsInTestProject(string? projectName, IReadOnlySet<string> testProjects)
+        => projectName is not null && testProjects.Contains(projectName);
+    private static void RunRequestHandlerChecks(AnalysisResult result, IReadOnlySet<string> testProjects, List<CheckFinding> findings) {
+        var testHandlers = result.Handlers.Where(h => IsInTestProject(h.ProjectName, testProjects))
+            .Select(h => h.FullName).ToHashSet(StringComparer.Ordinal);
         foreach (var r in result.Requests) {
-            if (r.Handlers.Count == 0)
+            if (IsInTestProject(r.ProjectName, testProjects)) continue;
+            var handlers = r.Handlers.Where(h => !testHandlers.Contains(h)).ToList();
+            if (handlers.Count == 0 && r.Handlers.Count == 0)
                 findings.Add(new CheckFinding(CheckSeverity.Error, MissingHandlerCode, $"Request `{r.FullName}` has no handler.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
-            else if (r.Handlers.Count > 1)
-                findings.Add(new CheckFinding(CheckSeverity.Error, MultipleHandlersCode, $"Request `{r.FullName}` has {r.Handlers.Count} handlers ({string.Join(", ", r.Handlers)}); a request should have a single handler.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
+            else if (handlers.Count == 0)
+                findings.Add(new CheckFinding(CheckSeverity.Error, MissingHandlerCode, $"Request `{r.FullName}` has no production handler; only test-project handler(s) were found ({string.Join(", ", r.Handlers)}).", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
+            else if (handlers.Count > 1)
+                findings.Add(new CheckFinding(CheckSeverity.Error, MultipleHandlersCode, $"Request `{r.FullName}` has {handlers.Count} handlers ({string.Join(", ", handlers)}); a request should have a single handler.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
         }
     }
-    private static void RunRequestValidatorChecks(AnalysisResult result, List<CheckFinding> findings) {
+    private static void RunRequestValidatorChecks(AnalysisResult result, IReadOnlySet<string> testProjects, List<CheckFinding> findings) {
         foreach (var r in result.Requests)
-            if (r.Kind == "Command" && r.Validators.Count == 0)
+            if (r.Kind == "Command" && r.Validators.Count == 0 && !IsInTestProject(r.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, CommandWithoutValidatorCode, $"Command `{r.FullName}` has no validator.", Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
         if (result.Validators.Count == 0 || result.Requests.Count == 0) return;
         var linked = new HashSet<string>(result.Requests.SelectMany(r => r.Validators), StringComparer.OrdinalIgnoreCase);
         var bySimple = result.Requests.GroupBy(r => r.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
         foreach (var v in result.Validators) {
-            if (linked.Contains(v.FullName) || result.NonConcreteRequestNames.Contains(v.TargetType)) continue;
+            if (IsInTestProject(v.ProjectName, testProjects) || linked.Contains(v.FullName) || result.NonConcreteRequestNames.Contains(v.TargetType)) continue;
             if (bySimple.TryGetValue(v.TargetType, out var matching) && matching.Length > 1 &&
                 (string.IsNullOrEmpty(v.TargetNamespace) || matching.Any(r => string.Equals(r.Namespace, v.TargetNamespace, StringComparison.Ordinal))))
                 continue;
@@ -87,14 +100,13 @@ public static class ArchitectureChecker {
                 Target: v.FullName, Location: v.Location, ProjectName: v.ProjectName));
         }
     }
-    private static void RunNotificationChecks(AnalysisResult result, List<CheckFinding> findings) {
+    private static void RunNotificationChecks(AnalysisResult result, IReadOnlySet<string> testProjects, List<CheckFinding> findings) {
         foreach (var n in result.Notifications)
-            if (n.Handlers.Count == 0)
+            if (n.Handlers.Count == 0 && !IsInTestProject(n.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, OrphanNotificationCode, $"Notification `{n.FullName}` has no handler.", Target: n.FullName, Location: n.Location, ProjectName: n.ProjectName));
     }
-    private static void RunFlowReachabilityChecks(AnalysisResult result, List<CheckFinding> findings) {
+    private static void RunFlowReachabilityChecks(AnalysisResult result, IReadOnlySet<string> testProjects, List<CheckFinding> findings) {
         if (!result.FlowAnalyzed || (result.Requests.Count == 0 && result.Notifications.Count == 0)) return;
-        var testProjects = CollectTestProjects(result);
         HashSet<string> prodReq = new(StringComparer.Ordinal), testReq = new(StringComparer.Ordinal),
                         prodNotif = new(StringComparer.Ordinal), testNotif = new(StringComparer.Ordinal);
         foreach (var site in result.DispatchCallSites)
@@ -106,12 +118,12 @@ public static class ArchitectureChecker {
         var unresolved = result.UnresolvedDispatches.Count(u => !u.IsTestProject);
         var unresolvedNote = unresolved == 0 ? "" : $" {unresolved} unresolved dispatch call(s) in the solution could not be resolved and are not counted as call sites.";
         foreach (var r in result.Requests)
-            if (r.Handlers.Count > 0 && !prodReq.Contains(r.FullName))
+            if (r.Handlers.Count > 0 && !prodReq.Contains(r.FullName) && !IsInTestProject(r.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, UnreachableRequestCode,
                     $"Request `{r.FullName}` has {r.Handlers.Count} handler(s) but no production call site." + (testReq.Contains(r.FullName) ? " Only test-project call site(s) were found." : "") + unresolvedNote,
                     Target: r.FullName, Location: r.Location, ProjectName: r.ProjectName));
         foreach (var n in result.Notifications)
-            if (n.Handlers.Count > 0 && !prodNotif.Contains(n.FullName))
+            if (n.Handlers.Count > 0 && !prodNotif.Contains(n.FullName) && !IsInTestProject(n.ProjectName, testProjects))
                 findings.Add(new CheckFinding(CheckSeverity.Warning, UnpublishedNotificationCode,
                     $"Notification `{n.FullName}` has {n.Handlers.Count} handler(s) but no production publisher." + (testNotif.Contains(n.FullName) ? " Only test-project publisher(s) were found." : "") + unresolvedNote,
                     Target: n.FullName, Location: n.Location, ProjectName: n.ProjectName));

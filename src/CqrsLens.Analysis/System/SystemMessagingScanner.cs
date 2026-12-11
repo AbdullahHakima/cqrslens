@@ -18,7 +18,7 @@ internal static partial class SystemMessagingScanner {
     private static partial Regex CapSubscribeAttrRegex();
 
     [GeneratedRegex(
-        @"(?<hasDot>\.\s*)?(?<method>PublishThroughEventBusAsync|SaveAndPublishEventAsync|AddAndSaveEventAsync|PublishEventAsync|PublishAsync|Publish|SendAsync|Send|EnqueueAsync|AddDomainEvent|RaiseDomainEvent|QueueDomainEvent)\s*(?:<\s*(?<generic>(?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*(?:,|>))?\s*\(",
+        @"(?<hasDot>\.\s*)?(?<method>PublishThroughEventBusAsync|SaveAndPublishEventAsync|AddAndSaveEventAsync|PublishEventAsync|PublishAsync|Publish|SendAsync|Send|EnqueueAsync|AddDomainEvent|RaiseDomainEvent|QueueDomainEvent|RegisterDomainEvent|PublishDomainEvent|EnqueueDomainEvent)\s*(?:<\s*(?<generic>(?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*(?:,|>))?\s*\(",
         RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex PublishCallRegex();
 
@@ -299,7 +299,7 @@ internal static partial class SystemMessagingScanner {
             foreach (var match in DeepSliceSyntax.SafeMatches(PublishCallRegex(), file.Code)) {
                 if (!mask.IsCode(match.Index)) continue;
                 var method = match.Groups["method"].Value;
-                var isDomain = method is "AddDomainEvent" or "RaiseDomainEvent" or "QueueDomainEvent";
+                var isDomain = method is "AddDomainEvent" or "RaiseDomainEvent" or "QueueDomainEvent" or "RegisterDomainEvent" or "PublishDomainEvent" or "EnqueueDomainEvent";
                 if ((!isDomain && !match.Groups["hasDot"].Success) || IsMethodDeclarationHeader(file.Code, mask, match.Index)) continue;
                 var decl = DeepSliceSyntax.InnermostClass(scan.Classes, match.Index);
                 if (decl is { BodySpan: var bs } && bs.End <= bs.Start) continue;
@@ -383,7 +383,7 @@ internal static partial class SystemMessagingScanner {
         }
         return map;
     }
-    private static (int Start, int End) FindLocalScopeBounds(string code, SourceMask mask, CSharpScanner.ClassDecl? decl, int index) {
+    internal static (int Start, int End) FindLocalScopeBounds(string code, SourceMask mask, CSharpScanner.ClassDecl? decl, int index) {
         if (decl is null) return (0, code.Length);
         var bodyEnd = Math.Min(code.Length, decl.BodySpan.End);
         var openBrace = code.IndexOf('{', decl.BodySpan.Start);

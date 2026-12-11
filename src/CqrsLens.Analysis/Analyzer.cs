@@ -46,7 +46,7 @@ public static class Analyzer {
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
         var tryReuse = priorParsed is null || preScanStats is null ? null
             : AnalysisWorkspaceCache.CreateReuseLookup(priorParsed, preScanStats);
-        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse);
+        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options));
         var cleanUsings = preScanStats is null ? null : AnalysisWorkspaceCache.CaptureCleanUsings(workspace);
         ScanShapes(workspace, scanner, markerSet, options, result);
         phases.Record("Scan shapes");
@@ -110,7 +110,13 @@ public static class Analyzer {
     }
     private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result) {
         options.Progress?.Invoke(new ScanProgress("Discovering projects", 0, 4));
-        result.Projects.AddRange(CsprojParser.LoadProjects(root));
+        var projects = CsprojParser.LoadProjects(root);
+        result.Projects.AddRange(options.ProjectScope is { } scope ? projects.Where(p => scope.Contains(Path.GetFullPath(p.FilePath))) : projects);
+        if (options.ProjectScope is { } listed) {
+            foreach (var missing in listed.Where(p => !File.Exists(p)).OrderBy(p => p, StringComparer.Ordinal))
+                result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.ProjectNotFoundCode, AnalysisDiagnosticSeverity.Warning,
+                    $"The solution lists `{Path.GetRelativePath(root, missing).Replace(Path.DirectorySeparatorChar, '/')}`, which does not exist; its shapes are missing.", null, null));
+        }
         result.HasConfiguredLayers = options.LayerOverrides.Count > 0;
         foreach (var project in result.Projects) {
             project.Layer = options.LayerOverrides.TryGetValue(project.Name, out var layerOverride) ? layerOverride
@@ -127,6 +133,13 @@ public static class Analyzer {
         if (result.Conventions.Contains(MediatorConventions.WolverineName)) MediatorConventions.ApplyWolverine(workspace, result);
         result.SkippedFiles.Sort(StringComparer.OrdinalIgnoreCase);
         result.FileCount = Math.Max(0, result.DiscoveredFileCount - result.SkippedFiles.Count);
+    }
+    /// <summary>With a project scope, a source file is scanned only when its owning project (judged against every project
+    /// under the root, so files of an unlisted nested project are not credited to a listed parent) is in scope.</summary>
+    private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options) {
+        if (options.ProjectScope is not { } scope) return null;
+        var ownership = new CompileItemOwnership(CsprojParser.LoadProjects(root));
+        return file => ownership.TryResolve(file, out var owner) && owner is not null && scope.Contains(Path.GetFullPath(owner.FilePath));
     }
     private static void RecordSkippedSourceDiagnostics(string root, AnalysisResult result) {
         foreach (var skipped in result.SkippedFiles) {
@@ -172,6 +185,8 @@ public static class Analyzer {
             foreach (var h in opts.HandlerMarkers.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eH:").Append(h);
             foreach (var i in opts.Include) sb.Append("\u001eI:").Append(i);
             foreach (var e in opts.Exclude) sb.Append("\u001eE:").Append(e);
+            if (opts.ProjectScope is { } scope)
+                foreach (var p in scope.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eP:").Append(p);
             foreach (var kv in opts.LayerOverrides.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                 sb.Append("\u001eL:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value);
             foreach (var kv in opts.RuleSeverities.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))

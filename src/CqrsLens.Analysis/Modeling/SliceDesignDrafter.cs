@@ -20,7 +20,15 @@ public static class SliceDesignDrafter {
         if (svcMatches.Length == 1) return DraftResolvedService(result, svcMatches[0], scanGaps);
         return !result.CanRunStrictChecks
             ? new("unresolved", query, null, scanGaps, ["Scan diagnostics prevented complete discovery. Resolve scan errors before assuming this target is missing."], [])
-            : new("not_found", query, null, scanGaps, [$"Target '{query}' was not found as a request, system entrypoint, or service in the scanned model. Verify the name or author a greenfield SliceDesign manually."], []);
+            : NotFound(result, query, scanGaps);
+    }
+    private static SliceDesignDraft NotFound(AnalysisResult result, string query, List<string> scanGaps) {
+        var suggestions = NameSuggester.Suggest(query, result.Requests.Select(r => r.FullName)
+            .Concat(result.SystemEntrypoints.Select(e => e.Name)).Concat(result.DbContexts.Select(c => c.FullName)));
+        var hint = suggestions.Count == 0 ? "" : $" Did you mean: {string.Join(", ", suggestions)}?";
+        return new("not_found", query, null, scanGaps,
+            [$"Target '{query}' was not found as a request, system entrypoint, or service in the scanned model.{hint} Verify the name or author a greenfield SliceDesign manually."],
+            suggestions.ToArray());
     }
     private static SliceDesignDraft Ambiguous(string query, List<string> gaps, string noun, string retryHint, IEnumerable<(string Full, string? Proj, SourceLocation? Loc)> items)
     {

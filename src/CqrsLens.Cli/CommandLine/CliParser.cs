@@ -181,7 +181,7 @@ public static class CliParser {
     }
     private static void Validate(CliOptions options) {
         if (options.Path is null && options.Mcp) options.Path = Directory.GetCurrentDirectory();
-        if (options.Path is null) throw new CliParseException("error: pass a folder to scan.", showUsage: true);
+        if (options.Path is null) throw new CliParseException("error: pass a folder to scan (or a .sln/.slnx/.slnf solution or .csproj file).", showUsage: true);
         if (options.Format is not null && !SupportedFormats.Contains(options.Format))
             throw new CliParseException($"error: unknown format '{options.Format}' - use md, html, json or agent.");
         if (options.BaselinePath is not null && options.WriteBaselinePath is not null)
@@ -247,6 +247,7 @@ public static class CliParser {
             WriteLine(writer, $"NOCTUA {ToolInfo.Version} - architectural intelligence for any .NET codebase.", useColor, palette.Ink, bold: true);
             writer.WriteLine();
             WriteLine(writer, "Usage: cqrslens <path> [options]", useColor, palette.Ink, bold: false);
+            WriteLine(writer, "       <path> is a folder, a .sln/.slnx/.slnf solution (scans the projects it lists), or a .csproj.", useColor, palette.Ink, bold: false);
             writer.WriteLine();
             foreach (var (heading, entries) in Sections()) {
                 WriteLine(writer, heading, useColor, palette.Accent, bold: true);

@@ -126,7 +126,7 @@ internal static class ServiceProfileBuilder {
                        string.Equals(project.OutputType, "WinExe", StringComparison.OrdinalIgnoreCase) || UiPackages.Any(p => HasPkgPrefix(project, p));
         if (hasUiSdk || ((blazor > 0 || razor > 0) && ((http == 0 && grpc == 0) || HasAnyToken(project.Name, UiNameTokens)))) return ServiceRuntimeRole.Ui;
         if (string.Equals(project.Sdk, "Microsoft.NET.Sdk.Worker", StringComparison.OrdinalIgnoreCase) ||
-            ((worker > 0 || consumer > 0) && http == 0 && grpc == 0))
+            ((worker > 0 || consumer > 0) && http == 0 && grpc == 0 && IsExecutableHost(project, projFiles)))
             return ServiceRuntimeRole.Worker;
         return string.Equals(project.Sdk, "Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) || http > 0 || grpc > 0
             ? ServiceRuntimeRole.Api : ServiceRuntimeRole.Library;
@@ -243,6 +243,23 @@ internal static class ServiceProfileBuilder {
                 ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapControllers(") ||
                 ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapControllerRoute(") ||
                 ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapDefaultControllerRoute("))));
+    /// <summary>
+    /// A project that can run on its own. Class libraries often contain <c>BackgroundService</c> or consumer classes that
+    /// a separate host registers (Infrastructure projects, modular-monolith modules); those are not deployable workers.
+    /// </summary>
+    private static bool IsExecutableHost(ProjectInfo project, List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> projFiles) {
+        if (string.Equals(project.OutputType, "Exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(project.OutputType, "WinExe", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(project.Sdk) && (project.Sdk.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) ||
+            project.Sdk.Contains("Microsoft.NET.Sdk.Worker", StringComparison.OrdinalIgnoreCase))) return true;
+        if (HasPkgPrefix(project, "Microsoft.NET.Sdk.Functions") || HasPkgPrefix(project, "Microsoft.Azure.Functions.Worker")) return true;
+        return AnyCodeToken(projFiles, "Host.CreateDefaultBuilder") || AnyCodeToken(projFiles, "Host.CreateApplicationBuilder") ||
+               AnyCodeToken(projFiles, "WebApplication.CreateBuilder") || AnyCodeToken(projFiles, "ServiceBase.Run") ||
+               projFiles.Any(f => f.Scan.Classes.Any(c => c.Name == "Program") && MainMethodToken(f.File.Code, f.Mask));
+    }
+    private static bool MainMethodToken(string code, SourceMask mask)
+        => ContainsWordToken(code, mask, "void Main") || ContainsWordToken(code, mask, "Task Main") || ContainsWordToken(code, mask, "int Main") ||
+           ContainsWordToken(code, mask, "Task<int> Main");
     private static bool AnyCodeToken(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> projFiles, string token)
         => projFiles.Any(f => ContainsWordToken(f.File.Code, f.Mask, token));
     private static bool ContainsWordToken(string code, SourceMask mask, string token) {
