@@ -67,6 +67,9 @@ internal static partial class IntegrationFlowDiscovery {
         }
         foreach (var hit in context.GetPublishedEvents()) {
             if (string.IsNullOrWhiteSpace(hit.ProjectName)) continue;
+            // A generic envelope (EventEnvelope<CartFinalized>) names its wrapper, not its payload: matching on the wrapper's
+            // simple name would wire every handler of any envelope, so the publish stays unlinked.
+            if (!hit.IsTopic && hit.TypeArgumentCount > 0) continue;
             var matched = hit.IsTopic ? (byTopic.TryGetValue(hit.EventSimpleName, out var t) ? t : null)
                 : (!string.IsNullOrEmpty(hit.ResolvedFullName) && byFull.TryGetValue(hit.ResolvedFullName, out var ex) && ex.Count > 0 ? ex
                     : (bySimple.TryGetValue(hit.EventSimpleName, out var sm) && sm.Count > 0 ? sm : null));

@@ -9,7 +9,8 @@ namespace CqrsLens;
 /// </summary>
 internal static partial class SystemEntrypointDiscovery {
     internal sealed record PublishedEventHit(string ProjectName, string FilePath, int Offset, string SenderFullName,
-        string EventName, string EventSimpleName, string? ResolvedFullName, bool IsTopic, SourceLocation? Location);
+        string EventName, string EventSimpleName, string? ResolvedFullName, bool IsTopic, SourceLocation? Location,
+        int TypeArgumentCount = 0);
 
     internal sealed class CachedClassEffects {
         public List<string> DirectCalledServices { get; } = new(); public List<string> DirectDbContexts { get; } = new();

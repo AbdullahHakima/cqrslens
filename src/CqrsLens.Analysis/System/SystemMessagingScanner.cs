@@ -22,7 +22,7 @@ internal static partial class SystemMessagingScanner {
         RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex PublishCallRegex();
 
-    [GeneratedRegex(@"^new\s+(?:global::)?(?<type>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*[\(\{<]", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
+    [GeneratedRegex(@"^new\s+(?:global::)?(?<type>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*(?:\s*<[^(){};]*?>)?)\s*[\(\{]", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex LeadingObjectCreationRegex();
 
     [GeneratedRegex(@"^@?[A-Za-z_]\w*(?:\s*\.\s*@?[A-Za-z_]\w*)*$", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
@@ -353,7 +353,8 @@ internal static partial class SystemMessagingScanner {
                 var eventName = resolvedFull ?? simple;
                 if (seen.Add((projectName, file.Path, match.Index, eventName)))
                     hits.Add(new(projectName, file.Path, match.Index, senderFull, eventName, simple, resolvedFull, IsTopic: false,
-                        SourceLocation.Create(file.Path, context.Result.RootPath, file.Code, match.Index)));
+                        SourceLocation.Create(file.Path, context.Result.RootPath, file.Code, match.Index),
+                        Math.Max(parsedArgs.Count, resolvedClass?.TypeParameters.Count ?? 0)));
             }
         }
         return hits;
