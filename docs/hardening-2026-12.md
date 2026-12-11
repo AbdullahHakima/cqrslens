@@ -681,3 +681,13 @@ Approved by the owner on 11 December 2026. Same rules as before.
   endpoints, `Send.NotFoundAsync`/`Send.ErrorsAsync(statusCode: 400)` in FastEndpoints ones). Ardalis' `result.ToGetByIdResult()`
   helpers are not followed, by design. Red checks: no lambda scope, no attribute-line window, no FastEndpoints fallback (with the
   constructor guard), Problem without a default, and no controller gate each fail the new test.
+- P5.3 verification (text and Roslyn, `failurePaths` compared field by field including locations: identical in all three):
+
+  | Repo | Paths before → after | New by origin | New by kind |
+  |---|---|---|---|
+  | jt-clean | 15 → 34 | behavior 2, endpoint 3 | framework 14, status 3 |
+  | eShop | 6 → 15 | domain +4 (depth 2), endpoint 5 | status 5 |
+  | ardalis | 16 → 28 | endpoint 12 | status 12 |
+
+  "Before" is the R8 count at 09d5131. Every new path was opened in the source. Cost of the "Failure paths" phase: eShop
+  137 → 186 ms; ABP (no MediatR requests, so only the mapping scan runs) unchanged within noise (740–950 → 860–1020 ms).
