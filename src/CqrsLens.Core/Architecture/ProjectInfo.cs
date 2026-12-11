@@ -31,4 +31,12 @@ public sealed class ProjectInfo {
     public List<string> CompileIncludes { get; } = new();
     // <Compile Remove> items in the same form; a file removed here and not re-included is not compiled by this project.
     public List<string> CompileRemoves { get; } = new();
+    // Evaluated <AssemblyName>, with $(MSBuildProjectName) substituted; null when unset or not literal after substitution.
+    public string? AssemblyName { get; set; }
+    // Evaluated <PackageId>, with $(MSBuildProjectName) and $(AssemblyName) substituted; null when unset.
+    public string? PackageId { get; set; }
+    // <Protobuf> items: the .proto files the project compiles and whether it generates the server, the client or both.
+    public List<ProtobufItem> ProtobufItems { get; } = new();
+    // The id a package built from this project is published under: PackageId, else AssemblyName, else the project name.
+    public string PublishedPackageId => PackageId ?? AssemblyName ?? Name;
 }

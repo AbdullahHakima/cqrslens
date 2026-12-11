@@ -112,8 +112,9 @@ internal static class ProjectDiscoveryMemo {
         var copy = new ProjectInfo {
             Name = source.Name, FilePath = source.FilePath, DirectoryPath = source.DirectoryPath, Layer = source.Layer,
             ImplicitUsings = source.ImplicitUsings, Sdk = source.Sdk, OutputType = source.OutputType, IsLegacyFormat = source.IsLegacyFormat,
-            EnableDefaultCompileItems = source.EnableDefaultCompileItems,
+            EnableDefaultCompileItems = source.EnableDefaultCompileItems, AssemblyName = source.AssemblyName, PackageId = source.PackageId,
         };
+        copy.ProtobufItems.AddRange(source.ProtobufItems);
         copy.ReferenceIncludes.AddRange(source.ReferenceIncludes);
         copy.ReferenceNames.AddRange(source.ReferenceNames);
         copy.PackageReferences.AddRange(source.PackageReferences);

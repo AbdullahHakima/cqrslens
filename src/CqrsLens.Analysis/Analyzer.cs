@@ -404,7 +404,10 @@ public static class Analyzer {
                 LayerRuleOverrides = new Dictionary<string, CheckSeverity?>(src.LayerRuleOverrides, StringComparer.OrdinalIgnoreCase),
             };
             foreach (var p in src.Projects) {
-                var pc = new ProjectInfo { Name = p.Name, FilePath = p.FilePath, DirectoryPath = p.DirectoryPath, Layer = p.Layer, ImplicitUsings = p.ImplicitUsings, Sdk = p.Sdk, OutputType = p.OutputType };
+                var pc = new ProjectInfo { Name = p.Name, FilePath = p.FilePath, DirectoryPath = p.DirectoryPath, Layer = p.Layer, ImplicitUsings = p.ImplicitUsings, Sdk = p.Sdk, OutputType = p.OutputType,
+                    IsLegacyFormat = p.IsLegacyFormat, EnableDefaultCompileItems = p.EnableDefaultCompileItems, AssemblyName = p.AssemblyName, PackageId = p.PackageId };
+                pc.ProtobufItems.AddRange(p.ProtobufItems); pc.DefineConstants.AddRange(p.DefineConstants);
+                pc.CompileIncludes.AddRange(p.CompileIncludes); pc.CompileRemoves.AddRange(p.CompileRemoves);
                 pc.ReferenceIncludes.AddRange(p.ReferenceIncludes); pc.ReferenceNames.AddRange(p.ReferenceNames);
                 pc.PackageReferences.AddRange(p.PackageReferences); pc.ProjectUsings.AddRange(p.ProjectUsings);
                 pc.TargetFrameworks.AddRange(p.TargetFrameworks); pc.ConditionalReferences.AddRange(p.ConditionalReferences);

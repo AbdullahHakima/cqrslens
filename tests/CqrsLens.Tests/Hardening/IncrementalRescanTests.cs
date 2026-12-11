@@ -329,6 +329,7 @@ public sealed class IncrementalRescanTests
                 list.Add(element == typeof(string) ? "item-" + property.Name
                     : element == typeof(UsingDirective) ? new UsingDirective("U." + property.Name)
                     : element == typeof(ConditionalProjectReference) ? new ConditionalProjectReference("i", "c", "r")
+                    : element == typeof(ProtobufItem) ? new ProtobufItem("/p.proto", "Server")
                     : throw new InvalidOperationException($"Teach this test how to fill {property.Name} ({element.Name})."));
             }
             else if (type != typeof(string)) throw new InvalidOperationException($"Teach this test how to fill {property.Name} ({type.Name}).");
