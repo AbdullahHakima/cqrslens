@@ -28,9 +28,10 @@ public static class Analyzer {
             nameof(TextArchitectureScanner) => "text", nameof(RoslynArchitectureScanner) => "roslyn", var name => name,
         };
         var cacheKey = AnalysisWorkspaceCache.BuildKey(root, scannerName, options);
+        var overlays = SourceOverlays.Create(root, options.SourceOverlays);
         AnalysisResult? cachedHit = null;
         var preScanStats = AnalysisWorkspaceCache.IsDisabled ? null
-            : AnalysisWorkspaceCache.TryGet(cacheKey, root, options, stopwatch, totalAllocatedStart, out cachedHit);
+            : AnalysisWorkspaceCache.TryGet(cacheKey, root, overlays, options, stopwatch, totalAllocatedStart, out cachedHit);
         if (preScanStats is null && cachedHit is not null) return cachedHit;
         var priorParsed = preScanStats is null ? null : AnalysisWorkspaceCache.GetPriorParsed(root);
         var markerSet = options.Markers;
@@ -47,7 +48,7 @@ public static class Analyzer {
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
         var tryReuse = priorParsed is null || preScanStats is null ? null
             : AnalysisWorkspaceCache.CreateReuseLookup(priorParsed, preScanStats);
-        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options));
+        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options), overlays);
         var cleanUsings = preScanStats is null ? null : AnalysisWorkspaceCache.CaptureCleanUsings(workspace);
         ScanShapes(workspace, scanner, markerSet, options, result);
         phases.Record("Scan shapes");
@@ -118,7 +119,7 @@ public static class Analyzer {
         stopwatch.Stop();
         result.ElapsedMilliseconds = options.GeneratedAt is null ? stopwatch.ElapsedMilliseconds : 0;
         result.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: false) - totalAllocatedStart;
-        if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, preScanStats, result, workspace, cleanUsings);
+        if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, overlays, preScanStats, result, workspace, cleanUsings);
         return result;
     }
     private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result) {
@@ -221,9 +222,9 @@ public static class Analyzer {
             return sb.ToString();
         }
 
-        internal static StatEntry[]? TryGet(string key, string root, AnalysisOptions opts, Stopwatch sw, long allocStart, out AnalysisResult? hit) {
+        internal static StatEntry[]? TryGet(string key, string root, SourceOverlays overlays, AnalysisOptions opts, Stopwatch sw, long allocStart, out AnalysisResult? hit) {
             hit = null;
-            var currentStats = CaptureStats(root, out var nowTicks);
+            var currentStats = CaptureStats(root, overlays, out var nowTicks);
             CacheEntry? entry = null;
             lock (Gate) {
                 var idx = Entries.FindIndex(e => string.Equals(e.Key, key, StringComparison.Ordinal));
@@ -278,9 +279,9 @@ public static class Analyzer {
             };
         }
 
-        internal static void Store(string key, string root, StatEntry[] stats, AnalysisResult result, SourceWorkspace workspace,
+        internal static void Store(string key, string root, SourceOverlays overlays, StatEntry[] stats, AnalysisResult result, SourceWorkspace workspace,
             Dictionary<string, UsingDirective[]>? cleanUsings) {
-            var checkNow = CaptureStats(root, out var checkTicks);
+            var checkNow = CaptureStats(root, overlays, out var checkTicks);
             if (!StatsMatch(checkNow, stats, checkTicks)) return;
             var byPath = new Dictionary<string, StatEntry>(stats.Length, PathComparer.Ordinal);
             foreach (var s in stats) byPath[s.FullPath] = s;
@@ -306,7 +307,19 @@ public static class Analyzer {
             }
         }
 
-        private static StatEntry[] CaptureStats(string root, out long nowTicks) {
+        /// <summary>
+        /// The tracked inputs' identity. An overlaid file is identified by its buffer's hash alone (length -1, write time 0), so it
+        /// never matches its on-disk identity or an earlier, different buffer.
+        /// </summary>
+        private static StatEntry[] CaptureStats(string root, SourceOverlays overlays, out long nowTicks) {
+            var stats = CaptureDiskStats(root, out nowTicks);
+            if (overlays.Count == 0) return stats;
+            for (var i = 0; i < stats.Length; i++)
+                if (overlays.TryGet(stats[i].FullPath, out var overlay)) stats[i] = new StatEntry(stats[i].FullPath, -1, 0, overlay.Hash);
+            return stats;
+        }
+
+        private static StatEntry[] CaptureDiskStats(string root, out long nowTicks) {
             nowTicks = DateTime.UtcNow.Ticks;
             var cutoff = nowTicks;
             var list = new List<StatEntry>();

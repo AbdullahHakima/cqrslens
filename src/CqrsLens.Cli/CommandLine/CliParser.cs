@@ -88,6 +88,7 @@ public static class CliParser {
                     options.CqrsMapSplit = ParseCqrsMapSplit(reader.ReadValue("--cqrs-map-split", "a value: count, feature or unsplit"));
                     options.CqrsMapSplitSpecified = true;
                     break;
+                case "--overlays": options.OverlaysPath = reader.ReadValue("--overlays", "a JSON file, e.g. --overlays buffers.json"); break;
                 case "--ci-root": options.CiRoot = reader.ReadValue("--ci-root", "a value, e.g. --ci-root $GITHUB_WORKSPACE"); break;
                 case "--github-annotations": options.GitHubAnnotations = true; break;
                 case "--strict": options.Strict = true; break;
@@ -312,6 +313,7 @@ public static class CliParser {
                         "Extra CQRS handler roots for external wrappers, e.g. ICommandHandler,IQueryHandler."), ("--cqrs-map-split MODE",
                         "count (default), feature, or unsplit. Overrides the cqrsMapSplit config key."), ("--config FILE",
                         "Config file. Default: <path>/.cqrslens.json when present. Holds analysis, render, " + "watermark, markers, layers, and rules."),
+                    ("--overlays FILE", "JSON object of path -> text: unsaved editor buffers scanned instead of those .cs files on disk."),
                 }), ("Checks and CI", new[] {
                     ("--strict", "Exit 4 when architecture checks report an error and the scan is complete."),
                     ("--baseline FILE", "Compare checks with a baseline; --strict then fails only on new errors."),

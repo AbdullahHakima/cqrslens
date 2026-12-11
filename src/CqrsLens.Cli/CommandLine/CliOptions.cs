@@ -27,6 +27,12 @@ public sealed class CliOptions {
 
     /// <summary>Set by <c>--serve</c> for each run; never parsed from the command line. Flows into every scan's analysis options.</summary>
     public CancellationToken CancellationToken { get; set; }
+
+    /// <summary><c>--overlays FILE</c>: a JSON object of path → unsaved buffer text that replaces the file on disk for this scan.</summary>
+    public string? OverlaysPath { get; set; }
+
+    /// <summary>Unsaved buffers sent with a <c>--serve</c> run; never parsed from the command line. Takes precedence over <see cref="OverlaysPath"/>.</summary>
+    public IReadOnlyDictionary<string, string>? SourceOverlays { get; set; }
     public List<string> AllowedRoots { get; } = new(); public bool AllowExternalPaths { get; set; }
     public bool Profile { get; set; }
     public bool Hotspots { get; set; } public string? HotspotsSince { get; set; }

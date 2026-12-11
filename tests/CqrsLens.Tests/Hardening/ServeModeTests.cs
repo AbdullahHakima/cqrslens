@@ -53,7 +53,7 @@ public sealed class ServeModeTests
         public readonly List<string> Started = new();
         public readonly ManualResetEventSlim FirstStarted = new();
 
-        public int Execute(string[] args, TextWriter stdout, TextWriter stderr, CancellationToken token)
+        public int Execute(string[] args, IReadOnlyDictionary<string, string> overlays, TextWriter stdout, TextWriter stderr, CancellationToken token)
         {
             lock (Started) Started.Add(args[0]);
             FirstStarted.Set();
@@ -116,7 +116,7 @@ public sealed class ServeModeTests
     [InlineData("""[1,2]""", ServeSession.InvalidRequest)]
     public void BadRequests_GetJsonRpcErrors(string line, int code)
     {
-        using var server = new Harness((_, _, _, _) => throw new InvalidOperationException("must not run"));
+        using var server = new Harness((_, _, _, _, _) => throw new InvalidOperationException("must not run"));
         server.Requests.Send(line);
         Assert.Equal(code, server.Receive()["error"]!["code"]!.GetValue<int>());
     }
@@ -178,6 +178,56 @@ public sealed class ServeModeTests
         var warm = File.ReadAllText(warmPath);
         Assert.Contains("CancelOrderCommand", warm);
         Assert.Equal(File.ReadAllText(coldPath), warm);
+    }
+
+    [Fact]
+    public void Initialize_AdvertisesTheOverlaysCapability()
+    {
+        using var server = new Harness();
+        server.Send(new { jsonrpc = "2.0", id = 1, method = "initialize" });
+        var result = server.Receive()["result"]!;
+        Assert.Equal(1, result["protocol"]!.GetValue<int>());
+        Assert.True(result["capabilities"]!["overlays"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Run_PassesOverlaysToTheExecutor_AndRejectsMalformedOnes()
+    {
+        IReadOnlyDictionary<string, string>? seen = null;
+        using var server = new Harness((_, overlays, _, _, _) => { seen = overlays; return 0; });
+        server.Send(new { jsonrpc = "2.0", id = 1, method = "run", @params = new { args = new[] { "." }, overlays = new Dictionary<string, string> { ["/r/A.cs"] = "class A {}" } } });
+        Assert.Equal(0, server.Receive()["result"]!["exitCode"]!.GetValue<int>());
+        Assert.Equal("class A {}", Assert.Single(seen!).Value);
+
+        server.Send(Run(2, "."));
+        server.Receive();
+        Assert.Empty(seen!);
+
+        server.Send(new { jsonrpc = "2.0", id = 3, method = "run", @params = new { args = new[] { "." }, overlays = new { a = 1 } } });
+        Assert.Equal(-32602, server.Receive()["error"]!["code"]!.GetValue<int>());
+        server.Send(new { jsonrpc = "2.0", id = 4, method = "run", @params = new { args = new[] { "." }, overlays = new[] { "x" } } });
+        Assert.Equal(-32602, server.Receive()["error"]!["code"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void RealRuns_ScanAnUnsavedBuffer_ThenTheDiskAgainOnceItIsDropped()
+    {
+        using var fixture = new HardeningFixture("serve-overlay").Project("App").File("App/PlaceOrder.cs", """
+            namespace App;
+            public sealed record PlaceOrderCommand(int Id) : IRequest<int>;
+            """);
+        var output = Path.Combine(fixture.Root, "r.json");
+        var args = new[] { fixture.Root, "--format", "json", "-o", output, "--no-banner", "--generated-at", "2026-12-11T00:00:00Z" };
+        var buffer = "namespace App;\npublic sealed record PlaceOrderCommand(int Id) : IRequest<int>;\npublic sealed record DraftOrderCommand(int Id) : IRequest<int>;\n";
+        using var server = new Harness();
+
+        server.Send(new { jsonrpc = "2.0", id = 1, method = "run", @params = new { args, overlays = new Dictionary<string, string> { [Path.Combine(fixture.Root, "App", "PlaceOrder.cs")] = buffer } } });
+        Assert.Equal(0, server.Receive()["result"]!["exitCode"]!.GetValue<int>());
+        Assert.Contains("DraftOrderCommand", File.ReadAllText(output));
+
+        server.Send(Run(2, args));
+        Assert.Equal(0, server.Receive()["result"]!["exitCode"]!.GetValue<int>());
+        Assert.DoesNotContain("DraftOrderCommand", File.ReadAllText(output));
     }
 
     [Fact]

@@ -12,11 +12,19 @@ public static class CliRunner {
     public static int Run(string[] args, TextWriter? stdout = null, TextWriter? stderr = null) => Run(args, stdout, stderr, CancellationToken.None);
 
     /// <summary>Runs one command. A cancelled <paramref name="cancellationToken"/> surfaces as <see cref="OperationCanceledException"/>.</summary>
-    public static int Run(string[] args, TextWriter? stdout, TextWriter? stderr, CancellationToken cancellationToken) {
+    public static int Run(string[] args, TextWriter? stdout, TextWriter? stderr, CancellationToken cancellationToken) =>
+        Run(args, stdout, stderr, null, cancellationToken);
+
+    /// <summary>Runs one command with unsaved editor buffers (path → text) overlaid on disk, as a <c>--serve</c> run does.</summary>
+    internal static int Run(string[] args, TextWriter? stdout, TextWriter? stderr, IReadOnlyDictionary<string, string>? overlays,
+        CancellationToken cancellationToken) {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
         var command = CliParser.Parse(args);
-        if (command.Options is not null) command.Options.CancellationToken = cancellationToken;
+        if (command.Options is not null) {
+            command.Options.CancellationToken = cancellationToken;
+            if (overlays is { Count: > 0 }) command.Options.SourceOverlays = overlays;
+        }
         switch (command.Kind) {
             case CliCommandKind.Help:
                 UsageWriter.Write(stdout, command.Options);
@@ -264,8 +272,11 @@ public static class CliRunner {
 
         /// <summary>Cancels the scan; set by <c>--serve</c>, none for a one-shot run.</summary>
         public CancellationToken CancellationToken { get; init; }
+
+        /// <summary>Unsaved editor buffers (<c>--overlays</c> or a <c>--serve</c> run's <c>overlays</c>).</summary>
+        public IReadOnlyDictionary<string, string> SourceOverlays { get; init; } = SourceOverlayFile.Empty;
         public AnalysisOptions CreateAnalysisOptions(Action<ScanProgress>? progress = null) => new() {
-            ProjectScope = ProjectScope, CancellationToken = CancellationToken,
+            ProjectScope = ProjectScope, CancellationToken = CancellationToken, SourceOverlays = SourceOverlays,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,
             RuleSeverities = Settings.RuleSeverities, ArchitectureRules = Settings.ArchitectureRules, MetricThresholds = Settings.MetricThresholds,

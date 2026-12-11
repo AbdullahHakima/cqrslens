@@ -27,7 +27,8 @@ internal sealed class SourceWorkspace {
     public IEnumerable<ParsedSourceFile> SuccessfullyParsed => ParsedFiles.Where(f => f.Scan is not null && f.Mask is not null);
     internal static SourceWorkspace Build(string root, SourcePathFilter pathFilter, AnalysisResult result,
         Action<ScanProgress>? progress, Analyzer.PhaseRecorder phases,
-        Func<string, string?, string, ParsedSourceFile?>? tryReuse = null, Func<string, bool>? projectScopeFilter = null) {
+        Func<string, string?, string, ParsedSourceFile?>? tryReuse = null, Func<string, bool>? projectScopeFilter = null, SourceOverlays? overlays = null) {
+        overlays ??= SourceOverlays.None;
         progress?.Invoke(new ScanProgress("Reading source files", 1, 4, $"{result.Projects.Count} project(s)"));
         var files = CsprojParser.FindSourceFiles(root).Where(file => pathFilter.IsIncluded(
                 Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/')) &&
@@ -64,7 +65,7 @@ internal sealed class SourceWorkspace {
                     reusedSlots[i] = cached;
                     return;
                 }
-                var code = ReadFileTextFast(path);
+                var code = overlays.TryGet(path, out var overlay) ? overlay.Content : ReadFileTextFast(path);
                 // Files outside every project keep their directives: their build symbols are unknown.
                 if (project is not null && symbolsByProject.TryGetValue(project, out var symbols)) code = ConditionalCompilation.Apply(code, symbols.IsDefined);
                 readFiles[i] = new SourceFile(path, code, project);

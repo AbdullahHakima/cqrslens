@@ -10,7 +10,7 @@ cqrslens <path-to-solution-folder | solution.sln | solution.slnx | filter.slnf |
 # Architecture report & CI checks
 cqrslens <path-to-solution-folder> [-o OUTPUT] [--format md|html|json|agent] [--render mermaid|interactive|svg] \
   [--view full|overview] [--focus NAME] [--exclude-tests] [--cqrs-map-split count|feature|unsplit] \
-  [--slice FILTER] [--export-svg DIR] [--export-mermaid DIR] [--config FILE] \
+  [--slice FILTER] [--export-svg DIR] [--export-mermaid DIR] [--config FILE] [--overlays FILE] \
   [--baseline FILE] [--write-baseline FILE] [--diff PATH_OR_JSON] [--diff-output FILE] \
   [--sarif FILE] [--summary FILE] [--github-annotations] [--ci-root DIR] \
   [--analysis text|roslyn] [--generated-at ISO8601] \
@@ -76,6 +76,7 @@ cqrslens --serve
 | `--markers LIST` | Extra CQRS request root interfaces, e.g. `ICommand,IQuery,IMessage`. |
 | `--handler-markers LIST` | Extra CQRS handler wrapper roots for external packages, e.g. `ICommandHandler,IQueryHandler`. |
 | `--config FILE` | Explicit JSON config file (defaults to `<path>/.cqrslens.json` when present). See [Configuration](configuration.md). |
+| `--overlays FILE` | JSON object of path → text. Each existing `.cs` file under the scan root that is listed is scanned with that text instead of its disk content (unsaved editor buffers). Other entries are ignored. See [design/unsaved-buffers.md](design/unsaved-buffers.md). |
 
 ### Checks, CI & Diffing
 
