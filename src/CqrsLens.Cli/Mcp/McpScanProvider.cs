@@ -39,6 +39,7 @@ internal static class McpScanProvider {
             Markers = markers, HandlerMarkers = handlerMarkers, Include = settings.Include, Exclude = settings.Exclude,
             LayerOverrides = settings.LayerOverrides, RuleSeverities = settings.RuleSeverities,
             ArchitectureRules = settings.ArchitectureRules, MetricThresholds = settings.MetricThresholds, ProjectScope = projectScope,
+            CancellationToken = McpRequestCancellation.Current,
         };
         return (mode, analysisOptions);
     }
