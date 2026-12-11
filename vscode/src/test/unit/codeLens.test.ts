@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { planHandlerLenses } from '../../model/codeLens';
+import { planComponentLenses, planHandlerLenses } from '../../model/codeLens';
 import { parseHotspots } from '../../model/hotspots';
 import { parseReport } from '../../model/report';
 import { fixture, minimalReport } from './fixtures';
@@ -75,3 +75,32 @@ describe('parseHotspots', () => {
     assert.equal(parseHotspots('{"schemaVersion":1}'), undefined);
   });
 });
+
+describe('planComponentLenses', () => {
+  const report = parseReport(fixture('jt-clean.report.json'));
+
+  it('adds a lens with kind and metrics for each located component', () => {
+    const lenses = planComponentLenses(report);
+    assert.equal(lenses.length, report.components.filter((c) => c.location).length);
+    const context = lenses.find((l) => l.handlerFullName.endsWith('.ApplicationDbContext'));
+    assert.ok(context);
+    assert.equal(context.title, 'DbContext · 11 lines · 1 dependency · fan-out 4 · CC 1');
+    assert.equal(context.requestFullName, undefined);
+    assert.match(context.tooltip, /^Noctua: CleanArchitecture\.Infrastructure\.Data\.ApplicationDbContext/);
+  });
+
+  it('shows the Roslyn framework fan-out next to the source fan-out', () => {
+    const loc = { file: 'Order.cs', line: 3, column: 14 };
+    const r = parseReport(
+      minimalReport({
+        componentMetrics: [
+          { name: 'Order', fullName: 'N.Order', kind: 'aggregateRoot', location: loc,
+            metrics: { lines: 11, constructorDependencies: 2, fanOut: 2, cyclomaticComplexity: 3, mostComplexMember: 'AddLine', frameworkFanOut: 2 } },
+          { name: 'Future', fullName: 'N.Future', kind: 'saga', location: loc, metrics: { lines: 1 } },
+        ],
+      }),
+    );
+    assert.deepEqual(planComponentLenses(r).map((l) => l.title), ['Aggregate root · 11 lines · 2 dependencies · fan-out 2 (+2 framework) · CC 3']);
+  });
+});
+

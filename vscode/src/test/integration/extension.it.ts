@@ -118,6 +118,20 @@ describe('Noctua extension in VS Code', function () {
     );
   });
 
+  it('shows a CodeLens with kind and metrics on a DbContext, service or entity', async () => {
+    assert.equal(api.state.kind, 'ready');
+    if (api.state.kind !== 'ready') return;
+    const result = api.state.result;
+    const component = result.report.components.find((c) => c.location);
+    assert.ok(component?.location, 'the scan measured no components');
+    const uri = vscode.Uri.file(path.resolve(result.locationRoot, ...component.location.file.split('/')));
+    await vscode.window.showTextDocument(uri);
+    const lenses = await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', uri);
+    const lens = lenses.find((l) => l.range.start.line === component.location!.line - 1 && (l.command?.title ?? '').includes(`${component.metrics.lines} lines`));
+    assert.ok(lens, `no component lens in [${lenses.map((l) => l.command?.title ?? '').join(' / ')}]`);
+    assert.match(lens.command?.title ?? '', /^(DbContext|Controller|Endpoint class|Aggregate root|Entity|Service) · /);
+  });
+
   it('opens the slice trace and impact reports as Markdown previews', async () => {
     assert.equal(api.state.kind, 'ready');
     if (api.state.kind !== 'ready') return;

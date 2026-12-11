@@ -19,6 +19,18 @@ describe('parseReport', () => {
     const handler = report.handlers.find((h) => h.name === 'CreateTodoItemCommandHandler');
     assert.equal(handler?.metrics?.lines, 20);
     assert.equal(handler?.metrics?.fanOut, 4);
+    assert.equal(handler?.metrics?.frameworkFanOut, undefined);
+    assert.deepEqual(
+      report.components.map((c) => c.kind).sort(),
+      ['dbContext', 'endpoint', 'endpoint', 'endpoint', 'endpoint', 'entity', 'entity', 'service', 'service'],
+    );
+    const todoItem = report.components.find((c) => c.name === 'TodoItem');
+    assert.equal(todoItem?.metrics.cyclomaticComplexity, 3);
+    assert.equal(todoItem?.project, 'Domain');
+  });
+
+  it('reads a report without componentMetrics (CLI before 0.2) as having no components', () => {
+    assert.deepEqual(parseReport(minimalReport()).components, []);
   });
 
   it('rejects text that is not JSON', () => {

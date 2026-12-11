@@ -636,3 +636,8 @@ Approved by the owner on 11 December 2026. Same rules as before.
   group's limits marked), also for systems without CQRS; MCP `get_system_overview` gains "Most Complex Components" (top 10, respecting
   its `service` focus); handler and component tables show `5 (+7 framework)` for fan-out in Roslyn mode. `check_architecture`, baselines
   and `--strict` pick up the `Component*` findings like any check. Tests cover each surface, the no-CQRS layout and the Roslyn fan-out cell.
+- VS Code: the report model reads `componentMetrics[]` (unknown kinds from a newer CLI are skipped; a CLI without the section gives no
+  components) and `frameworkFanOut`; a component CodeLens shows `Aggregate root · 11 lines · 2 dependencies · fan-out 2 · CC 3`, and
+  handler and component lenses add `(+N framework)` in Roslyn mode. The jt-clean fixture gained only the `componentMetrics` section.
+  Tests: 67 unit tests (component lenses, framework fan-out text, old-CLI reports) and an integration test that a component lens is shown
+  on its declaration line (11 integration tests pass on SampleShop).
