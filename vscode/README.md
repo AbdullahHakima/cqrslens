@@ -25,8 +25,10 @@ The `cqrslens` CLI: `dotnet tool install -g CqrsLens`. If it is not on PATH, set
 | `noctua.serverMode` | `auto` | `auto` keeps one `cqrslens --serve` process so rescans reuse its cache (falls back to one process per run if the CLI has no `--serve`); `off` starts a process per run. |
 | `noctua.rescanOnSave` | `true` | After a first scan, rescan when a scanned input under the scanned root is saved. |
 | `noctua.rescanOnSaveDelayMs` | `600` | Debounce for save-triggered rescans. |
+| `noctua.rescanOnChange` | `true` | After a first scan, rescan while you edit a `.cs` file under the scanned root, without saving. |
+| `noctua.rescanOnChangeDelayMs` | `1500` | Debounce for edit-triggered rescans. |
 
-Scans start on demand. After that, saving a scanned file (`.cs`, `.csproj`, `.props`, `.targets`, solution files, `.cqrslens.json`) rescans, debounced; a save during a scan restarts it. Only saved files are scanned, not unsaved editor changes. Rescans are warm through `cqrslens --serve` (see [serve-mode.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/serve-mode.md)). The design is in [docs/design/vscode-extension.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/vscode-extension.md).
+Scans start on demand. After that, saving a scanned file (`.cs`, `.csproj`, `.props`, `.targets`, solution files, `.cqrslens.json`) rescans, debounced; a save during a scan restarts it. Scans see unsaved `.cs` editor buffers: each scan overlays the dirty buffers on the files on disk (through `--serve`, or a temporary `--overlays` file one-shot), and typing rescans after a pause; reverting or closing a buffer without saving rescans from disk. Unsaved `.razor`, `.cshtml` and project files are not overlaid, and a CLI older than 0.3.0 scans the saved files ([unsaved-buffers.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/unsaved-buffers.md)). Rescans are warm through `cqrslens --serve` (see [serve-mode.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/serve-mode.md)). The design is in [docs/design/vscode-extension.md](https://github.com/AbdullahHakima/cqrslens/blob/main/docs/design/vscode-extension.md).
 
 ## Development
 

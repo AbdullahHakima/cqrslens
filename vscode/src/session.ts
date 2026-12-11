@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hotspotArgs, scanArgs, type ScanSettings } from './cli/args';
+import type { SourceOverlays } from './cli/overlays';
 import type { CliResult, RunOptions } from './cli/runner';
 import { locationRootFor } from './cli/target';
 import { parseHotspots, type HotspotSummary } from './model/hotspots';
@@ -34,6 +35,8 @@ export interface ScanRequest {
   readonly timeoutMs: number;
   readonly signal: AbortSignal;
   readonly log: (line: string) => void;
+  /** Unsaved buffers, sent with both runs so the hotspot run's scan is the same (cached) scan. */
+  readonly overlays?: SourceOverlays | undefined;
 }
 
 /** Runs the scan and then hotspots (optional; failures there only drop the hotspot decoration). */
@@ -48,11 +51,13 @@ export async function runScan(request: ScanRequest): Promise<ScanResult> {
     request.log(`$ ${request.display} ${hArgs.join(' ')}`);
     // The scan is sent first: through --serve the two runs queue in this order, so the hotspot run's own scan is a cache hit.
     // Hotspots are decoration, so their failure is logged and never fails the scan.
-    const scanRun = request.run(args, { signal: request.signal, timeoutMs: request.timeoutMs });
+    const overlayCount = request.overlays === undefined ? 0 : Object.keys(request.overlays).length;
+    if (overlayCount > 0) request.log(`  with ${overlayCount} unsaved buffer(s): ${Object.keys(request.overlays ?? {}).join(', ')}`);
+    const scanRun = request.run(args, { signal: request.signal, timeoutMs: request.timeoutMs, overlays: request.overlays });
     const hotspotAbort = new AbortController();
     const forwardAbort = (): void => hotspotAbort.abort();
     request.signal.addEventListener('abort', forwardAbort);
-    const hotspotRun = request.run(hArgs, { signal: hotspotAbort.signal, timeoutMs: request.timeoutMs }).then(
+    const hotspotRun = request.run(hArgs, { signal: hotspotAbort.signal, timeoutMs: request.timeoutMs, overlays: request.overlays }).then(
       (result): HotspotSummary | undefined => {
         const parsed = parseHotspots(result.stdout);
         if (parsed === undefined) request.log('Hotspot output was not recognised; CodeLens shows no hotspot rank.');

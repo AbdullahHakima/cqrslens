@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { CliNotFoundError, type CliCommand } from './args';
+import { hasOverlays } from './overlays';
 import { CliCancelledError, CliFailedError, CliTimeoutError, type CliResult, type RunOptions } from './runner';
 
 /** The CLI does not support `--serve` (an older version), so the caller should use one-shot runs. */
@@ -39,12 +40,18 @@ export class ServeClient {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private stderrTail = '';
+  private overlaysCapability = false;
 
   constructor(
     private readonly cli: CliCommand,
     private readonly log: (line: string) => void = () => undefined,
     private readonly cancelGraceMs: number = CancelGraceMs,
   ) {}
+
+  /** Whether the running server accepts `run` overlays (`initialize` capability `overlays`); known after the first run. */
+  get supportsOverlays(): boolean {
+    return this.overlaysCapability;
+  }
 
   get running(): boolean {
     return this.child !== undefined;
@@ -54,7 +61,9 @@ export class ServeClient {
     if (options.signal?.aborted) throw new CliCancelledError();
     await this.start();
     const id = this.nextId++;
-    const response = this.request(id, 'run', { args });
+    // A server without the capability would ignore the field, so callers check supportsOverlays first (cli/backend.ts).
+    const overlays = this.overlaysCapability && hasOverlays(options.overlays) ? options.overlays : undefined;
+    const response = this.request(id, 'run', overlays === undefined ? { args } : { args, overlays });
     let timer: NodeJS.Timeout | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     let stopReason: 'cancel' | 'timeout' | undefined;
@@ -143,6 +152,7 @@ export class ServeClient {
             return;
           }
           initialized = true;
+          this.overlaysCapability = (result as { capabilities?: { overlays?: unknown } }).capabilities?.overlays === true;
           this.log(`cqrslens --serve started (pid ${child.pid ?? '?'}).`);
           resolve();
         })

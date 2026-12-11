@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { CliNotFoundError, describeExitCode, type CliCommand } from './args';
+import type { SourceOverlays } from './overlays';
 
 export interface CliResult {
   readonly exitCode: number;
@@ -39,6 +40,8 @@ export interface RunOptions {
   /** Exit codes treated as success. Default: 0 only. */
   readonly okExitCodes?: readonly number[];
   readonly env?: NodeJS.ProcessEnv;
+  /** Unsaved editor buffers to scan instead of the disk files. Sent with a `--serve` run, or as `--overlays FILE` one-shot (cli/backend.ts). */
+  readonly overlays?: SourceOverlays | undefined;
 }
 
 const MaxCapture = 4 * 1024 * 1024;

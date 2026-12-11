@@ -207,6 +207,57 @@ describe('Noctua extension in VS Code', function () {
     }
   });
 
+  it('scans unsaved edits as you type, one-shot too, and falls back to the disk after a revert', async () => {
+    assert.equal((await api.scan()).kind, 'ready');
+    if (api.state.kind !== 'ready') return;
+    const result = api.state.result;
+    const anchor = result.report.requests.find((r) => r.location)?.location;
+    assert.ok(anchor);
+    const probe = path.join(result.locationRoot, path.dirname(anchor.file), 'NoctuaDirtyProbe.cs');
+    writeFileSync(probe, 'namespace NoctuaProbe;\n');
+    const config = vscode.workspace.getConfiguration('noctua');
+    await config.update('rescanOnChangeDelayMs', 200, vscode.ConfigurationTarget.Global);
+    const sees = (): boolean => api.state.kind === 'ready' && api.state.result.report.requests.some((r) => r.name === 'NoctuaDirtyProbeQuery');
+    const waitForRescan = async (before: number, why: string): Promise<void> => {
+      for (let i = 0; i < 300 && (api.scanCount === before || api.state.kind === 'scanning'); i++) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(api.scanCount > before, why);
+      // A newer change may restart the scan; wait for the last one to settle.
+      for (let i = 0; i < 300 && api.state.kind === 'scanning'; i++) await new Promise((r) => setTimeout(r, 100));
+    };
+    try {
+      const document = await vscode.workspace.openTextDocument(probe);
+      await vscode.window.showTextDocument(document);
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(document.uri, new vscode.Position(1, 0), 'public sealed record NoctuaDirtyProbeQuery : MediatR.IRequest<int>;\n');
+      let before = api.scanCount;
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      assert.ok(document.isDirty);
+      await waitForRescan(before, 'no rescan after an unsaved edit');
+      assert.ok(sees(), 'the rescan did not see the unsaved buffer');
+      assert.equal(api.lastRunVia, 'serve');
+
+      await config.update('serverMode', 'off', vscode.ConfigurationTarget.Global);
+      try {
+        assert.equal((await api.scan()).kind, 'ready');
+        assert.equal(api.lastRunVia, 'one-shot');
+        assert.ok(sees(), 'the one-shot scan did not see the unsaved buffer');
+      } finally {
+        await config.update('serverMode', undefined, vscode.ConfigurationTarget.Global);
+      }
+
+      before = api.scanCount;
+      await vscode.commands.executeCommand('workbench.action.files.revert');
+      assert.ok(!document.isDirty);
+      await waitForRescan(before, 'no rescan after a revert');
+      assert.ok(!sees(), 'the reverted buffer is still scanned');
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    } finally {
+      await config.update('rescanOnChangeDelayMs', undefined, vscode.ConfigurationTarget.Global);
+      rmSync(probe, { force: true });
+      await api.scan();
+    }
+  });
+
   it('cancels a running scan from the cancel command', async () => {
     const running = api.scan();
     await vscode.commands.executeCommand('noctua.cancelScan');
