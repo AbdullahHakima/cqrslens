@@ -129,7 +129,7 @@ public sealed class FailurePathExtensionTests
                   {
                       var line = new OrderLine();
                       line.AddUnits(units);   // level 2
-                      line.Check();           // `Check` is declared twice: not followed
+                      line.Check();           // declared twice, but `line` is an OrderLine (P6.3)
                       _lines.Add(line);
                   }
                   public void Cancel() { if (_lines.Count == 0) throw new EmptyOrderException(); }
@@ -176,7 +176,12 @@ public sealed class FailurePathExtensionTests
 
         var result = Analyzer.Analyze(fx.Root, mode);
 
-        Assert.Equal([("InvalidUnitsException", "exception", "domain", "OrderLine.AddUnits", 500, "unmapped")], Paths(result, "AddLineCommand"));
+        Assert.Equal(
+            [
+                ("InvalidUnitsException", "exception", "domain", "OrderLine.AddUnits", 500, "unmapped"),
+                ("AmbiguousException", "exception", "domain", "OrderLine.Check", 500, "unmapped"),
+            ],
+            Paths(result, "AddLineCommand"));
         // Handler → service → domain.
         Assert.Equal([("EmptyOrderException", "exception", "domain", "Order.Cancel", 500, "unmapped")], Paths(result, "CancelOrderCommand"));
     }
