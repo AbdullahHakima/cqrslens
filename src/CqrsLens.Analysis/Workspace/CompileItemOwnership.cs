@@ -29,19 +29,19 @@ internal sealed class CompileItemOwnership {
 
     /// <summary>Returns false when the file is not compiled by any project (it sits in a legacy project that does not list it).</summary>
     public bool TryResolve(string file, out ProjectInfo? owner) {
-        owner = ProjectLocator.FindOwningProject(_projects, file);
+        owner = ProjectLocator.FindByFolder(_projects, file);
         if (_withItems.Count == 0) return true;
         var normalized = GlobPattern.Normalize(Path.GetFullPath(file));
         if (owner is { } explicitOwner && CompilesOnlyListedItems(explicitOwner)) {
             if (Lists(explicitOwner, normalized)) return true;
-            owner = FirstLinking(normalized);
+            owner = FirstLinkingNormalized(normalized);
             return owner is not null;
         }
         if (owner is { } directoryOwner && Removes(directoryOwner, normalized) && !Lists(directoryOwner, normalized)) {
-            owner = FirstLinking(normalized);
+            owner = FirstLinkingNormalized(normalized);
             return owner is not null;
         }
-        owner ??= FirstLinking(normalized);
+        owner ??= FirstLinkingNormalized(normalized);
         return true;
     }
 
@@ -73,7 +73,14 @@ internal sealed class CompileItemOwnership {
         return false;
     }
 
-    private ProjectInfo? FirstLinking(string normalized) {
+    /// <summary>The first project (by name) whose compile items list the file, for a file no project folder contains.</summary>
+    internal ProjectInfo? FirstLinking(string file) {
+        try {
+            return FirstLinkingNormalized(GlobPattern.Normalize(Path.GetFullPath(file)));
+        } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    private ProjectInfo? FirstLinkingNormalized(string normalized) {
         foreach (var (p, includes, _) in _withItems)
             if (includes.Matches(normalized)) return p;
         return null;
