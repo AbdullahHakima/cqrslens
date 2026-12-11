@@ -97,23 +97,35 @@ internal sealed partial class DomainCallResolver {
         var code = file.Code;
         if (CreatedType(code, mask, dotIndex) is { } created) return ClassChain(created, TypeScope.Of(owner));
         var receiver = ReceiverTypeMapBuilder.GetReceiverIdentifier(code, dotIndex);
-        if (receiver is null) return null;
-        var start = ReceiverStart(code, dotIndex);
-        // `a.b.Name(...)` and `x().Name(...)`: only `this.field` is a chain whose receiver type is known.
-        var before = start - 1;
-        while (before >= 0 && char.IsWhiteSpace(code[before])) before--;
-        if (before >= 0 && code[before] == '.' && !PrecededByThis(code, before)) return null;
         var scope = TypeScope.Of(owner);
         var (s0, s1) = SystemMessagingScanner.FindLocalScopeBounds(code, mask, owner, dotIndex);
         var members = SystemEntrypointDiscovery.Context.GetClassMemberMap(owner, code, mask, fileClasses as List<CSharpScanner.ClassDecl> ?? fileClasses.ToList());
         var map = SystemMessagingScanner.BuildScopeVariableMap(code, mask, s0, s1, members);
+        var ctx = new ExprContext(owner, code, mask, s0, s1, map, scope, 0);
         string? typeName;
-        if (map.TryGetValue(receiver, out var declared) && declared.Length > 0) {
+        if (receiver is null) {
+            // `M(...).Name(...)`, `(await x.M()).Name(...)`: a computed receiver.
+            if (ChainedReceiverType(ctx, dotIndex) is not { } computed) return null;
+            (typeName, scope) = computed;
+            return ClassChain(typeName, scope);
+        }
+        var start = ReceiverStart(code, dotIndex);
+        // `a.b.Name(...)`: the chain is typed step by step (P7.3); `this.field` is the plain field.
+        var before = start - 1;
+        while (before >= 0 && char.IsWhiteSpace(code[before])) before--;
+        if (before >= 0 && code[before] == '.' && !PrecededByThis(code, before)) {
+            if (ChainedReceiverType(ctx, dotIndex) is not { } chained) return null;
+            (typeName, scope) = chained;
+            return ClassChain(typeName, scope);
+        }
+        if (receiver == "this") {
+            typeName = OwnerTypeName(owner); // `this.CheckRule(...)`: the owner and its base classes (P7.5, modmono)
+        } else if (map.TryGetValue(receiver, out var declared) && declared.Length > 0) {
             typeName = declared;
         } else if (VarFromCall(code, mask, s0, s1, receiver, map, scope) is { } inferred) {
             (typeName, scope) = inferred;
-        } else if (char.IsUpper(receiver[0])) {
-            typeName = receiver; // a static call on a type name
+        } else if (LocalType(ctx, receiver) is { } local) {
+            (typeName, scope) = local; // var x = expr, foreach, patterns, out var; a capitalised name is a static call on a type
         } else {
             return null;
         }
