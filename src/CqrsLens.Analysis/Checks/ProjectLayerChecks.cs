@@ -149,5 +149,26 @@ internal static class ProjectLayerChecks {
             path.Clear(); blocked.Clear(); blockedMap.Clear();
             Circuit(scc[startIndex], scc[startIndex], startIndex);
         }
+        // Every nontrivial SCC is cyclic. Bound enumeration, but never discard the only
+        // evidence. One breadth-first traversal recovers a real cycle through the first vertex.
+        if (sccCycles == 0 && scc.Count > 1 && maxCyclesPerScc > 0) {
+            var start = scc[0];
+            var parents = new Dictionary<string, string>(comparer) { [start] = start };
+            var queue = new Queue<string>();
+            queue.Enqueue(start);
+            while (queue.TryDequeue(out var node)) {
+                foreach (var next in adjacency[node]) {
+                    if (!rank.ContainsKey(next)) continue;
+                    if (comparer.Equals(next, start)) {
+                        var ring = new List<string> { node };
+                        while (!comparer.Equals(ring[^1], start)) ring.Add(parents[ring[^1]]);
+                        ring.Reverse();
+                        onCycle(ring);
+                        return;
+                    }
+                    if (parents.TryAdd(next, node)) queue.Enqueue(next);
+                }
+            }
+        }
     }
 }

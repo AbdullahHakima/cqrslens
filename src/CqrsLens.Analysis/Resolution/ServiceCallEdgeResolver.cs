@@ -59,6 +59,11 @@ internal static partial class ServiceCallEdgeResolver {
         ReceiverTypeMapBuilder.ExtractParameters(decl, parsed.File.Code, parsed.Mask, parsed.Scan.Classes, members);
         if (members.Count == 0) return;
         var ctorTypes = members.Select(m => WsRegex().Replace(m.Type, "")).ToHashSet(StringComparer.Ordinal);
+        foreach (var type in ctorTypes.OrderBy(t => t, StringComparer.Ordinal)) {
+            if (!TryResolveTarget(type, decl, hierarchy, resBySig, openById, contexts, out var via, out var to) || to == decl.FullName) continue;
+            result.ConstructorEdges.Add((decl.FullName, via, to, parsed.File.ProjectName,
+                SourceLocation.Create(parsed.File.Path, result.RootPath, parsed.File.Code, decl.NameIndex)));
+        }
         ReceiverTypeMapBuilder.CollectClassLevelDeclarations(decl, parsed.File.Code, parsed.Mask, parsed.Scan.Classes, members);
         foreach (var p in decl.Properties) {
             var nt = WsRegex().Replace(p.Type, "");

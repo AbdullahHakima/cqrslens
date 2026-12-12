@@ -25,19 +25,24 @@ public class VersionTests
     }
 
     [Fact]
-    public void ActionAndReadme_PinTheCurrentVersionAndExposeAllInputs()
+    public void ActionAndReadme_DefaultToTheSameRevisionAndExposeModelingInputs()
     {
         var root = FindRepositoryRoot();
         var action = File.ReadAllText(Path.Combine(root, "action.yml"));
         var readme = File.ReadAllText(Path.Combine(root, "README.md"));
 
-        Assert.Contains($"default: '{ToolInfo.Version}'", action);
+        Assert.Contains("default: 'source'", action);
+        Assert.Contains("dotnet pack src/CqrsLens.Cli/CqrsLens.Cli.csproj", action);
+        Assert.Contains("cd \"$GITHUB_ACTION_PATH\"", action);
+        Assert.Contains("--slice-design", action);
+        Assert.Contains("--tdd-check", action);
         Assert.Contains("analysis:", action);
         Assert.Contains("--analysis \"$CQRSLENS_ANALYSIS\"", action);
         Assert.Contains("markers:", action);
         Assert.Contains("if: always()", action);
-        Assert.Contains($"AbdullahHakima/cqrslens@v{ToolInfo.Version}", readme);
-        Assert.Contains($"version: '{ToolInfo.Version}'", readme);
+        Assert.Contains("AbdullahHakima/cqrslens@main", readme);
+        Assert.Contains("version: 'source'", readme);
+        Assert.Contains("dotnet build src/CqrsLens.Cli", readme);
     }
 
     private static string FindRepositoryRoot()

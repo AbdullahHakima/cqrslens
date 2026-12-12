@@ -28,10 +28,13 @@ public static class TddCycleEvaluator {
         int matchingSkippedCount = 0;
         var hasOtherOutcomes = runtimeResults is not null && runtimeResults.Total > runtimeResults.Passed + runtimeResults.Failed + runtimeResults.Skipped;
         if (runtimeResults is not null) {
+            var identities = TestProjectDiscovery.TestIdentities(result);
+            var sliceMethods = discoveredTests.Where(t => t.MethodName != "<dispatch>")
+                .Select(t => $"{t.ClassName}.{t.MethodName}").ToHashSet(StringComparer.Ordinal);
             HashSet<string> seenPassed = new(StringComparer.Ordinal), seenFailed = new(StringComparer.Ordinal), seenSkipped = new(StringComparer.Ordinal);
             foreach (var unit in runtimeResults.Results) {
                 if (unit.Outcome == "other") hasOtherOutcomes = true;
-                if (!MatchesSlice(unit, discoveredTests, targetSimpleNames)) continue;
+                if (!MatchesSlice(unit, identities, sliceMethods, targetSimpleNames)) continue;
                 if (unit.Outcome == "passed" && seenPassed.Add(unit.TestName)) matchingPassed.Add(unit.TestName);
                 else if (unit.Outcome == "failed" && seenFailed.Add(unit.TestName)) matchingFailed.Add(unit.TestName);
                 else if (unit.Outcome == "skipped" && seenSkipped.Add(unit.TestName)) matchingSkippedCount++;
@@ -130,19 +133,15 @@ public static class TddCycleEvaluator {
         }
         return names;
     }
-    private static bool MatchesSlice(TrxUnitTestResult unit, IReadOnlyList<TestMethodReference> discoveredTests, HashSet<string> targetSimpleNames) {
+    private static bool MatchesSlice(TrxUnitTestResult unit, IReadOnlyDictionary<string, string?> identities,
+        HashSet<string> sliceMethods, HashSet<string> targetSimpleNames) {
         var raw = unit.TestName.Trim();
         var paren = raw.IndexOf('(');
-        var baseName = paren > 0 ? raw[..paren].TrimEnd() : raw;
-        if (baseName.Length == 0) return false;
-        var lastDot = baseName.LastIndexOf('.');
-        string qualifier = lastDot > 0 ? baseName[..lastDot] : "", methodPart = lastDot >= 0 ? baseName[(lastDot + 1)..] : baseName;
-        bool ClassMatches(string className) { var sc = CSharpScanner.SimpleName(className); return qualifier.Equals(className, StringComparison.OrdinalIgnoreCase) || qualifier.Equals(sc, StringComparison.OrdinalIgnoreCase) || qualifier.EndsWith("." + sc, StringComparison.OrdinalIgnoreCase); }
-        foreach (var tr in discoveredTests) {
-            if (tr.MethodName == "<dispatch>") { if (!string.IsNullOrEmpty(tr.ClassName) && ClassMatches(tr.ClassName)) return true; continue; }
-            if (string.Equals(methodPart, tr.MethodName, StringComparison.OrdinalIgnoreCase) && (qualifier.Length == 0 || ClassMatches(tr.ClassName))) return true;
-        }
-        return targetSimpleNames.Any(t => MatchesTargetToken(baseName, t));
+        var name = (paren > 0 ? raw[..paren].TrimEnd() : raw).Replace('+', '.');
+        if (identities.TryGetValue(name, out var identity))
+            return identity is not null && sliceMethods.Contains(identity);
+        // A failing test can precede production code. A name hint alone can never verify a slice.
+        return unit.Outcome == "failed" && sliceMethods.Count == 0 && targetSimpleNames.Any(t => MatchesTargetToken(name, t));
     }
     private static bool MatchesTargetToken(string testName, string target) {
         var compound = target.Contains('_') || target.Contains('.');

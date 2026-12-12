@@ -11,7 +11,7 @@ internal enum FrozenCorpus
 
 /// <summary>
 /// One frozen claim plus the verdict the real scan of its corpus must produce. The expected
-/// verdict is derived from the actual Stage 3 close counts (see <see cref="Derivation"/>), not
+/// verdict is derived from the pinned corpus scans (see <see cref="Derivation"/>), not
 /// from a hand-built model.
 /// </summary>
 internal sealed record FrozenClaim(
@@ -119,12 +119,11 @@ internal static class FrozenQuestionSet
     internal const string DefaultCorpusRoot = "/data/workspace/cqrslens-corpus";
     internal const string DefaultAbpRoot = "/data/workspace/abp-corpus/abp";
 
-    /// <summary>Frozen Stage 3 close counts, cited by the derivations below.</summary>
+    /// <summary>Pinned corpus counts, cited by the derivations below.</summary>
     internal const string FrozenCountsNote =
         "northwind 19/19/4/2/2 (requests/handlers/validators/behaviors/DbContexts) 0E/8W; " +
-        "eshop 8/8/4/3/1 0/15; modular 105/105/5/0/4 0/205; ABP 0/0/13/0/80 0/4. " +
-        "All four corpora hold 0 handlerToDbContext flow edges; northwind/eshop hold 4 unresolved " +
-        "dispatch call sites each, modular 26, ABP 0.";
+        "eshop 8/8/4/3/4 0/5; modular 105/105/5/0/4 0/204; ABP 0/0/13/0/80 0/4. " +
+        "Direct handlerToDbContext edges and DI-resolved handlerToDbContextResolved edges are distinct.";
 
     internal static string Root(FrozenCorpus corpus) => corpus switch
     {
@@ -214,13 +213,13 @@ internal static class FrozenQuestionSet
             ClaimVerdict.NotDeterminable, "not in the verify_claim vocabulary",
             "Execution order is not a recorded model fact; the relation is outside the vocabulary by construction."),
 
-        // ---- not determinable: model limitation (handler -> DbContext) ---------------------
+        // ---- resolved DbContext via the Persistence registration ---------------------
         new FrozenClaim(
-            "NW-11-uses-dbcontext-outside-model", FrozenCorpus.Northwind,
+            "NW-11-uses-dbcontext-through-di", FrozenCorpus.Northwind,
             "CreateProductCommandHandler", "uses DbContext", "NorthwindDbContext",
-            ClaimVerdict.NotDeterminable, "interface/repository",
-            "All corpora have 0 handlerToDbContext edges. The handler depends on INorthwindDbContext (an interface); " +
-            "the interface -> concrete NorthwindDbContext hop is not modelled (Stage 3 H1), so neither use nor non-use is proved."),
+            ClaimVerdict.Supported, "DI-resolved DbContext use",
+            "CreateProductCommandHandler.cs:13 injects INorthwindDbContext. Persistence/DependencyInjection.cs:15 " +
+            "maps that interface to NorthwindDbContext."),
 
         // ---- coverage: unresolved dispatch -> not determinable -----------------------------
         new FrozenClaim(
@@ -269,8 +268,8 @@ internal static class FrozenQuestionSet
             "ES-05-unresolved-dispatch", FrozenCorpus.Eshop,
             "CreateOrderDraftCommand", "dispatched by", "OrdersApi",
             ClaimVerdict.NotDeterminable, "unresolved dispatch",
-            "No resolved dispatch call site targets CreateOrderDraftCommand; OrdersApi.cs:115 holds an unresolved " +
-            "Mediator.Send(command) (runtime-typed send). 4 unresolved dispatches in eshop."),
+            "No resolved dispatch call site targets CreateOrderDraftCommand; OrdersApi.cs:107 holds an unresolved " +
+            "Mediator.Send(command) (runtime-typed send)."),
 
         new FrozenClaim(
             "ES-06-supported-handled-notification", FrozenCorpus.Eshop,
@@ -355,9 +354,9 @@ internal static class FrozenQuestionSet
 
     /// <summary>
     /// Frozen filtered-check queries. The expected totals are the measured rule census of the frozen
-    /// scans: northwind 8W = CommandWithoutValidator 8; eshop 15W = CommandWithoutValidator 5 +
-    /// UnpublishedNotification 7 + UnreachableRequest 3; modular 205W = CommandWithoutValidator 71 +
-    /// OrphanNotification 62 + UnpublishedNotification 18 + UnreachableRequest 54; ABP 4W =
+    /// scans: northwind 8W = CommandWithoutValidator 8; eshop 5W = CommandWithoutValidator 5;
+    /// modular 204W = CommandWithoutValidator 71 +
+    /// OrphanNotification 62 + UnpublishedNotification 17 + UnreachableRequest 54; ABP 4W =
     /// AmbiguousProjectName 3 + ApplicationLayerViolation 1 (0E; ABP's additional diagnostics are not
     /// findings).
     /// </summary>
@@ -368,30 +367,29 @@ internal static class FrozenQuestionSet
             Rules: ["CommandWithoutValidator"], Severity: null, Target: null, Limit: 0,
             ExpectedTotal: 71, ExpectedShown: 71,
             ExpectedMarkers: ["rules=`CommandWithoutValidator`", "AcceptMeetingGroupProposalCommand"],
-            Derivation: "modular's 205 warnings are CommandWithoutValidator 71 + OrphanNotification 62 + " +
-                        "UnpublishedNotification 18 + UnreachableRequest 54 (measured rule census of the scan)."),
+            Derivation: "modular's 204 warnings are CommandWithoutValidator 71 + OrphanNotification 62 + " +
+                        "UnpublishedNotification 17 + UnreachableRequest 54 (measured rule census of the scan)."),
 
         new FrozenCheckQuery(
             "A2-CHK-02-severity-alone", FrozenCorpus.Modular,
             Rules: [], Severity: "warning", Target: null, Limit: 0,
-            ExpectedTotal: 205, ExpectedShown: 205,
+            ExpectedTotal: 204, ExpectedShown: 204,
             ExpectedMarkers: ["severity=`warning`", "[WARN]"],
-            Derivation: "modular's frozen count is 0E/205W; filtering to warnings keeps every finding."),
+            Derivation: "modular's frozen count is 0E/204W; filtering to warnings keeps every finding."),
 
         new FrozenCheckQuery(
             "A2-CHK-03-paged-rule", FrozenCorpus.Modular,
             Rules: ["UnpublishedNotification"], Severity: null, Target: null, Limit: 10,
-            ExpectedTotal: 18, ExpectedShown: 10,
-            ExpectedMarkers: ["`UnpublishedNotification`", "**Showing**: 10 (limit 10)", "_+8 more matching finding(s)"],
-            Derivation: "modular holds 18 UnpublishedNotification findings; page size 10 leaves 8 counted, not printed."),
+            ExpectedTotal: 17, ExpectedShown: 10,
+            ExpectedMarkers: ["`UnpublishedNotification`", "**Showing**: 10 (limit 10)", "_+7 more matching finding(s)"],
+            Derivation: "modular holds 17 UnpublishedNotification findings. The first page shows 10 and reports 7 more."),
 
         new FrozenCheckQuery(
             "A2-CHK-04-eshop-rule", FrozenCorpus.Eshop,
             Rules: ["UnpublishedNotification"], Severity: null, Target: null, Limit: 0,
-            ExpectedTotal: 7, ExpectedShown: 7,
-            ExpectedMarkers: ["UnpublishedNotification", "OrderCancelledDomainEvent"],
-            Derivation: "eshop's 15 warnings are CommandWithoutValidator 5 + UnpublishedNotification 7 + " +
-                        "UnreachableRequest 3."),
+            ExpectedTotal: 0, ExpectedShown: 0,
+            ExpectedMarkers: ["rules=`UnpublishedNotification`", "_No findings match the filters._"],
+            Derivation: "All five eShop warnings are CommandWithoutValidator. Filtering to unpublished notifications returns none."),
 
         new FrozenCheckQuery(
             "A2-CHK-05-composed-rule-target", FrozenCorpus.Northwind,
@@ -431,10 +429,10 @@ internal static class FrozenQuestionSet
         new FrozenCheckQuery(
             "A2-CHK-10-corpus-scale-paging", FrozenCorpus.Modular,
             Rules: [], Severity: "warning", Target: null, Limit: 50,
-            ExpectedTotal: 205, ExpectedShown: 50,
-            ExpectedMarkers: ["**Showing**: 50 (limit 50)", "_+155 more matching finding(s)"],
-            Derivation: "modular's frozen warning set is 205 findings; a page size of 50 prints 50 and " +
-                        "counts the remaining 155 without printing them."),
+            ExpectedTotal: 204, ExpectedShown: 50,
+            ExpectedMarkers: ["**Showing**: 50 (limit 50)", "_+154 more matching finding(s)"],
+            Derivation: "modular's frozen warning set is 204 findings; a page size of 50 prints 50 and " +
+                        "counts the remaining 154 without printing them."),
     };
 
     // ------------------------------------------------------------ A2: structured trace_slice
@@ -463,10 +461,10 @@ internal static class FrozenQuestionSet
             Derivation: "northwind's 2 behaviors register at DependencyInjection.cs:15-16 in order " +
                         "RequestPerformanceBehaviour (1), RequestValidationBehavior (2). CreateCustomerCommand has " +
                         "1 handler, 1 validator, publishes CustomerCreated (handled by CustomerCreatedHandler), and " +
-                        "has 1 resolved endpoint edge. All corpora hold 0 handlerToDbContext edges."),
+                        "has 1 resolved endpoint edge. The DbContext edge resolves through DI."),
 
         new FrozenSliceQuery(
-            "A2-SLICE-02-eshop-behaviors-no-endpoint-edges", FrozenCorpus.Eshop,
+            "A2-SLICE-02-eshop-behaviors-and-endpoint", FrozenCorpus.Eshop,
             Query: "CreateOrderCommand", Limit: 1, ExpectedTotalMatched: 1,
             ExpectedMarkers:
             [
@@ -477,9 +475,10 @@ internal static class FrozenQuestionSet
                 "\"name\":\"TransactionBehavior\"",
                 "\"registeredOrder\":1",
                 "\"registeredOrder\":3",
+                "\"kind\":\"endpointToRequest\"",
             ],
-            AbsentMarkers: ["\"kind\":\"endpointToRequest\""],
-            Derivation: "eshop resolves 0 endpoint→request edges (its OrdersApi.Send is runtime-typed). Its 3 " +
+            AbsentMarkers: [],
+            Derivation: "OrdersApi.cs wraps CreateOrderCommand in IdentifiedCommand and dispatches it. Its 3 " +
                         "behaviors register at Extensions.cs:39-41 in order Logging (1), Validator (2), Transaction (3)."),
 
         new FrozenSliceQuery(
@@ -554,9 +553,9 @@ internal static class FrozenQuestionSet
                 "\"from\":\"eShop.Ordering.API.Application.IntegrationEvents.OrderingIntegrationEventService\"",
             ],
             Derivation: "CreateOrderCommandHandler holds exactly 2 service-call edges (Stage 2 CP1; " +
-                        "eshop holds 32 in total): Add via IOrderRepository and AddAndSaveEventAsync via " +
+                        "eshop holds 49 in total): Add via IOrderRepository and AddAndSaveEventAsync via " +
                         "IOrderingIntegrationEventService. Only member edges enter the slice - " +
-                        "OrderingIntegrationEventService's own 5 edges start from the service, not from a " +
+                        "OrderingIntegrationEventService's own calls start from the service, not from a " +
                         "member, so no from-service node appears: slices never expand call chains."),
     };
 
@@ -598,7 +597,7 @@ internal static class FrozenQuestionSet
                         "handler→DbContext edge (0 direct handlerToDbContext edges remain)."),
 
         new FrozenRequestImpactQuery(
-            "A3-REQ-02-eshop-no-endpoint", FrozenCorpus.Eshop,
+            "A3-REQ-02-eshop-post", FrozenCorpus.Eshop,
             Request: "CreateOrderCommand", Contains: false, Limit: 0,
             ExpectedMarkers:
             [
@@ -609,10 +608,13 @@ internal static class FrozenQuestionSet
                 "`LoggingBehavior`",
                 "`ValidatorBehavior`",
                 "`TransactionBehavior`",
-                "No endpoint dispatches this request in the scanned model.",
+                "### Endpoints (1)",
+                "POST /api/orders",
+                "OrdersApi.cs",
+                "endpointToRequest",
             ],
-            AbsentMarkers: ["endpointToRequest"],
-            Derivation: "eshop resolves 0 endpoints and 0 endpoint→request edges (its OrdersApi.Send is runtime-typed). " +
+            AbsentMarkers: ["No endpoint dispatches this request in the scanned model."],
+            Derivation: "OrdersApi.cs:15 maps POST to CreateOrderAsync, which dispatches the wrapped command. " +
                         "CreateOrderCommand has 1 handler and 1 validator; its 3 behaviors register at " +
                         "Extensions.cs:39-41 in order Logging (1), Validator (2), Transaction (3)."),
 
@@ -689,17 +691,17 @@ internal static class FrozenQuestionSet
         new FrozenGroupingQuery(
             "A3-GRP-01-modular-all", FrozenCorpus.Modular,
             Rules: [], Severity: null, Target: null, Limit: 0,
-            ExpectedMatching: 205, ExpectedGroups: 18, ExpectedShownGroups: 18,
+            ExpectedMatching: 204, ExpectedGroups: 18, ExpectedShownGroups: 18,
             ExpectedMarkers:
             [
                 "- **Grouped by**: project",
-                "- **Matching findings**: 205",
+                "- **Matching findings**: 204",
                 "- **Projects**: 18",
-                "- **Errors**: 0 · **Warnings**: 205",
+                "- **Errors**: 0 · **Warnings**: 204",
                 "**`CompanyName.MyMeetings.Modules.Meetings.Application`** — **47** finding(s): 0 error(s), 47 warning(s)",
                 "  - `CommandWithoutValidator` × 27",
             ],
-            Derivation: "modular's frozen 0E/205W set spans 18 projects; the largest is Meetings.Application with 47, " +
+            Derivation: "modular's frozen 0E/204W set spans 18 projects; the largest is Meetings.Application with 47, " +
                         "27 of which are CommandWithoutValidator."),
 
         new FrozenGroupingQuery(
@@ -718,14 +720,15 @@ internal static class FrozenQuestionSet
         new FrozenGroupingQuery(
             "A3-GRP-03-eshop-all", FrozenCorpus.Eshop,
             Rules: [], Severity: null, Target: null, Limit: 0,
-            ExpectedMatching: 15, ExpectedGroups: 2, ExpectedShownGroups: 2,
+            ExpectedMatching: 5, ExpectedGroups: 1, ExpectedShownGroups: 1,
             ExpectedMarkers:
             [
-                "- **Matching findings**: 15",
-                "- **Projects**: 2",
-                "**`Ordering.API`** — **8** finding(s): 0 error(s), 8 warning(s)",
+                "- **Matching findings**: 5",
+                "- **Projects**: 1",
+                "**`Ordering.API`** — **5** finding(s): 0 error(s), 5 warning(s)",
+                "  - `CommandWithoutValidator` × 5",
             ],
-            Derivation: "eshop's frozen 0E/15W set spans Ordering.API (8) and Ordering.Domain (7)."),
+            Derivation: "eshop's five CommandWithoutValidator warnings all belong to Ordering.API."),
 
         new FrozenGroupingQuery(
             "A3-GRP-04-abp-all", FrozenCorpus.Abp,
@@ -756,7 +759,7 @@ internal static class FrozenQuestionSet
         new FrozenGroupingQuery(
             "A3-GRP-06-modular-paged", FrozenCorpus.Modular,
             Rules: [], Severity: null, Target: null, Limit: 3,
-            ExpectedMatching: 205, ExpectedGroups: 18, ExpectedShownGroups: 3,
+            ExpectedMatching: 204, ExpectedGroups: 18, ExpectedShownGroups: 3,
             ExpectedMarkers:
             [
                 "- **Projects**: 18 (showing 3, limit 3)",
@@ -767,16 +770,16 @@ internal static class FrozenQuestionSet
 
     /// <summary>
     /// The grouping reconciliation targets: the sum of the grouped per-project totals must equal the
-    /// unfiltered finding count of each corpus (the frozen Stage 3 close counts).
+    /// unfiltered finding count of each corpus (the pinned counts).
     /// </summary>
     internal static IReadOnlyList<FrozenGroupingReconciliation> GroupingReconciliation { get; } = new[]
     {
         new FrozenGroupingReconciliation(FrozenCorpus.Northwind, 8,
             "northwind frozen count 0E/8W"),
-        new FrozenGroupingReconciliation(FrozenCorpus.Eshop, 15,
-            "eshop frozen count 0E/15W"),
-        new FrozenGroupingReconciliation(FrozenCorpus.Modular, 205,
-            "modular frozen count 0E/205W"),
+        new FrozenGroupingReconciliation(FrozenCorpus.Eshop, 5,
+            "eshop frozen count 0E/5W"),
+        new FrozenGroupingReconciliation(FrozenCorpus.Modular, 204,
+            "modular frozen count 0E/204W"),
         new FrozenGroupingReconciliation(FrozenCorpus.Abp, 4,
             "ABP frozen count 0E/4W"),
     };
@@ -786,7 +789,7 @@ internal static class FrozenQuestionSet
     /// <summary>
     /// Frozen diff queries: the in-repo fixture pair (one handler removed), one real corpus pair
     /// (northwind base -> eshop head), and a corpus against its own snapshot (empty delta). Every
-    /// expected line is read from the actual run; the derivations cite the frozen Stage 3 counts.
+    /// expected line is read from the actual run; the derivations cite the pinned counts.
     /// </summary>
     internal static IReadOnlyList<FrozenDiffQuery> DiffQueries { get; } = new[]
     {
@@ -826,18 +829,18 @@ internal static class FrozenQuestionSet
                 "- **Handlers**: +8 added · -19 removed · =0 unchanged",
                 "- **Validators**: +4 added · -4 removed · =0 unchanged",
                 "- **Pipeline behaviors**: +3 added · -2 removed · =0 unchanged",
-                "- **DbContexts**: +1 added · -2 removed · =0 unchanged · ~0 modified",
-                "- **Endpoints**: +0 added · -18 removed · =0 unchanged",
-                "- **New findings**: 15",
+                "- **DbContexts**: +4 added · -2 removed · =0 unchanged · ~0 modified",
+                "- **Endpoints**: +49 added · -19 removed · =0 unchanged",
+                "- **New findings**: 5",
                 "- **Resolved findings**: 8",
                 "CreateOrderDraftCommand",
                 "Northwind.Application.Products.Commands.CreateProduct.CreateProductCommand",
             ],
             AbsentMarkers: [],
-            Derivation: "Real scans: northwind 19/19/4/2/2 0E/8W vs eshop 8/8/4/3/1 0/15. The full-name " +
+            Derivation: "Real scans: northwind 19/19/4/2/2 0E/8W vs eshop 8/8/4/3/4 0/5. The full-name " +
                         "identities share no request/handler/validator/behavior/DbContext, so eshop's counts " +
-                        "are added and northwind's removed; northwind resolves 18 endpoints, eshop 0. No finding " +
-                        "key overlaps, so all 15 eshop warnings are new and all 8 northwind warnings resolved."),
+                        "are added and northwind's removed; including direct HTTP routes, northwind has 19 endpoints and eshop 49. No finding " +
+                        "key overlaps, so all 5 eshop warnings are new and all 8 northwind warnings resolved."),
 
         new FrozenDiffQuery(
             "A4-DIFF-03-empty-delta-self-snapshot", HeadCorpus: FrozenCorpus.Northwind,
@@ -850,7 +853,7 @@ internal static class FrozenQuestionSet
                 "- **Validators**: +0 added · -0 removed · =4 unchanged",
                 "- **Pipeline behaviors**: +0 added · -0 removed · =2 unchanged",
                 "- **DbContexts**: +0 added · -0 removed · =2 unchanged · ~0 modified",
-                "- **Endpoints**: +0 added · -0 removed · =18 unchanged",
+                "- **Endpoints**: +0 added · -0 removed · =19 unchanged",
                 "- **New findings**: 0",
                 "- **Resolved findings**: 0",
                 "_No architecture delta: 0 added, 0 removed, 0 modified, 0 new, 0 resolved._",
@@ -858,7 +861,7 @@ internal static class FrozenQuestionSet
             AbsentMarkers: ["- **Changed**: yes", "### New findings", "### Resolved findings"],
             Derivation: "northwind against a snapshot of itself: every identity is shared, so the change " +
                         "counts (added, removed, modified, new, resolved) are all zero; the unchanged counts " +
-                        "restate the frozen 19/19/4/2/2 shape with 18 endpoints and 8 active warnings. The delta " +
+                        "restate the frozen 19/19/4/2/2 shape with 19 endpoints and 8 active warnings. The delta " +
                         "is explicitly empty, not a partial answer."),
     };
 

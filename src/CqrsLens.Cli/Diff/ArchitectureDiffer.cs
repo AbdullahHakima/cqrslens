@@ -7,7 +7,7 @@ namespace CqrsLens;
 
 /// <summary>Compares two CqrsLens scans (from <see cref="AnalysisResult"/> or <c>--format json</c> reports) and generates Markdown (for pull request comments and human review) or JSON diff reports.</summary>
 public static class ArchitectureDiffer {
-    public const string CommentMarker = "<!-- cqrslens-architecture-diff -->"; public const int CurrentSchemaVersion = 1;
+    public const string CommentMarker = "<!-- cqrslens-architecture-diff -->"; public const int CurrentSchemaVersion = 2;
     private static readonly JsonSerializerOptions WriteOptions = new() {
         WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
@@ -23,6 +23,8 @@ public static class ArchitectureDiffer {
             $"+{diff.Handlers.Added.Count}/-{diff.Handlers.Removed.Count} handler(s)",
             $"+{diff.Validators.Added.Count}/-{diff.Validators.Removed.Count} validator(s)",
         };
+        if (diff.Endpoints.HasChanges)
+            parts.Add($"+{diff.Endpoints.Added.Count}/-{diff.Endpoints.Removed.Count} endpoint(s)");
         if (diff.Behaviors.HasChanges)
             parts.Add($"+{diff.Behaviors.Added.Count}/-{diff.Behaviors.Removed.Count} behavior(s)");
         if (diff.Projects.HasChanges)
@@ -32,12 +34,24 @@ public static class ArchitectureDiffer {
         parts.Add($"+{diff.Checks.NewFindings.Count}/-{diff.Checks.ResolvedFindings.Count} check finding(s)");
         return "Architecture diff: " + string.Join(", ", parts) + ".";
     }
-    internal static string GenerateJson(ArchitectureDiff diff) {
+    internal static string GenerateJson(ArchitectureDiff diff, bool legacy = false) {
         ArgumentNullException.ThrowIfNull(diff);
+        if (legacy) {
+            var document = JsonSerializer.SerializeToNode(diff, WriteOptions)!.AsObject();
+            document["schemaVersion"] = 1;
+            document.Remove("endpoints");
+            document["summary"]!.AsObject().Remove("endpoints");
+            document["hasChanges"] = HasLegacyChanges(diff);
+            return document.ToJsonString(WriteOptions) + "\n";
+        }
         return JsonSerializer.Serialize(diff, WriteOptions) + "\n";
     }
     internal static string GenerateMarkdown(ArchitectureDiff diff, AnalysisResult? headResult = null, string? ciRoot = null)
         => ArchitectureDiffMarkdownRenderer.Generate(diff, headResult, ciRoot);
+
+    private static bool HasLegacyChanges(ArchitectureDiff diff) =>
+        diff.Projects.HasChanges || diff.Requests.HasChanges || diff.Handlers.HasChanges ||
+        diff.Validators.HasChanges || diff.Behaviors.HasChanges || diff.DbContexts.HasChanges || diff.Checks.HasChanges;
 
     internal static class ArchitectureDiffCalculator {
         internal static ArchitectureDiff Compare(AnalysisResult baseline, AnalysisResult current)
@@ -45,10 +59,12 @@ public static class ArchitectureDiffer {
         internal static ArchitectureDiff Compare(JsonReportDocument baseline, JsonReportDocument current) {
             ArgumentNullException.ThrowIfNull(baseline);
             ArgumentNullException.ThrowIfNull(current);
+            var baseEndpoints = EndpointDiffComparer.Collect(baseline);
+            var headEndpoints = EndpointDiffComparer.Collect(current);
             var diff = new ArchitectureDiff {
                 SchemaVersion = ArchitectureDiffer.CurrentSchemaVersion, ToolVersion = ToolInfo.Version,
                 Scanner = current.Scanner, GeneratedAt = current.GeneratedAt, BaseRootName = baseline.RootName, HeadRootName = current.RootName,
-                Watermark = current.Watermark, Summary = BuildSummary(baseline, current),
+                Watermark = current.Watermark, Summary = BuildSummary(baseline, current, baseEndpoints.Count, headEndpoints.Count),
                 Projects = ProjectDiffComparer.Compare(baseline.Projects, current.Projects),
                 Requests = RequestDiffComparer.Compare(baseline.Requests, current.Requests),
                 Handlers = HandlerDiffComparer.Compare(baseline.Handlers, current.Handlers),
@@ -56,18 +72,16 @@ public static class ArchitectureDiffer {
                 Behaviors = BehaviorDiffComparer.Compare(baseline.Behaviors, current.Behaviors),
                 DbContexts = DbContextDiffComparer.Compare(baseline.DbContexts, current.DbContexts),
                 Checks = CheckDiffComparer.Compare(baseline.Checks, current.Checks),
-                // Not part of the CLI-visible diff surface (JsonIgnore on the section), but computed
-                // by this same calculator so the MCP diff answer shares one diff logic.
-                Endpoints = EndpointDiffComparer.Compare(baseline.Endpoints ?? new List<JsonEndpoint>(), current.Endpoints ?? new List<JsonEndpoint>()),
+                Endpoints = EndpointDiffComparer.Compare(baseEndpoints, headEndpoints),
             };
-            diff.HasChanges = diff.Projects.HasChanges || diff.Requests.HasChanges || diff.Handlers.HasChanges ||
-                diff.Validators.HasChanges || diff.Behaviors.HasChanges || diff.DbContexts.HasChanges || diff.Checks.HasChanges;
+            diff.HasChanges = HasLegacyChanges(diff) || diff.Endpoints.HasChanges;
             return diff;
         }
-        private static DiffSummary BuildSummary(JsonReportDocument baseline, JsonReportDocument current) {
+        private static DiffSummary BuildSummary(JsonReportDocument baseline, JsonReportDocument current, int baseEndpoints, int headEndpoints) {
             var baseErrors = ActiveChecks(baseline).Count(IsError);
             var headErrors = ActiveChecks(current).Count(IsError);
             return new DiffSummary {
+                Endpoints = new DiffMetric(baseEndpoints, headEndpoints),
                 Projects = new DiffMetric(baseline.Projects.Count, current.Projects.Count),
                 Requests = new DiffMetric(baseline.Requests.Count, current.Requests.Count),
                 Handlers = new DiffMetric(baseline.Handlers.Count, current.Handlers.Count),
@@ -161,8 +175,25 @@ public static class ArchitectureDiffer {
     }
 
     internal static class EndpointDiffComparer {
+        private static string Key(JsonEndpoint e) => DiffKey.Combine(e.Project, e.Name, e.HttpMethod, e.Route, e.TargetRequestFullName);
+
+        // Non-mediator HTTP routes live in the system inventory, outside the CQRS endpoint list.
+        internal static List<JsonEndpoint> Collect(JsonReportDocument document) {
+            var endpoints = document.Endpoints?.ToList() ?? new List<JsonEndpoint>();
+            if (document.SystemEntrypoints is null) return endpoints;
+            var mapped = endpoints.Select(e => (e.Project, e.HttpMethod, e.Route)).ToHashSet();
+            foreach (var entry in document.SystemEntrypoints) {
+                if (entry.Kind != "http" || entry.ExecutionStyle != "direct" ||
+                    mapped.Contains((entry.Project, entry.Method, entry.RouteOrTrigger))) continue;
+                endpoints.Add(new JsonEndpoint {
+                    Name = entry.Name, Project = entry.Project, HttpMethod = entry.Method,
+                    Route = entry.RouteOrTrigger, Inferred = entry.Inferred, Location = entry.Location,
+                });
+            }
+            return endpoints;
+        }
+
         public static EndpointDiffSection Compare(IReadOnlyList<JsonEndpoint> baseEndpoints, IReadOnlyList<JsonEndpoint> headEndpoints) {
-            static string Key(JsonEndpoint endpoint) => DiffKey.Combine(endpoint.Name, endpoint.HttpMethod, endpoint.Route, endpoint.TargetRequestFullName);
             var baseRemaining = CountKeys(baseEndpoints);
             var added = new List<JsonEndpoint>();
             foreach (var endpoint in headEndpoints) {
@@ -190,7 +221,7 @@ public static class ArchitectureDiffer {
         private static Dictionary<string, int> CountKeys(IEnumerable<JsonEndpoint> endpoints) {
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var endpoint in endpoints) {
-                var key = DiffKey.Combine(endpoint.Name, endpoint.HttpMethod, endpoint.Route, endpoint.TargetRequestFullName);
+                var key = Key(endpoint);
                 counts[key] = counts.TryGetValue(key, out var count) ? count + 1 : 1;
             }
             return counts;
@@ -299,6 +330,17 @@ public static class ArchitectureDiffer {
             DiffSummaryTableWriter.Write(markdown, diff.Summary);
             DiffChecksSectionWriter.Write(markdown, diff, headResult, ciRoot);
             DiffCqrsSurfaceSectionWriter.Write(markdown, diff);
+            if (diff.Endpoints.HasChanges) {
+                markdown.AppendLine("### Endpoint changes").AppendLine();
+                foreach (var (label, items) in new[] { ("Added", diff.Endpoints.Added), ("Removed", diff.Endpoints.Removed) }) {
+                    foreach (var endpoint in items) {
+                        var route = ReportGenerator.CodeSpan($"{endpoint.HttpMethod} {endpoint.Route}");
+                        var target = ReportGenerator.CodeSpan(endpoint.TargetRequestFullName ?? endpoint.Name);
+                        markdown.AppendLine($"- {label} {route} → {target}");
+                    }
+                }
+                markdown.AppendLine();
+            }
             DiffProjectsSectionWriter.Write(markdown, diff.Projects);
             DiffDbContextsSectionWriter.Write(markdown, diff.DbContexts);
             markdown.AppendLine("---");
@@ -521,6 +563,8 @@ public static class ArchitectureDiffer {
                 items.Add($"+{diff.Validators.Added.Count}/-{diff.Validators.Removed.Count} validator(s)");
             if (diff.Behaviors.HasChanges)
                 items.Add($"+{diff.Behaviors.Added.Count}/-{diff.Behaviors.Removed.Count} behavior(s)");
+            if (diff.Endpoints.HasChanges)
+                items.Add($"+{diff.Endpoints.Added.Count}/-{diff.Endpoints.Removed.Count} endpoint(s)");
             if (diff.Projects.HasChanges)
                 items.Add($"+{diff.Projects.Added.Count}/-{diff.Projects.Removed.Count}/~{diff.Projects.Modified.Count} project(s)");
             if (diff.DbContexts.HasChanges)
@@ -603,6 +647,7 @@ public static class ArchitectureDiffer {
             AppendMetricRow(markdown, "Handlers", summary.Handlers);
             AppendMetricRow(markdown, "Validators", summary.Validators);
             AppendMetricRow(markdown, "Pipeline behaviors", summary.Behaviors);
+            AppendMetricRow(markdown, "Endpoints", summary.Endpoints);
             AppendMetricRow(markdown, "DbContexts", summary.DbContexts);
             AppendMetricRow(markdown, "Check errors", summary.Errors);
             AppendMetricRow(markdown, "Check warnings", summary.Warnings);

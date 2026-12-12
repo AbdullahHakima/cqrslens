@@ -1,9 +1,14 @@
 name: Mermaid render check (non-gating)
 
-# Informational only: this workflow is not triggered by pull requests and is not
-# a required check. It catches Mermaid syntax or GitHub-entity regressions with
+# Informational rendering check on scheduled runs and relevant pull requests.
+# Catches Mermaid syntax or GitHub-entity regressions with
 # the same renderer/config used by the HTML report.
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/mermaid-render-check.yml'
+      - 'scripts/mermaid-render-check/**'
+      - 'src/CqrsLens.Reporting/**'
   workflow_dispatch:
   schedule:
     - cron: '0 6 * * 1'
@@ -12,13 +17,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: mermaid-render-check
+  group: mermaid-render-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   render:
     name: Parse and render every generated diagram
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.55 ships browsers for this runner image.
     timeout-minutes: 20
 
     steps:
@@ -60,6 +65,21 @@ jobs:
       - name: Install Chromium
         working-directory: scripts/mermaid-render-check
         run: npx playwright install --with-deps chromium
+
+      - name: Verify Chromium can launch and render SVG
+        working-directory: scripts/mermaid-render-check
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from "playwright";
+          const browser = await chromium.launch();
+          try {
+            const page = await browser.newPage();
+            await page.setContent('<svg width="20" height="10"><rect width="20" height="10"/></svg>');
+            if ((await page.locator("rect").boundingBox())?.width !== 20) throw Error("SVG layout failed");
+          } finally {
+            await browser.close();
+          }
+          JS
 
       - name: Parse and render every diagram
         run: >-

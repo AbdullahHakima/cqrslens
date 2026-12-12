@@ -53,6 +53,12 @@ All notable changes to CqrsLens are documented here.
 
 ### Changed
 
+- JSON architecture diffs now use schema 2 and include endpoint changes.
+  Pass `--legacy-diff-json` for schema 1. Scan snapshots retain schema 1.
+- The GitHub Action builds the CLI from its own revision by default.
+  The `version` input still accepts an explicit NuGet release.
+- `--draft-slice -o FILE` writes a contract ready for `--slice-design`.
+  Standard output retains the draft envelope when no output path is supplied.
 - `LayerViolation` now also checks dependencies from Domain to Application.
   Both scans and proposals honor the existing severity override.
 - JSON slice traces and the new modeling tools include native structured MCP
@@ -60,6 +66,14 @@ All notable changes to CqrsLens are documented here.
 
 ### Fixed
 
+- Streamed slices honor strict checks, baselines, diffs and side files.
+  The CLI rejects missing option values and conflicting input and output paths.
+- Baseline JSON uses LF across platforms. The TDD gate requires an unambiguous
+  test identity before it credits a passing test to a slice.
+- Cycle checks include stored constructor dependencies and retain a witness
+  for long cycles. CLI and MCP now report route-only changes.
+- The renderer runs on a supported Chromium image. A separate workflow runs
+  the frozen regression tests against pinned repositories and detects skips.
 - MCP architecture diffs now show project reference changes and identify
   findings-only changes correctly.
 - Malformed JSON-RPC requests no longer terminate the MCP server, and explicit

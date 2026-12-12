@@ -1,10 +1,10 @@
 namespace CqrsLens;
 
-/// <summary>Detects unambiguous circular dependencies between scanned production services/classes from ServiceCallEdges and DI ServiceResolutions, excluding test projects and self-edges.</summary>
+/// <summary>Detects unambiguous circular dependencies between scanned production services/classes from constructor dependencies and resolved service calls, excluding test projects and self-edges.</summary>
 internal static class ServiceCycleChecks {
     private const int MaxCyclesPerScc = 20, MaxCycleLength = 25;
     internal static void Run(AnalysisResult result, List<CheckFinding> findings) {
-        if (result.ServiceCallEdges.Count == 0) return;
+        if (result.ServiceCallEdges.Count == 0 && result.ConstructorEdges.Count == 0) return;
         var testProjects = ArchitectureChecker.CollectTestProjects(result);
         var dbContexts = result.DbContexts.Select(c => c.FullName).ToHashSet(StringComparer.Ordinal);
         var resolutionsBySig = new Dictionary<string, ServiceResolution>(StringComparer.Ordinal);
@@ -28,8 +28,10 @@ internal static class ServiceCycleChecks {
         foreach (var nh in result.NotificationHandlers) typeMetadata.TryAdd(nh.FullName, (nh.ProjectName, nh.Location));
         var adjacency = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var edgeInfo = new Dictionary<(string From, string To), (string? ProjectName, SourceLocation? Location)>();
-        foreach (var edge in result.ServiceCallEdges.OrderBy(e => e.From, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal)
-                     .ThenBy(e => e.Via, StringComparer.Ordinal).ThenBy(e => e.Method, StringComparer.Ordinal)) {
+        var dependencies = result.ServiceCallEdges.Select(e => (e.From, e.Via, e.To, e.ProjectName, e.Location))
+            .Concat(result.ConstructorEdges);
+        foreach (var edge in dependencies.OrderBy(e => e.From, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal)
+                     .ThenBy(e => e.Via, StringComparer.Ordinal)) {
             if (string.IsNullOrWhiteSpace(edge.From) || string.IsNullOrWhiteSpace(edge.To)) continue;
             var fromProject = edge.ProjectName ?? InferProjectName(result, edge.Location) ?? (typeMetadata.TryGetValue(edge.From, out var fm) ? fm.ProjectName : null);
             if ((!string.IsNullOrWhiteSpace(fromProject) && testProjects.Contains(fromProject)) ||

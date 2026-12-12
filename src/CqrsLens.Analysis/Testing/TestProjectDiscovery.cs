@@ -6,7 +6,11 @@ namespace CqrsLens;
 
 /// <summary>Discovers test projects, test frameworks/mocking/assertion packages, and static test method references to scanned requests, handlers, and validators.</summary>
 public static partial class TestProjectDiscovery {
-    private sealed class CachedTestDiscovery { public IReadOnlyList<TestProjectInfo>? TestProjects; public IReadOnlyList<ParsedTestFile>? TestFiles; }
+    private sealed class CachedTestDiscovery {
+        public IReadOnlyList<TestProjectInfo>? TestProjects;
+        public IReadOnlyList<ParsedTestFile>? TestFiles;
+        public Dictionary<string, string?>? TestIdentities;
+    }
     private static readonly ConditionalWeakTable<AnalysisResult, CachedTestDiscovery> DiscoveryCache = new();
     private const string KindRequest = "request", KindHandler = "handler", KindValidator = "validator", KindEntrypoint = "entrypoint", KindService = "service";
     private const string RefDispatch = "dispatch", RefInstantiation = "instantiation", RefTypeReference = "type-reference";
@@ -388,6 +392,34 @@ public static partial class TestProjectDiscovery {
         }
         return -1;
     }
+    // Include unrelated tests when checking uniqueness. Filtering to the current slice first
+    // would incorrectly turn a shared method name into a unique one.
+    internal static IReadOnlyDictionary<string, string?> TestIdentities(AnalysisResult result) {
+        var cache = DiscoveryCache.GetOrCreateValue(result);
+        if (cache.TestIdentities is { } existing) return existing;
+        var names = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var file in LoadTestSourceFiles(result, new(result.Projects.Where(IsTestProject)))) {
+            var code = file.Source.Code;
+            var masked = file.Mask.CodeOnly(0, code.Length);
+            var lines = ComputeLineStarts(code);
+            foreach (var decl in file.Scan.Classes) {
+                if (decl.BodySpan.End <= decl.BodySpan.Start) continue;
+                var members = ParseClassMembers(decl, file.Scan, code, masked, file.Mask, lines);
+                foreach (var method in members.TestMethods) {
+                    var full = $"{decl.FullName}.{method.Name}";
+                    var shortName = $"{decl.Name}.{method.Name}";
+                    Add(full);
+                    if (shortName != full) Add(shortName);
+                    Add(method.Name);
+                    void Add(string key) {
+                        if (!names.TryAdd(key, full)) names[key] = null;
+                    }
+                }
+            }
+        }
+        return cache.TestIdentities = names;
+    }
+
     private static IReadOnlyList<ParsedTestFile> LoadTestSourceFiles(AnalysisResult result, HashSet<ProjectInfo> testProjects) {
         var cache = DiscoveryCache.GetOrCreateValue(result);
         if (cache.TestFiles is { } cached) return cached;

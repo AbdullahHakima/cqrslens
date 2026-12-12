@@ -73,6 +73,7 @@ public static class CliParser {
                     options.WriteBaselinePath = reader.ReadValue("--write-baseline", "a value, e.g. --write-baseline cqrslens-baseline.json");
                     break;
                 case "--diff": options.DiffPath = reader.ReadValue("--diff", "a value, e.g. --diff base-architecture.json"); break;
+                case "--legacy-diff-json": options.LegacyDiffJson = true; break;
                 case "--diff-output": options.DiffOutputPath = reader.ReadValue("--diff-output", "a value, e.g. --diff-output cqrslens-diff.md"); break;
                 case "--sarif": options.SarifPath = reader.ReadValue("--sarif", "a value, e.g. --sarif cqrslens.sarif"); break;
                 case "--summary": options.SummaryPath = reader.ReadValue("--summary", "a value, e.g. --summary cqrslens-summary.md"); break;
@@ -184,8 +185,12 @@ public static class CliParser {
         if (options.Path is null) throw new CliParseException("error: pass a folder to scan.", showUsage: true);
         if (options.Format is not null && !SupportedFormats.Contains(options.Format))
             throw new CliParseException($"error: unknown format '{options.Format}' - use md, html, json or agent.");
+        if (options.StreamsSlice && options.GitHubAnnotations)
+            throw new CliParseException("error: --github-annotations requires -o when streaming a slice.");
         if (options.BaselinePath is not null && options.WriteBaselinePath is not null)
             throw new CliParseException("error: use either --baseline or --write-baseline, not both.");
+        if (options.LegacyDiffJson && options.DiffOutputPath?.EndsWith(".json", StringComparison.OrdinalIgnoreCase) != true)
+            throw new CliParseException("error: --legacy-diff-json requires --diff-output FILE.json.");
         if (options.DiffOutputPath is not null && options.DiffPath is null) throw new CliParseException("error: --diff-output requires --diff <path-or-json>.");
         if (options.ImpactKind is not null && options.ImpactTarget is null) throw new CliParseException("error: --impact-kind requires --impact <target>.");
         if (options.TestResultsPath is not null && options.TddCheckPath is null)
@@ -195,8 +200,9 @@ public static class CliParser {
         if (activeJsonModes > 1) throw new CliParseException("error: use only one of --proposal, --slice-design, --draft-slice, --impact, or --tdd-check.");
         if (options.ProposalPath is not null) ValidateModelingCommand(options, "--proposal", allowStrict: true);
         if (options.SliceDesignPath is not null) ValidateModelingCommand(options, "--slice-design", allowStrict: true);
-        if (options.DraftSliceRequest is not null && (HasReportOptions(options) || options.Strict))
-            throw new CliParseException("error: --draft-slice writes JSON to stdout and cannot be combined with scan report, CI, or MCP options.");
+        if (options.DraftSliceRequest is not null && (options.Format is not (null or "json") ||
+            options.RenderModeSpecified || HasScanOnlyOptions(options) || options.Strict))
+            throw new CliParseException("error: --draft-slice supports JSON and optional -o, without scan, CI, or MCP options.");
         if (options.ImpactTarget is not null) ValidateModelingCommand(options, "--impact", allowStrict: false);
         if (options.TddCheckPath is not null) ValidateModelingCommand(options, "--tdd-check", allowStrict: true);
     }
@@ -214,8 +220,6 @@ public static class CliParser {
            options.SarifPath is not null || options.SummaryPath is not null || options.GitHubAnnotations ||
            options.CiRoot is not null || options.ExportSvgDirectory is not null || options.ExportMermaidDirectory is not null ||
            options.Profile || options.WatermarkSpecified || options.GeneratedAt is not null;
-    private static bool HasReportOptions(CliOptions options) => options.Output is not null || options.Format is not null || options.RenderModeSpecified ||
-           HasScanOnlyOptions(options);
 
     internal sealed class ArgumentReader {
         private readonly string[] _args;
@@ -224,7 +228,8 @@ public static class CliParser {
         public bool MoveNext() => ++_index < _args.Length;
         public string Current => _args[_index];
         public string ReadValue(string option, string expected) {
-            if (_index + 1 >= _args.Length)
+            if (_index + 1 >= _args.Length || _args[_index + 1].StartsWith("--", StringComparison.Ordinal)
+                || _args[_index + 1] is "-o" or "-h")
                 throw new CliParseException($"error: {option} needs {expected}");
             return _args[++_index];
         }
@@ -279,7 +284,7 @@ public static class CliParser {
                     ("--slice-design PATH", "Compare a saved *.slice.json file or directory against the scan across Command, Query, Request, " +
                         "Endpoint, Grpc, Worker, Consumer, or Service kinds (--format json|md|html, -o, --render, --strict)."), ("--draft-slice REQUEST",
                         "Draft a schema-valid v1 slice design JSON from scanned facts for REQUEST (CQRS request, direct endpoint, " +
-                        "gRPC method, worker, consumer, or service). Writes JSON to stdout."), ("--impact TARGET",
+                        "gRPC method, worker, consumer, or service). Writes draft JSON to stdout or a ready-to-verify design with -o."), ("--impact TARGET",
                         "Trace bidirectional dependency, slice, entrypoint, cross-service flow, and test-coverage impact for " +
                         "TARGET (--format json|md|html, -o, --render)."), ("--impact-kind KIND",
                         "Optional target kind for --impact: project, entity, dbcontext, datastore, service, notification, handler, request, entrypoint, or event."),
@@ -297,6 +302,7 @@ public static class CliParser {
                     ("--write-baseline FILE", "Record current checks as the baseline, then continue."),
                     ("--sarif FILE", "Also write SARIF 2.1.0 for code scanning."),
                     ("--diff PATH_OR_JSON", "Compare against a base ARCHITECTURE.json or solution folder."),
+                    ("--legacy-diff-json", "Use schema 1 JSON without endpoint changes. Requires --diff-output FILE.json."),
                     ("--diff-output FILE", "Write the architecture diff report (.md for PR comments, or .json)."),
                     ("--github-annotations", "Emit file/line GitHub Actions annotations."),
                     ("--ci-root DIR", "Repository root used to rebase annotation and SARIF paths."),

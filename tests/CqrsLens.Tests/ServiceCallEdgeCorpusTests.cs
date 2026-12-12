@@ -22,10 +22,11 @@ public sealed class ServiceCallEdgeCorpusTests
     private const string BuyerRepository = "eShop.Ordering.Infrastructure.Repositories.BuyerRepository";
     private const string OrderingIntegrationEventService = EsIntegration + "OrderingIntegrationEventService";
     private const string OrderingIntegrationEventInterface = EsIntegration + "IOrderingIntegrationEventService";
-    private const string EventLogInterface = "IIntegrationEventLogService";
-    private const string EventLogService = "IntegrationEventLogService";
+    private const string LogServices = "eShop.IntegrationEventLogEF.Services.";
+    private const string EventLogInterface = LogServices + "IIntegrationEventLogService";
+    private const string EventLogService = LogServices + "IntegrationEventLogService";
 
-    /// <summary>The 13 hand-audited eShop edges (all present in the accepted 32).</summary>
+    /// <summary>The 13 hand-audited eShop edges.</summary>
     private static readonly HashSet<(string From, string Via, string Method, string To)> EshopPilot13 = new()
     {
         (EsCommands + "CancelOrderCommandHandler", OrderRepoInterface, "GetAsync", OrderRepository),
@@ -68,12 +69,11 @@ public sealed class ServiceCallEdgeCorpusTests
         var edges = ReadEdgesFromJson(root);
         var tuples = edges.Select(e => (e.From, e.Via, e.Method, e.To)).ToHashSet();
 
-        // Ruling on CP1 §4: notification handlers are sources, so the 7 domain-event
-        // handlers contribute 19 edges on top of the 13 hand-audited command/service edges.
-        Assert.Equal(32, edges.Count);
-        Assert.Empty(EshopPilot13.Except(tuples));
-        Assert.Empty(EshopDomainEvent19.Except(tuples));
-        Assert.Equal(EshopPilot13.Count + EshopDomainEvent19.Count, edges.Count);
+        var expected = EshopPilot13.Union(EshopDomainEvent19).Union(OtherServiceCalls()).ToHashSet();
+        Assert.Equal(49, expected.Count);
+        Assert.Equal(expected.Count, edges.Count);
+        Assert.Empty(expected.Except(tuples));
+        Assert.Empty(tuples.Except(expected));
         Assert.All(edges, e => Assert.Equal("serviceCall", e.Kind));
     }
 
@@ -126,6 +126,36 @@ public sealed class ServiceCallEdgeCorpusTests
         Assert.NotNull(document);
         Assert.Equal(1, document!.SchemaVersion);
         return document.ServiceCallEdges ?? new List<JsonServiceCallEdge>();
+    }
+
+    // Pinned eShop sources outside the original command and notification handler tables.
+    private static IEnumerable<(string From, string Via, string Method, string To)> OtherServiceCalls()
+    {
+        const string catalog = "eShop.Catalog.API.IntegrationEvents.CatalogIntegrationEventService";
+        const string bus = "eShop.EventBus.Abstractions.IEventBus";
+        const string rabbit = "eShop.EventBusRabbitMQ.RabbitMQEventBus";
+        yield return (OrderingIntegrationEventService, bus, "PublishAsync", rabbit);
+        yield return (catalog, bus, "PublishAsync", rabbit);
+        foreach (var method in new[] { "MarkEventAsInProgressAsync", "MarkEventAsPublishedAsync", "MarkEventAsFailedAsync", "SaveEventAsync" })
+            yield return (catalog, EventLogInterface, method, EventLogService);
+
+        const string client = "eShop.ClientApp.Services.";
+        const string identity = client + "Identity.IdentityService";
+        const string settings = client + "Settings.SettingsService";
+        yield return (identity, client + "Settings.ISettingsService", "GetUserTokenAsync", settings);
+        yield return (identity, client + "Settings.ISettingsService", "SetUserTokenAsync", settings);
+        yield return (client + "Location.LocationService", client + "Identity.IIdentityService", "GetAuthTokenAsync", identity);
+
+        const string web = "eShop.WebApp.Services.";
+        const string state = web + "BasketState";
+        const string basket = web + "BasketService";
+        const string items = "eShop.WebAppComponents.Services.CatalogService";
+        foreach (var method in new[] { "GetAuthenticationStateAsync", "GetBuyerIdAsync", "GetUserNameAsync" })
+            yield return (state, "AuthenticationStateProvider", method, "ServerAuthenticationStateProvider");
+        foreach (var method in new[] { "GetBasketAsync", "UpdateBasketAsync", "DeleteBasketAsync" })
+            yield return (state, basket, method, basket);
+        yield return (state, web + "OrderingService", "CreateOrder", web + "OrderingService");
+        yield return (state, items, "GetCatalogItems", items);
     }
 
     private static HashSet<(string, string, string, string)> BuildDomainEventEdges()

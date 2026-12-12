@@ -227,6 +227,8 @@ cqrslens samples/SampleShop --tdd-check samples/SampleShop/create-order.slice.js
 cqrslens samples/SampleShop --tdd-check samples/SampleShop --test-results TestResults/run.trx --format html --render svg -o tdd-batch.html
 ```
 
+A passing TRX result must identify a discovered method for the slice. A bare method or short class name is accepted only when unique across the scanned tests. A conflicting namespace or a matching class suffix cannot establish verification.
+
 Passing a directory to `--tdd-check` discovers all `*.slice.json` specs recursively, shares one static scan and parsed `.trx` summary, and emits a batch `TddBatchEvaluation` (with per-phase rollups, strict exit `4` whenever the aggregate phase is not `verified`, and Markdown/HTML summary tables + SVG badges).
 
 | Phase | Meaning |
@@ -254,6 +256,8 @@ project boundaries stayed clean.
 - **DTD/XXE-safe XML & bounded reads**: `.csproj`, `Directory.Build.*`, and `.trx` parsing disallow DTDs/external entities (`SafeXmlLoader`), and config/report/baseline/proposal/design readers enforce a 32 MB size limit (`BoundedFileReader`).
 
 ## Universal non-MediatR modeling examples
+
+Without an output path, `--draft-slice` prints a JSON envelope containing the status, design and open questions. With `-o` it saves only the design, ready for `--slice-design`. An unresolved or ambiguous target leaves the output file unchanged.
 
 CqrsLens works cleanly on repositories with zero MediatR/Wolverine usage (verified on `dotnet/eShop` commit `3c6e531a`, `nopCommerce` commit `0344b617`, and a synthetic zero-MediatR multi-project suite):
 

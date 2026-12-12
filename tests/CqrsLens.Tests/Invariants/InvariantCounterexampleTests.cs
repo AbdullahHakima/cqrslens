@@ -611,7 +611,7 @@ public sealed class InvariantCounterexampleTests
     }
 
     [Fact]
-    public void CE5_2_EndpointOnlyChangeLeavesArchitectureDiffHasChangesFalse()
+    public void CE5_2_EndpointOnlyChangeIsAnArchitectureChange()
     {
         var a = PropertyGenerators.MinimalAnalysisResult();
         a.Projects.Add(PropertyGenerators.MakeProject("Shop.Api", "Api"));
@@ -621,7 +621,7 @@ public sealed class InvariantCounterexampleTests
 
         var diff = ArchitectureDiffer.Compare(a, b);
         Assert.True(diff.Endpoints.HasChanges);
-        Assert.False(diff.HasChanges, "CE-5.2: Endpoints delta is intentionally excluded from ArchitectureDiff.HasChanges.");
+        Assert.True(diff.HasChanges);
     }
 
     [Fact]
@@ -802,7 +802,7 @@ public sealed class InvariantCounterexampleTests
     }
 
     [Fact]
-    public void CE6_7_TddEvaluatorAllowsVerifiedOnGenericSuffixCollision()
+    public void CE6_7_TddEvaluatorRejectsGenericSuffixCollision()
     {
         using var scope = new TempSolutionScope("ce67");
         scope.Write("Shop.Tests/Shop.Tests.csproj", PropertyGenerators.BuildCsproj(packageRefs: ["xunit"]));
@@ -837,7 +837,8 @@ public sealed class InvariantCounterexampleTests
         ]);
 
         var eval = TddCycleEvaluator.Evaluate(r, design, trx);
-        Assert.Equal("verified", eval.Phase);
+        Assert.Equal("green_incomplete", eval.Phase);
+        Assert.Empty(eval.MatchingPassedTests);
     }
 
     [Fact]

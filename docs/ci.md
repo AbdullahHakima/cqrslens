@@ -16,7 +16,7 @@ permissions:
 steps:
   - uses: actions/checkout@v4
 
-  - uses: AbdullahHakima/cqrslens@v1.1.0
+  - uses: AbdullahHakima/cqrslens@main  # Pin a reviewed commit SHA in production
     with:
       path: src
       output: ARCHITECTURE.md
@@ -30,7 +30,10 @@ steps:
       annotations: 'true'
 ```
 
-The Action installs the requested NuGet tool version and passes paths relative to
+By default the Action builds its own CLI from the selected Action revision with locked dependencies.
+Only the tool is built. The scanned project is read as source.
+Set `version` to a published NuGet version to override that default. The v1.1.0
+package predates slice and TDD checks. The Action passes paths relative to
 the repository root. It uploads `cqrslens-architecture-report`,
 `cqrslens-architecture-diff` (when a diff is generated), and `cqrslens-sarif`
 artifacts even when the strict check fails.
@@ -72,7 +75,10 @@ update a sticky pull request comment marked with
 | `sarif-output` | `cqrslens-results.sarif` | SARIF path; empty disables SARIF. |
 | `upload-sarif` | `false` | Upload SARIF to GitHub code scanning. |
 | `annotations` | `true` | Emit file/line annotations for new findings. |
-| `version` | release version | NuGet tool version installed by the Action. |
+| `slice-design` | empty | Verify a slice contract or directory. |
+| `tdd-check` | empty | Check the TDD phase of a contract or directory. |
+| `test-results` | empty | TRX results for the TDD check. |
+| `version` | `source` | Build the selected Action revision or supply an exact NuGet version. |
 
 Outputs: `report-path`, `sarif-path`, and `diff-path`.
 
@@ -108,6 +114,8 @@ cqrslens src \
 - `--diff-output FILE` writes the architecture diff report as PR-comment-ready
   Markdown (with `<!-- cqrslens-architecture-diff -->` and a Mermaid CQRS delta
   diagram) or as structured JSON when `FILE` ends with `.json`.
+- Schema 2 includes endpoint changes in `hasChanges`, `summary.endpoints` and `endpoints`.
+  Use `--legacy-diff-json` with a JSON diff output for consumers that require the original schema 1.
 - `--sarif FILE` writes SARIF 2.1.0 alongside the normal report. Results include
   rule metadata, source locations, stable fingerprints and `baselineState`
   (`new` / `unchanged`) when a baseline is present.

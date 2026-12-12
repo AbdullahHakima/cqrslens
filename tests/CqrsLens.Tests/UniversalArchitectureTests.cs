@@ -613,6 +613,60 @@ public sealed class UniversalArchitectureTests : IDisposable
         File.WriteAllText(path, contents);
     }
 
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void StoredConstructorDependenciesFormACycleWithoutCreatingCalls(AnalysisMode mode)
+    {
+        WriteFile("Shop.Services.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        WriteFile("Services.cs", """
+            namespace Shop.Services;
+            public interface IOrders { }
+            public interface IStock { }
+            public sealed class Orders : IOrders {
+                private readonly IStock stock;
+                public Orders(IStock stock) { this.stock = stock; }
+            }
+            public sealed class Stock(IOrders orders) : IStock {
+                private readonly IOrders ordersField = orders;
+            }
+            public static class Registry {
+                public static void Register(IServiceCollection services) {
+                    services.AddScoped<IOrders, Orders>();
+                    services.AddScoped<IStock, Stock>();
+                }
+            }
+            """);
+        var result = Analyze(mode);
+        Assert.Empty(result.ServiceCallEdges);
+        var cycle = Assert.Single(result.Checks, x => x.Code == ArchitectureChecker.CircularServiceDependencyCode);
+        Assert.Equal("Shop.Services.Orders -> Shop.Services.Stock -> Shop.Services.Orders", cycle.Target);
+    }
+
+    [Theory]
+    [InlineData(25, true)]
+    [InlineData(26, true)]
+    [InlineData(50, false)]
+    [InlineData(51, false)]
+    public void LengthLimitNeverSuppressesAnEntireCycle(int size, bool services)
+    {
+        var result = Properties.PropertyGenerators.MinimalAnalysisResult(_root);
+        string Name(int i) => $"Node{i:D3}";
+        for (int i = 0; i < size; i++) {
+            var next = Name((i + 1) % size);
+            if (services)
+                result.ServiceCallEdges.Add(new ServiceCallEdge { From = Name(i), Via = next, To = next, Method = "Run" });
+            else
+                result.Projects.Add(Properties.PropertyGenerators.MakeProject(Name(i), "Other", next));
+        }
+        var rule = services ? ArchitectureChecker.CircularServiceDependencyCode : ArchitectureChecker.CircularProjectDependencyCode;
+        var finding = Assert.Single(ArchitectureChecker.RunChecks(result), f => f.Code == rule);
+        Assert.Equal(string.Join(" -> ", Enumerable.Range(0, size).Select(Name).Append(Name(0))), finding.Target);
+        if (services) result.ServiceCallEdges.RemoveAt(size - 1);
+        else result.Projects[^1].ReferenceNames.Clear();
+        Assert.DoesNotContain(ArchitectureChecker.RunChecks(result), f => f.Code == rule);
+    }
+
     private void CreateZeroMediatRWorkspace()
     {
         WriteFile("Shop.Contracts/Shop.Contracts.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");

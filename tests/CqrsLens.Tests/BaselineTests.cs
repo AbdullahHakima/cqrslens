@@ -28,6 +28,18 @@ public class BaselineTests : IDisposable
         File.WriteAllText(path, contents);
     }
 
+    [Fact]
+    public void BaselineBytesUseOnlyLfAndPreserveEscapedMessage()
+    {
+        var path = Path.Combine(_root, "baseline.json");
+        const string message = "one\r\ntwo";
+        BaselineStore.Write([new CheckFinding(CheckSeverity.Error, "MissingHandler", message)], path);
+        var bytes = File.ReadAllBytes(path);
+        Assert.DoesNotContain((byte)13, bytes);
+        Assert.Equal((byte)10, bytes[^1]);
+        Assert.Equal(message, Assert.Single(BaselineStore.Read(path).Findings).Message);
+    }
+
     private void WriteExistingViolation()
         => WriteFile("Features/PingCommand.cs", """
             namespace App.Features;

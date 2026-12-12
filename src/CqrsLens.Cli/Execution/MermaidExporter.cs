@@ -21,12 +21,13 @@ internal static class MermaidExporter {
     internal static IReadOnlyList<string> Export(AnalysisResult result, string directory, CqrsMapSplitMode cqrsMapSplit)
         => Export(result, directory, cqrsMapSplit, focusService: null, excludeTests: false);
     internal static IReadOnlyList<string> Export(AnalysisResult result, string directory, CqrsMapSplitMode cqrsMapSplit,
-        string? focusService, bool excludeTests) {
+        string? focusService, bool excludeTests) => Export(SvgExporter.BuildDiagrams(result, cqrsMapSplit, focusService, excludeTests), directory);
+
+    internal static IReadOnlyList<string> Export(IReadOnlyList<(string Name, string Source)> diagrams, string directory) {
         var fullDirectory = Path.GetFullPath(directory);
         if (File.Exists(fullDirectory)) {
             throw new CliFailureException($"--export-mermaid path is a file, not a directory: {directory}", ExitCodes.Usage);
         }
-        var diagrams = SvgExporter.BuildDiagrams(result, cqrsMapSplit, focusService, excludeTests);
         try {
             Directory.CreateDirectory(fullDirectory);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) {

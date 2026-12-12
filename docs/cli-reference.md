@@ -64,7 +64,7 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--slice FILTER` | Traces CQRS vertical slices or direct operations (Minimal API/MVC, gRPC, workers, consumers, services) matching `FILTER`. Streams to stdout when `-o` is omitted. |
 | `--proposal FILE` | Evaluates proposed projects and reference additions/removals against the scanned topology (`--strict`, `--format json\|md\|html`). |
 | `--slice-design PATH` | Verifies a `*.slice.json` file or directory of slice contracts across CQRS (`Command`, `Query`, `Request`) and universal (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`) kinds (`--strict`). |
-| `--draft-slice REQUEST` | Drafts a schema-valid v1 `SliceDesign` JSON to stdout from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. |
+| `--draft-slice REQUEST` | Writes a draft envelope to stdout or a v1 `SliceDesign` file with `-o` from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. |
 | `--impact TARGET` | Traces bounded bidirectional impact across projects, slices, entrypoints, integration flows, services, data stores, entities, and static test references. |
 | `--impact-kind KIND` | Disambiguates `--impact`: `project`, `entity`, `dbcontext`, `datastore`, `service`, `notification`, `handler`, `request`, `entrypoint`, or `event`. |
 | `--tdd-check FILE\|DIR` | Evaluates closed-loop TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) for one spec or a directory (`--strict`). |
@@ -72,6 +72,10 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--markers LIST` | Extra CQRS request root interfaces, e.g. `ICommand,IQuery,IMessage`. |
 | `--handler-markers LIST` | Extra CQRS handler wrapper roots for external packages, e.g. `ICommandHandler,IQueryHandler`. |
 | `--config FILE` | Explicit JSON config file (defaults to `<path>/.cqrslens.json` when present). See [Configuration](configuration.md). |
+
+Use `--draft-slice NAME --format json -o name.slice.json` to save a contract directly. Without `-o`, stdout includes the full draft and its status.
+For paths beginning with a switch, use a relative prefix such as `./--strict`.
+A streamed `--slice` honors strict checks, baselines and side files. Use `-o` with GitHub annotations to keep the two outputs separate.
 
 ### Checks, CI & Diffing
 
@@ -82,6 +86,7 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--write-baseline FILE` | Writes current check findings to `FILE` and continues. |
 | `--sarif FILE` | Writes SARIF 2.1.0 results for code scanning. |
 | `--diff PATH_OR_JSON` | Compares the current scan against a saved `ARCHITECTURE.json` snapshot or base checkout folder. |
+| `--legacy-diff-json` | Preserve schema 1 for older consumers of `--diff-output FILE.json`. The default schema 2 includes endpoint changes in the summary, item lists and `hasChanges`. |
 | `--diff-output FILE` | Writes a PR-ready Markdown diff (`<!-- cqrslens-architecture-diff -->` + Mermaid delta diagram) or `.json` diff. |
 | `--github-annotations` | Emits file/line GitHub Actions workflow annotations. |
 | `--ci-root DIR` | Repository root used to rebase annotation and SARIF paths. See [CI Integration](ci.md). |

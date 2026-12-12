@@ -79,7 +79,7 @@ internal static class McpPathGuard {
             return true;
         } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { fullPath = string.Empty; return false; }
     }
-    private static bool TryResolveCanonicalPath(string normalizedPath, out string canonicalPath, out string? error) {
+    internal static bool TryResolveCanonicalPath(string normalizedPath, out string canonicalPath, out string? error) {
         canonicalPath = string.Empty;
         error = null;
         var current = Path.TrimEndingDirectorySeparator(normalizedPath);

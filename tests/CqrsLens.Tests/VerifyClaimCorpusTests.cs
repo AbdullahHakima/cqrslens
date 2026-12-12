@@ -32,6 +32,7 @@ public sealed class VerifyClaimCorpusTests
 
         var check = AgentClaimVerifier.Verify(result, claim.Subject, claim.Relation, claim.Object);
 
+        _output.WriteLine($"Basis: {check.Basis} {check.Reason} {check.Detail}");
         Assert.Equal(claim.ExpectedVerdict, check.Verdict);
 
         if (check.Verdict == ClaimVerdict.NotDeterminable)
