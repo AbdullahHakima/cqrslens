@@ -38,8 +38,17 @@ internal static partial class IntegrationFlowDiscovery {
         var aspireResourceToProject = DiscoverAspireReferenceFlows(context, flows);
         DiscoverClientFlows(context, aspireResourceToProject, flows);
         DiscoverSharedDbContextFlows(context, flows);
-        var deduped = new Dictionary<(IntegrationFlowKind Kind, string From, string To, string Label, string? Msg), IntegrationFlowEdge>();
-        foreach (var edge in flows) deduped.TryAdd((edge.Kind, edge.FromProject, edge.ToProject, edge.Label, edge.MessageType), edge);
+        // Project names repeat across copies of one system (book chapters, before/after exercises); the owning project file of the
+        // source location keeps one edge per copy, so the workspace topology can pin each to its own solution.
+        var deduped = new Dictionary<(IntegrationFlowKind Kind, string From, string To, string Label, string? Msg, string? Owner), IntegrationFlowEdge>();
+        var ownerCache = new Dictionary<string, string?>(StringComparer.Ordinal);
+        string? OwnerOf(SourceLocation? location) {
+            if (location is null || string.IsNullOrEmpty(location.File)) return null;
+            if (ownerCache.TryGetValue(location.File, out var cached)) return cached;
+            var full = Path.Combine(context.Result.RootPath, location.File.Replace('/', Path.DirectorySeparatorChar));
+            return ownerCache[location.File] = ProjectLocator.FindOwningProject(context.Result.Projects, full)?.FilePath;
+        }
+        foreach (var edge in flows) deduped.TryAdd((edge.Kind, edge.FromProject, edge.ToProject, edge.Label, edge.MessageType, OwnerOf(edge.Location)), edge);
         context.Result.IntegrationFlows.AddRange(deduped.Values.OrderBy(f => f.Kind).ThenBy(f => f.FromProject, StringComparer.OrdinalIgnoreCase)
             .ThenBy(f => f.ToProject, StringComparer.OrdinalIgnoreCase)
             .ThenBy(f => f.Label, StringComparer.Ordinal).ThenBy(f => f.MessageType ?? "", StringComparer.Ordinal));
@@ -58,6 +67,9 @@ internal static partial class IntegrationFlowDiscovery {
         }
         foreach (var hit in context.GetPublishedEvents()) {
             if (string.IsNullOrWhiteSpace(hit.ProjectName)) continue;
+            // A generic envelope (EventEnvelope<CartFinalized>) names its wrapper, not its payload: matching on the wrapper's
+            // simple name would wire every handler of any envelope, so the publish stays unlinked.
+            if (!hit.IsTopic && hit.TypeArgumentCount > 0) continue;
             var matched = hit.IsTopic ? (byTopic.TryGetValue(hit.EventSimpleName, out var t) ? t : null)
                 : (!string.IsNullOrEmpty(hit.ResolvedFullName) && byFull.TryGetValue(hit.ResolvedFullName, out var ex) && ex.Count > 0 ? ex
                     : (bySimple.TryGetValue(hit.EventSimpleName, out var sm) && sm.Count > 0 ? sm : null));
@@ -145,6 +157,7 @@ internal static partial class IntegrationFlowDiscovery {
                 resToProj.TryAdd(resName, resolved);
                 aspireResourceToProject.TryAdd(resName, resolved);
                 projectCalls.Add((m.Index, resolved, resName));
+                context.AspireProjectCalls.Add((resolved, resName, SourceLocation.Create(file.Path, context.Result.RootPath, file.Code, m.Index)));
             }
             foreach (var m in DeepSliceSyntax.SafeMatches(AspireWithReferenceRegex(), file.Code)) {
                 if (!mask.IsCode(m.Index)) continue;

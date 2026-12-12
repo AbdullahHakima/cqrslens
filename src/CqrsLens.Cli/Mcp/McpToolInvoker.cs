@@ -78,7 +78,10 @@ internal static class McpToolInvoker {
         return toolName switch {
             "get_architecture_dna" => McpResponses.BuildToolResult(idNode,
                 AgentReportGenerator.GenerateDnaAndIndex(result, arguments.IncludeIndex), isError: false),
-            "trace_slice" => TraceSlice(idNode, result, arguments), "get_data_model" => DataModel(idNode, result, arguments), "trace_entity_impact" => McpResponses.BuildToolResult(
+            "trace_slice" => TraceSlice(idNode, result, arguments), "get_data_model" => DataModel(idNode, result, arguments),
+            "get_workspace_topology" => IsJsonFormat(arguments.Format)
+                ? McpResponses.BuildStructuredToolResult(idNode, JsonNode.Parse(JsonReportGenerator.GenerateWorkspace(result))!.AsObject())
+                : McpResponses.BuildToolResult(idNode, WorkspaceTopologyRenderer.GenerateMarkdown(result), isError: false), "trace_entity_impact" => McpResponses.BuildToolResult(
                 idNode, AgentReportGenerator.GenerateEntityImpact(result, arguments.Entity!,
                     string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase), arguments.Limit),
                 isError: false), "check_architecture" => McpResponses.BuildToolResult(idNode, IsGrouped(arguments.GroupBy)
@@ -145,7 +148,7 @@ internal static class McpToolInvoker {
             return $"error: 'limit' must be between 1 and {maxLimit} (omit it for the default).";
         if (!string.IsNullOrWhiteSpace(arguments.Match) && !string.Equals(arguments.Match, "exact", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase)) { return "error: 'match' must be 'exact' or 'contains'."; }
-        if (toolName is "trace_slice" or "get_data_model" && !string.IsNullOrWhiteSpace(arguments.Format) &&
+        if (toolName is "trace_slice" or "get_data_model" or "get_workspace_topology" && !string.IsNullOrWhiteSpace(arguments.Format) &&
             !string.Equals(arguments.Format, "text", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(arguments.Format, "json", StringComparison.OrdinalIgnoreCase)) { return "error: 'format' must be 'text' or 'json'."; }
         if (toolName == "check_architecture" && arguments.Rules is { Count: > 0 }) {

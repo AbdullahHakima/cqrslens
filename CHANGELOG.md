@@ -6,6 +6,18 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- **Cross-solution microservices** ([design](docs/design/cross-solution-microservices.md)), identical in text and Roslyn mode:
+  - Workspace topology for a folder with several solutions: solution roles (unit, duplicate, subset, aggregate), deployable
+    units formed by shared host projects (service, orchestration, library, tests), evidence links and systems.
+  - Links: integration events whose consumer references the contract package or project, HTTP clients, `.proto`
+    client/server stubs, Aspire references, and docker-compose `depends_on`/service URLs. Ambiguous evidence is refused
+    and counted (`refusedLinks`). Two linked service units add **Microservices / Distributed** to the styles.
+  - `cqrslens A.sln B.slnx` scans several solutions as one workspace; `--workspace` prints the topology as Markdown or JSON.
+  - JSON `workspace` section, a Markdown/HTML **Workspace Topology** section with a Mermaid unit graph, an agent line and a
+    console row. New MCP tool `get_workspace_topology` (16 tools).
+  - Project evaluation reads `AssemblyName`, `PackageId` and `<Protobuf>` items; compose, `.proto` and Dockerfile changes
+    invalidate the incremental cache and the MCP fingerprint.
+
 - **EF Core data model (#6)**, identical in text and Roslyn mode:
   - Entities registered with `modelBuilder.Entity<T>()`, `ApplyConfiguration(new XConfig())` or
     `ApplyConfigurationsFromAssembly(...)` join their DbContext. Expression-bodied `OnModelCreating`/`Configure` are read.
@@ -75,6 +87,11 @@ All notable changes to CqrsLens are documented here.
 
 ### Fixed
 
+- Publishes through a static factory (`Publish(ContractSignedEvent.Create(id))`) are detected, and a publish call inside a
+  method body is no longer mistaken for a method header.
+- A generic envelope publish (`new EventEnvelope<CartFinalized>(...)`) no longer links to every envelope handler by the
+  wrapper's name (18 false integration flows on eventsourcing).
+- Integration flows from repeated copies of a project name (sample chapters) are kept per owning project instead of collapsed.
 - Text mode missed properties whose accessors have bodies (`public int Id { get => _id; protected set => _id = value; }`),
   so eShop `Entity.Id` and jt-clean `TodoItem.Done` were absent from the ER diagram (#6).
 - MCP architecture diffs now show project reference changes and identify

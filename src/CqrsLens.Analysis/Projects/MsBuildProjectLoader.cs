@@ -160,6 +160,18 @@ internal static class MsBuildProjectLoader {
                         }
                         break;
                     }
+                    case "AssemblyName": {
+                        if (el.Parent?.Name.LocalName == "PropertyGroup" && SubstituteNameProperties(el.Value, info, xmlDir) is { } name) info.AssemblyName = name;
+                        break;
+                    }
+                    case "PackageId": {
+                        if (el.Parent?.Name.LocalName == "PropertyGroup" && SubstituteNameProperties(el.Value, info, xmlDir) is { } id) info.PackageId = id;
+                        break;
+                    }
+                    case "Protobuf": {
+                        AddProtobufItems(info, el, xmlDir);
+                        break;
+                    }
                     case "EnableDefaultCompileItems": {
                         if (string.Equals(el.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase)) info.EnableDefaultCompileItems = false;
                         else if (string.Equals(el.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)) info.EnableDefaultCompileItems = true;
@@ -257,6 +269,43 @@ internal static class MsBuildProjectLoader {
             if (!raw.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !raw.EndsWith('*')) continue;
             var absolute = CompileItemOwnership.NormalizeAbsolute(info.DirectoryPath, raw);
             if (absolute is not null && !target.Contains(absolute, StringComparer.OrdinalIgnoreCase)) target.Add(absolute);
+        }
+    }
+    /// <summary>
+    /// The literal value of a name-like property after substituting <c>$(MSBuildProjectName)</c>, <c>$(AssemblyName)</c> and
+    /// <c>$(MSBuildThisFileDirectory)</c>; null when anything else is still unevaluated, so a guess is never stored.
+    /// </summary>
+    internal static string? SubstituteNameProperties(string raw, ProjectInfo info, string xmlDir) {
+        var projectName = Path.GetFileNameWithoutExtension(info.FilePath);
+        var value = raw.Trim()
+            .Replace("$(MSBuildProjectName)", projectName, StringComparison.OrdinalIgnoreCase)
+            .Replace("$(AssemblyName)", info.AssemblyName ?? projectName, StringComparison.OrdinalIgnoreCase)
+            .Replace("$(MSBuildThisFileDirectory)", xmlDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return value.Length == 0 || value.Contains('$', StringComparison.Ordinal) ? null : value;
+    }
+    private static void AddProtobufItems(ProjectInfo info, XElement el, string xmlDir) {
+        var rawItems = el.Attribute("Include")?.Value;
+        if (string.IsNullOrWhiteSpace(rawItems)) return;
+        var services = (el.Attribute("GrpcServices")?.Value ?? el.Elements().FirstOrDefault(e => e.Name.LocalName == "GrpcServices")?.Value)?.Trim();
+        services = services switch {
+            null or "" => "Both",
+            _ when services.Equals("Server", StringComparison.OrdinalIgnoreCase) => "Server",
+            _ when services.Equals("Client", StringComparison.OrdinalIgnoreCase) => "Client",
+            _ when services.Equals("None", StringComparison.OrdinalIgnoreCase) => "None",
+            _ when services.Equals("Both", StringComparison.OrdinalIgnoreCase) => "Both",
+            _ => null, // an MSBuild expression: no claim either way
+        };
+        if (services is null) return;
+        foreach (var raw in rawItems.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+            // Item paths are relative to the project directory, also when the item is written in an imported file.
+            if (SubstituteNameProperties(raw, info, xmlDir) is not { } path || path.Contains('*', StringComparison.Ordinal) ||
+                !path.EndsWith(".proto", StringComparison.OrdinalIgnoreCase)) continue;
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(info.DirectoryPath, path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar))); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            var item = new ProtobufItem(full.Replace('\\', '/'), services);
+            info.ProtobufItems.RemoveAll(i => string.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+            info.ProtobufItems.Add(item);
         }
     }
     private static string StripGlobalPrefix(string value) => value.StartsWith("global::", StringComparison.Ordinal) ? value[8..].Trim() : value;

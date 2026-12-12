@@ -46,6 +46,7 @@ public static class CliRunner {
             if (command.Options.ImpactTarget is not null) return ChangeImpactCommand.Run(command.Options, stdout, stderr);
             if (command.Options.TddCheckPath is not null) return TddCycleCommand.Run(command.Options, stdout);
             if (command.Options.Hotspots) return HotspotsCommand.Run(command.Options, stdout);
+            if (command.Options.Workspace) return WorkspaceCommand.Run(command.Options, stdout);
             return ScanCommand.Run(command.Options!, stdout, stderr);
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             throw;
@@ -176,6 +177,16 @@ public static class CliRunner {
         }
     }
 
+    internal static class WorkspaceCommand {
+        public static int Run(CliOptions options, TextWriter stdout) {
+            var scan = ScanPreparer.Prepare(options, requireProjects: false);
+            var result = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
+            var json = options.Format == "json" || (options.Format is null && options.Output?.EndsWith(".json", StringComparison.OrdinalIgnoreCase) == true);
+            ModelingOutputWriter.Write(options, stdout, json ? JsonReportGenerator.GenerateWorkspace(result) : WorkspaceTopologyRenderer.GenerateMarkdown(result));
+            return ExitCodes.Success;
+        }
+    }
+
     internal static class DiffProcessor {
         public static ArchitectureDiff? Run(string? diffPath, string? diffOutputPath, AnalysisMode analysisMode,
             AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null) {
@@ -270,13 +281,16 @@ public static class CliRunner {
         /// <summary>Projects listed by a solution/project file passed as the scan path; null scans the whole folder.</summary>
         public IReadOnlySet<string>? ProjectScope { get; init; }
 
+        /// <summary>The solution files passed together (<c>cqrslens A.sln B.slnx</c>); null for a single path.</summary>
+        public IReadOnlyList<string>? WorkspaceSolutions { get; init; }
+
         /// <summary>Cancels the scan; set by <c>--serve</c>, none for a one-shot run.</summary>
         public CancellationToken CancellationToken { get; init; }
 
         /// <summary>Unsaved editor buffers (<c>--overlays</c> or a <c>--serve</c> run's <c>overlays</c>).</summary>
         public IReadOnlyDictionary<string, string> SourceOverlays { get; init; } = SourceOverlayFile.Empty;
         public AnalysisOptions CreateAnalysisOptions(Action<ScanProgress>? progress = null) => new() {
-            ProjectScope = ProjectScope, CancellationToken = CancellationToken, SourceOverlays = SourceOverlays,
+            ProjectScope = ProjectScope, WorkspaceSolutions = WorkspaceSolutions, CancellationToken = CancellationToken, SourceOverlays = SourceOverlays,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,
             RuleSeverities = Settings.RuleSeverities, ArchitectureRules = Settings.ArchitectureRules, MetricThresholds = Settings.MetricThresholds,

@@ -51,6 +51,10 @@ internal sealed class JsonReportDocument {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<JsonComponentMetrics>? ComponentMetrics { get; set; }
 
+    /// <summary>Additive section: cross-solution topology (units, links, systems). Emitted only when the scan covers two or more solutions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonWorkspace? Workspace { get; set; }
+
     internal sealed class JsonDataStore {
         public string Name { get; set; } = ""; public string Kind { get; set; } = "";
         public string Technology { get; set; } = ""; public string? Provider { get; set; }

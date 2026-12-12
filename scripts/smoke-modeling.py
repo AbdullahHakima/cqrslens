@@ -25,6 +25,7 @@ EXPECTED_TOOLS = {
     "trace_slice",
     "trace_entity_impact",
     "get_data_model",
+    "get_workspace_topology",
     "check_architecture",
     "trace_request_impact",
     "verify_claim",
@@ -121,7 +122,7 @@ def verify_mcp(tool, design):
     expect({"tools", "prompts"} <= responses[1]["capabilities"].keys(), "Missing MCP capabilities")
 
     listed_tools = responses[2]["tools"]
-    expect(len(listed_tools) == 15, f"Expected 15 tools, got {len(listed_tools)}")
+    expect(len(listed_tools) == 16, f"Expected 16 tools, got {len(listed_tools)}")
     expect(EXPECTED_TOOLS == {t["name"] for t in listed_tools}, "Unexpected MCP tool catalog")
     expect(all(t["annotations"]["readOnlyHint"] is True for t in listed_tools), "All MCP tools must be read-only")
 

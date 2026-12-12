@@ -947,3 +947,94 @@ differences are the known single-compilation deltas (P7.5).
   (`BaseConfig<T> : IEntityTypeConfiguration<T>`) are not modelled.
 - Same-named DbContexts in different projects are still merged by Roslyn's single compilation (per-closure compilation, deferred
   in P7.4).
+
+## Cross-solution microservices (branch `feat/cross-solution-microservices`, based on `feat/ef-core-er-diagram`)
+
+A folder with several solutions was scanned as one pile of projects: per-solution styles existed (P3), but nothing said which
+solutions are separate deployables, which are umbrella or copy solutions, and whether the deployables talk to each other. The
+design is in [docs/design/cross-solution-microservices.md](design/cross-solution-microservices.md). Rule: link units only on
+evidence with a File:Line source; refuse and count ambiguous evidence.
+
+### What changed
+
+| Commit | Change |
+|---|---|
+| ce97941 | Design note. |
+| cc3addb | Project evaluation reads `AssemblyName`, `PackageId` (with `$(MSBuildProjectName)` substituted) and `<Protobuf>` items with their `GrpcServices` role. |
+| b7adcc9 | Publish scanner types a static-factory result (`T.Create(...)` returning T). The declaration-header window now stops at statement boundaries; an inline `Publish(T.Create(id))` in a method body was read as a method header and skipped. |
+| d48a7c1 | `WorkspaceTopologyBuilder`: solution roles (unit, duplicate, subset, aggregate), units by shared host projects, links from integration flows, Aspire orchestration and consumed contracts (package or project reference), systems; **Microservices / Distributed** when two service units link. JSON `workspace` section. Integration flows from repeated project names are kept per owning project. |
+| abe1607 | A generic envelope publish (`new EventEnvelope<CartFinalized>(...)`) is not matched by the wrapper's name. |
+| 700b12f | docker-compose `depends_on` and service URLs link services whose builds map to projects (Dockerfile folder, `ENTRYPOINT` dll, build context). Compose, `.proto` and Dockerfile inputs join the incremental stat walk and the MCP fingerprint. |
+| 2b92dc6 | `.proto` client stubs (`GrpcServices="Client"`) link to the single `"Server"` project for the same `package.Service`. |
+| 2a592b9 | Markdown/HTML **Workspace Topology** section (Mermaid unit graph, solutions, units, links, refused counts), HTML nav entry, agent line, console row. |
+| 86893b1 | `cqrslens A.sln B.slnx` scans several solutions as one workspace (common folder, union scope, exactly those solutions); `--workspace` prints the topology as Markdown or JSON. |
+| 7d9514f | MCP tool `get_workspace_topology` (16 tools); docs and package smoke updated. |
+| 52837b0 | README and CHANGELOG. |
+| badcfec | `parity-check.py` compares the workspace (solution roles, units, links, systems, refused). |
+
+### Decisions
+
+- Evidence only. A shared library, a co-hosted project, or two services in one compose file without `depends_on` or a URL is
+  not a link. Infrastructure images never map to a project.
+- Consumed contracts need a reference: the consumer's project must reference the contract by `PackageReference` to the
+  contract's `PackageId`/`AssemblyName`, or by a transitive project reference. Otherwise the link is refused
+  (`unreferenced-contract`).
+- Name targets resolve to the project with the longest shared directory prefix; a tie is refused (`ambiguous-project`).
+- Duplicate order is by path (OrdinalIgnoreCase), so the first solution in path order is the unit and the others are duplicates.
+- gRPC `GrpcServices="Both"` (the SDK default) is neither client nor server; two servers for one service refuse the link.
+- Generic publishes stay unlinked instead of matching by payload; payload matching needs consumer-side envelope unwrapping.
+- The workspace is built only for a whole-root scan or an explicit solution list, so a single `.sln` scan is unchanged.
+
+### Testbed results
+
+Scanned every testbed before (9b5feb4) and after, in both modes, with a fixed `--generated-at`. No architecture style changed
+on any whole-repo scan. Other changes:
+
+- eventsourcing: 18 false integration flows removed (every `EventEnvelope<T>` publish was linked to every envelope handler,
+  including `Core.Testing` → all). The 9 remaining flows are unchanged.
+- evo-arch: 5 more integration flows (static-factory publishes and per-chapter copies). nsb-workshop: 16 more (publishes
+  inside method bodies that the header window hid). ABP, masstransit-twitch, eShop: newly detected publishes in
+  `publishedMessages`; eShop's `IdentifiedCommand<T,R>` now resolves to its full name.
+- Workspace sections:
+
+| Repo | Solutions (roles) | Units | Links | Refused | Distributed |
+|---|---|---|---:|---|---|
+| evo-arch (whole repo) | 8 units | 6 service, 2 library | 0 | ambiguous-project 8 | no |
+| evo-arch Chapter 3 | 3 units | Fitnet, Fitnet.Contracts (service), Fitnet.Common (library) | 2 | none | **yes**: ContractSignedEvent from Fitnet.Contracts to Fitnet.Passes.Api, consumed through the contract package |
+| eventsourcing | 19 units, 1 aggregate | 13 service, 4 library, 1 tests | 0 | ambiguous-project 2 | no |
+| nsb-workshop | 10 units | 9 service | 0 | unreferenced-contract 2 | no |
+| ABP | 30 units, 1 subset | 22 service, 5 library, 3 tests | 0 | compose-service-unmapped 8 | no |
+| eShop | 1 unit, 2 subsets | 1 service | 0 | none | no |
+| eShopOnWeb | 1 unit, 1 duplicate | 1 service | 0 | none | no |
+| eshop-modernizing | 6 units | 3 service, 3 library | 0 | compose-service-unmapped 4 | no |
+| ardalis-clean | 3 units | 3 service | 0 | none | no |
+| mediator-sg | 2 units, 1 subset | 1 service, 1 library | 0 | none | no |
+
+Passing the three Chapter 3 solutions explicitly (`cqrslens Fitnet.Common.slnx Fitnet.Contracts.slnx Fitnet.slnx --workspace`)
+gives the same two links and a distributed system.
+
+**Parity:** `parity-check.py` on 11 targets (the 10 multi-solution testbeds and evo-arch Chapter 3): the workspace fields
+are identical in text and Roslyn mode everywhere. The remaining non-workspace deltas (evo-arch notification handlers and checks,
+diagnostics on several repos, ABP/eshop-modernizing DbContexts) are the same before and after this branch (the known
+single-compilation deltas, P7.5).
+
+### Verification
+
+- .NET: 1351 passed, 68 skipped, 0 failed (1419 total); Release build with warnings as errors: 0 warnings, 0 errors (read from
+  the fullcheck log, not its exit code).
+- `scripts/smoke-modeling.py` passes against the packed and installed CLI (16 tools).
+- Extension unit tests: 74 passing (no extension change; JSON fields are additive).
+
+### Deferred, with reasons
+
+- **Copies of one system in one repo** (evo-arch chapters 2–4 declare the same full type names). Type resolution and bus
+  conventions refuse the ambiguous names, so a whole-repo scan finds no links. Scan one chapter folder, or pass its
+  solutions. Telling copies apart would need per-folder type scopes.
+- **Separate repositories** not checked out under one root: a scan only sees one file tree.
+- **Broker and Kubernetes configuration** (topic bindings, Helm, manifests) and raw `HttpClient` URLs without a
+  registration: no reliable mapping from config to project.
+- **Payload matching for generic envelopes** (`EventEnvelope<T>`): needs consumer-side unwrapping of the handler's type
+  argument.
+- **WebForms and full-framework web projects** are not hosts, so eshop-modernizing's WebForms solutions are library units. This
+  is the existing role classification.
+- ABP's 8 unmapped compose services build from template Dockerfiles that hold no single project; correct to leave unmapped.

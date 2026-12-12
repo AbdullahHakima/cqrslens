@@ -21,7 +21,7 @@ Noctua is a .NET CLI tool and read-only MCP server that statically scans any .NE
 - **Universal data & EF Core ER models**: Maps EF Core / EF6 `DbContext`s (properties, keys, annotations, Fluent API relationships) plus non-EF `DataStores` (`Linq2Db`, `Dapper`, `MongoDB`, `NHibernate`, `ADO.NET`, `Redis`, `Cosmos DB`, `Marten` / `RavenDB`).
 - **Full CQRS depth (when present)**: Links commands/queries, handlers, FluentValidation / FastEndpoints validators, `IPipelineBehavior` chains, domain event fan-outs, dispatch call sites, and per-request sequence diagrams.
 - **Pre-implementation modeling & closed-loop TDD**: Evaluates proposed project references (`--proposal`), traces bidirectional blast radius (`--impact`), drafts/verifies slice contracts (`--draft-slice` / `--slice-design`), and gates TDD phases from `.trx` test runs (`--tdd-check`).
-- **Read-only MCP server**: Exposes 15 evidence-backed tools and 3 hardened workflow prompts over stdio (`cqrslens --mcp`).
+- **Read-only MCP server**: Exposes 16 evidence-backed tools and 3 hardened workflow prompts over stdio (`cqrslens --mcp`).
 - **Message buses as slices**: MassTransit consumers and sagas, NServiceBus, Rebus and Brighter handlers are linked like mediator handlers, with request-client / `Send` / `Publish` dispatch edges.
 - **Custom architecture rules**: dependency and naming rules in `.cqrslens.json` (`architectureRules`) flow into `--strict`, baselines and SARIF ([configuration](docs/configuration.md#custom-architecture-rules)).
 - **Failure paths per slice**: what each slice can throw or return and the HTTP status a caller sees, from your exception handler / middleware mappings or common conventions.
@@ -101,6 +101,17 @@ Reports also include **System at a Glance** (C4 Landscape, service inventory, cr
 
 ---
 
+### Cross-solution microservices
+
+A repository with several solutions is read as a workspace. Each solution is a unit, a duplicate of another, a subset of a larger one, or an aggregate of several; solutions that share a host project form one deployable unit. Units are linked only by evidence, each with a File:Line source:
+
+- an integration event published in one unit and consumed in another, where the consumer references the contract by package (`PackageReference` to the contract's `PackageId`/`AssemblyName`) or by project reference;
+- typed HTTP/gRPC clients and `.proto` stubs (`GrpcServices="Client"` to the one `"Server"` project);
+- Aspire `WithReference` between orchestrated projects;
+- docker-compose `depends_on` and service URLs between services whose builds map to scanned projects.
+
+A shared library or co-deployment alone is not a link, and ambiguous evidence (two equally near candidates) is counted, not guessed. Two or more linked service units add **Microservices / Distributed** to the architecture styles. Pass several solutions to scan exactly those (`cqrslens Ordering.sln Basket.slnx`); `--workspace` prints the topology alone. Text and Roslyn mode build the same topology.
+
 ## Architecture Checks & CI
 
 Every scan runs static architecture rules (configurable in `.cqrslens.json`) and supports `--strict` (exit code `4` on trusted errors):
@@ -160,7 +171,7 @@ permissions:
 }
 ```
 
-It provides 15 read-only tools and 3 workflow prompts (`model_feature`, `plan_refactor`, `review_architecture_change`) — see [`docs/modeling.md`](docs/modeling.md) for the full walkthrough:
+It provides 16 read-only tools and 3 workflow prompts (`model_feature`, `plan_refactor`, `review_architecture_change`) — see [`docs/modeling.md`](docs/modeling.md) for the full walkthrough:
 
 | Tool | Purpose |
 | --- | --- |
@@ -169,6 +180,7 @@ It provides 15 read-only tools and 3 workflow prompts (`model_feature`, `plan_re
 | `trace_slice` | Vertical CQRS slices and `Direct Operations & Non-CQRS Entrypoints` matching a keyword |
 | `trace_entity_impact` | Entity schema plus every CQRS handler, data store, and direct entrypoint touching it |
 | `get_data_model` | EF Core data model per DbContext: Mermaid ER diagram, keys, tables, owned/complex types and inheritance (text or JSON) |
+| `get_workspace_topology` | Solution roles, deployable units and the evidence links that make several solutions one distributed system (text or JSON) |
 | `trace_request_impact` | Request handler, validators, pipeline behaviors, endpoints, DbContext edges, and callers |
 | `check_architecture` | Filterable and groupable architecture check findings (including `CircularServiceDependency`) |
 | `verify_claim` | Fail-closed verification (`supported` / `not supported` / `not determinable`) of structural claims |

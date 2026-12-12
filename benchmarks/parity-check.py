@@ -5,8 +5,8 @@ Usage: parity-check.py <cli.dll> <out-dir> <repo>...
 
 Scans each repo in text and Roslyn mode (JSON) and compares what both modes report: requests, handlers, notifications and their
 handlers, validators, behaviors, DbContexts and DbSets, the EF Core model per DbContext (entities with their table, ownership, key and
-base entity; properties; relationships), diagnostics and checks by code, failure paths per request, and component
-metrics by name. Prints one line per repo ("identical" or the differing fields with both counts) and writes the per-field detail to
+base entity; properties; relationships), diagnostics and checks by code, failure paths per request, component
+metrics by name, and the workspace topology (solution roles, units, links, systems, refused links). Prints one line per repo ("identical" or the differing fields with both counts) and writes the per-field detail to
 <out-dir>/<repo>.parity.json. Exit code 0 always; this is a report, not a gate.
 """
 import json, os, subprocess, sys, time
@@ -40,6 +40,12 @@ def facts(r):
     f["checks"] = sorted(f'{c.get("code") or c.get("ruleId")}' for c in r.get("checks", r.get("findings", [])))
     f["failurePaths"] = sorted(f'{q["name"]}|{p.get("failure")}|{p.get("origin")}|{p.get("via")}' for q in r.get("requests", []) for p in q.get("failurePaths", []))
     f["componentMetrics"] = sorted(x.get("fullName") or x.get("name") for x in r.get("componentMetrics", []))
+    ws = r.get("workspace") or {}
+    f["workspaceSolutions"] = sorted(f'{s["path"]}|{s["role"]}|{s.get("unit")}|{",".join(s.get("of") or [])}' for s in ws.get("solutions", []))
+    f["workspaceUnits"] = sorted(f'{u["name"]}|{u["kind"]}|{",".join(u.get("hosts", []))}|{len(u.get("projects", []))}' for u in ws.get("units", []))
+    f["workspaceLinks"] = sorted(f'{l["kind"]}|{l["fromProject"]}->{l["toProject"]}|{l["label"]}|{(l.get("location") or {}).get("file")}' for l in ws.get("links", []))
+    f["workspaceSystems"] = sorted(f'{",".join(x["units"])}|{x.get("distributed")}' for x in ws.get("systems", []))
+    f["workspaceRefused"] = sorted(f'{k}:{v}' for k, v in (ws.get("refusedLinks") or {}).items())
     return f
 
 def main():

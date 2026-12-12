@@ -106,6 +106,8 @@ public static class Analyzer {
         phases.Record("Service profiles");
         ServiceProfileBuilder.DetectArchitectureStyles(systemContext, perSolution: options.ProjectScope is null);
         phases.Record("Architecture styles");
+        if (options.ProjectScope is null || options.WorkspaceSolutions is not null) WorkspaceTopologyBuilder.Build(systemContext, options.WorkspaceSolutions);
+        phases.Record("Workspace topology");
         ComponentMetricsAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Component metrics");
         FrameworkFanOutAnalyzer.Apply(result);
@@ -209,6 +211,8 @@ public static class Analyzer {
             foreach (var e in opts.Exclude) sb.Append("\u001eE:").Append(e);
             if (opts.ProjectScope is { } scope)
                 foreach (var p in scope.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eP:").Append(p);
+            if (opts.WorkspaceSolutions is { } solutions)
+                foreach (var s in solutions.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eW:").Append(s);
             foreach (var kv in opts.LayerOverrides.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                 sb.Append("\u001eL:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value);
             foreach (var kv in opts.RuleSeverities.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
@@ -371,7 +375,9 @@ public static class Analyzer {
                 || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
                 || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)
                 // Project evaluation reads packages.config next to a project (MsBuildProjectLoader); P6.2 found an added one went unseen.
-                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)) return true;
+                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)
+                // Compose files, .proto files and Dockerfiles feed the workspace topology.
+                || ScanFiles.IsWorkspaceInput(name)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
@@ -404,7 +410,10 @@ public static class Analyzer {
                 LayerRuleOverrides = new Dictionary<string, CheckSeverity?>(src.LayerRuleOverrides, StringComparer.OrdinalIgnoreCase),
             };
             foreach (var p in src.Projects) {
-                var pc = new ProjectInfo { Name = p.Name, FilePath = p.FilePath, DirectoryPath = p.DirectoryPath, Layer = p.Layer, ImplicitUsings = p.ImplicitUsings, Sdk = p.Sdk, OutputType = p.OutputType };
+                var pc = new ProjectInfo { Name = p.Name, FilePath = p.FilePath, DirectoryPath = p.DirectoryPath, Layer = p.Layer, ImplicitUsings = p.ImplicitUsings, Sdk = p.Sdk, OutputType = p.OutputType,
+                    IsLegacyFormat = p.IsLegacyFormat, EnableDefaultCompileItems = p.EnableDefaultCompileItems, AssemblyName = p.AssemblyName, PackageId = p.PackageId };
+                pc.ProtobufItems.AddRange(p.ProtobufItems); pc.DefineConstants.AddRange(p.DefineConstants);
+                pc.CompileIncludes.AddRange(p.CompileIncludes); pc.CompileRemoves.AddRange(p.CompileRemoves);
                 pc.ReferenceIncludes.AddRange(p.ReferenceIncludes); pc.ReferenceNames.AddRange(p.ReferenceNames);
                 pc.PackageReferences.AddRange(p.PackageReferences); pc.ProjectUsings.AddRange(p.ProjectUsings);
                 pc.TargetFrameworks.AddRange(p.TargetFrameworks); pc.ConditionalReferences.AddRange(p.ConditionalReferences);
@@ -420,7 +429,7 @@ public static class Analyzer {
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.ComponentMetrics.AddRange(src.ComponentMetrics); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.Workspace = src.Workspace; copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.ComponentMetrics.AddRange(src.ComponentMetrics); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;

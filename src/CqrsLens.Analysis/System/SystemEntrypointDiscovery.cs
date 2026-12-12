@@ -9,7 +9,8 @@ namespace CqrsLens;
 /// </summary>
 internal static partial class SystemEntrypointDiscovery {
     internal sealed record PublishedEventHit(string ProjectName, string FilePath, int Offset, string SenderFullName,
-        string EventName, string EventSimpleName, string? ResolvedFullName, bool IsTopic, SourceLocation? Location);
+        string EventName, string EventSimpleName, string? ResolvedFullName, bool IsTopic, SourceLocation? Location,
+        int TypeArgumentCount = 0);
 
     internal sealed class CachedClassEffects {
         public List<string> DirectCalledServices { get; } = new(); public List<string> DirectDbContexts { get; } = new();
@@ -147,6 +148,9 @@ internal static partial class SystemEntrypointDiscovery {
         public Dictionary<string, List<FlowEdge>> FlowEdgesByFrom { get; private init; } = null!;
         public Dictionary<string, List<ResolvedEdge>> ResolvedEdgesByFrom { get; private init; } = null!;
         public Dictionary<string, List<ServiceCallEdge>> ServiceCallEdgesByFrom { get; private init; } = null!;
+        /// <summary>Every Aspire <c>AddProject</c> call that resolved to a scanned project (filled by <see cref="IntegrationFlowDiscovery"/>);
+        /// the workspace topology reads it to see which solutions one AppHost deploys together.</summary>
+        public List<(string ProjectName, string ResourceName, SourceLocation? Location)> AspireProjectCalls { get; } = new();
         public IReadOnlyList<PublishedEventHit> GetPublishedEvents() => _publishedEvents ??= SystemMessagingScanner.ScanAllPublishedEvents(this);
         public IReadOnlyList<PublishedEventHit> GetPublishedEventsForFile(string filePath) {
             _publishedEventsByFile ??= GetPublishedEvents().GroupBy(h => h.FilePath, StringComparer.OrdinalIgnoreCase)

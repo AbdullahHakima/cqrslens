@@ -36,4 +36,10 @@ public sealed class CliOptions {
     public List<string> AllowedRoots { get; } = new(); public bool AllowExternalPaths { get; set; }
     public bool Profile { get; set; }
     public bool Hotspots { get; set; } public string? HotspotsSince { get; set; }
+
+    /// <summary>Solution files after the first positional path: the solutions are scanned together as one workspace.</summary>
+    public List<string> ExtraPaths { get; } = new();
+
+    /// <summary><c>--workspace</c>: print only the workspace topology (solutions, units, links, systems) as Markdown or JSON.</summary>
+    public bool Workspace { get; set; }
 }

@@ -26,6 +26,12 @@ public sealed class AnalysisOptions {
     /// </summary>
     public IReadOnlySet<string>? ProjectScope { get; init; }
 
+    /// <summary>
+    /// Full paths of the solution files that make up the workspace when the user named several (<c>cqrslens A.sln B.sln</c>). Null
+    /// means every solution under the root for a folder scan, and no workspace for a single solution or project scan.
+    /// </summary>
+    public IReadOnlyList<string>? WorkspaceSolutions { get; init; }
+
     /// <summary>Project name to layer overrides; names are matched case-insensitively.</summary>
     public IReadOnlyDictionary<string, string> LayerOverrides { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 

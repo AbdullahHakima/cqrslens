@@ -10,6 +10,10 @@ public static class JsonReportGenerator {
     private static readonly JsonSerializerOptions WriteOptions = new() {
         WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
+    /// <summary>The workspace topology alone (<c>--workspace --format json</c>, MCP <c>get_workspace_topology</c>); empty lists for a single solution.</summary>
+    internal static string GenerateWorkspace(AnalysisResult result) =>
+        JsonSerializer.Serialize(JsonWorkspace.From(result.Workspace ?? new WorkspaceTopologyInfo(), JsonReportDocumentFactory.ToJsonLocation), WriteOptions);
+
     public static string Generate(AnalysisResult result) {
         var document = CreateDocument(result);
         return JsonSerializer.Serialize(document, WriteOptions) + "\n";
@@ -32,6 +36,7 @@ public static class JsonReportGenerator {
                 Watermark = result.Watermark, Conventions = result.Conventions.Count > 0 ? result.Conventions.ToList() : null,
                 ArchitectureStyles = result.ArchitectureStyles.Count > 0 ? result.ArchitectureStyles.ToList() : null,
                 Solutions = result.SolutionStyles.Count > 0 ? result.SolutionStyles.ToList() : null,
+                Workspace = JsonWorkspace.From(result.Workspace, ToJsonLocation),
                 ExceptionMappings = result.ExceptionMappings.Count > 0
                     ? result.ExceptionMappings.Select(m => new JsonExceptionMapping {
                         Failure = m.Failure, StatusCode = m.StatusCode, Project = m.ProjectName, Location = ToJsonLocation(m.Location),
@@ -202,7 +207,7 @@ public static class JsonReportGenerator {
             ServiceRuntimeRole.Library => "library", ServiceRuntimeRole.Tests => "tests", _ => "unknown",
         };
         private static string? EmptyToNull(string? value) => string.IsNullOrEmpty(value) ? null : value;
-        private static JsonLocation? ToJsonLocation(SourceLocation? location) => location is null ? null : new JsonLocation {
+        internal static JsonLocation? ToJsonLocation(SourceLocation? location) => location is null ? null : new JsonLocation {
                     File = location.File, Line = location.Line, Column = location.Column,
                 };
     }
