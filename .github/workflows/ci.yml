@@ -115,6 +115,27 @@ jobs:
           path: artifacts/ARCHITECTURE-*.md
           if-no-files-found: error
 
+  action-smoke:
+    name: Action default CLI and modeling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        with:
+          path: samples/SampleShop
+          output: artifacts/sample.md
+          slice-design: samples/SampleShop/create-order.slice.json
+          tdd-check: samples/SampleShop/create-order.slice.json
+          annotations: 'false'
+      - name: Check the default tool and both modeling reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s artifacts/sample.md
+          grep -qi 'matched' "$RUNNER_TEMP/cqrslens-slice-design.md"
+          grep -qi 'green_incomplete' "$RUNNER_TEMP/cqrslens-tdd-cycle.md"
+          python3 scripts/smoke-modeling.py "$(command -v cqrslens)"
+
   package-smoke:
     name: installed package smoke
     needs: build
@@ -256,6 +277,13 @@ jobs:
           export DOTNET_ROOT_X64="$DOTNET_ROOT"
           export PATH="$DOTNET_ROOT:$RUNNER_TEMP/cqrslens-tools:$PATH"
           test "$(readlink -f "$(command -v dotnet)")" = "$DOTNET_ROOT/dotnet"
+          # setup-dotnet can provision its own .NET 10 runtime alongside the requested SDK.
+          # Keep the matrix install isolated. Never touch shared runner installations.
+          for runtime in "$DOTNET_ROOT"/shared/Microsoft.NETCore.App/*; do
+            if [[ -d "$runtime" && "$(basename "$runtime")" != "${RUNTIME_VERSION%.*}."* ]]; then
+              mv "$runtime" "$RUNNER_TEMP/unused-runtime-$(basename "$runtime")"
+            fi
+          done
           dotnet --list-runtimes | tee "$RUNNER_TEMP/cqrslens-runtimes.txt"
           # LatestMajor otherwise picks a runner's newest preinstalled runtime.
           awk -v prefix="${RUNTIME_VERSION%.*}." '

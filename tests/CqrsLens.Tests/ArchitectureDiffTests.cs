@@ -34,6 +34,32 @@ public class ArchitectureDiffTests : IDisposable
         return (code, stdout.ToString(), stderr.ToString());
     }
 
+    [Fact]
+    public void RouteOnlyChangeAppearsInAllDiffSurfacesAndLegacyJsonIsOptIn()
+    {
+        static JsonReportDocument Snapshot(string route) => new() {
+            Endpoints = [new JsonEndpoint { Name = "Orders", Route = route, HttpMethod = "GET" }]
+        };
+        var diff = ArchitectureDiffer.Compare(Snapshot("/old"), Snapshot("/new"));
+        Assert.True(diff.HasChanges);
+        Assert.Contains("endpoint(s)", ArchitectureDiffer.FormatConsoleSummary(diff));
+        var markdown = ArchitectureDiffer.GenerateMarkdown(diff);
+        Assert.Contains("GET /old", markdown);
+        Assert.Contains("GET /new", markdown);
+        Assert.Contains("**Changed**: yes", McpDiffAnswerGenerator.Generate(diff, "base", "head", false, 10));
+        using var json = JsonDocument.Parse(ArchitectureDiffer.GenerateJson(diff));
+        var endpoints = json.RootElement.GetProperty("endpoints");
+        Assert.Equal("/old", endpoints.GetProperty("removed")[0].GetProperty("route").GetString());
+        Assert.Equal("/new", endpoints.GetProperty("added")[0].GetProperty("route").GetString());
+        using var legacy = JsonDocument.Parse(ArchitectureDiffer.GenerateJson(diff, legacy: true));
+        Assert.Equal(1, legacy.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.False(legacy.RootElement.GetProperty("hasChanges").GetBoolean());
+        Assert.False(legacy.RootElement.TryGetProperty("endpoints", out _));
+        Assert.False(legacy.RootElement.GetProperty("summary").TryGetProperty("endpoints", out _));
+        Assert.True(diff.HasChanges);
+        Assert.False(ArchitectureDiffer.Compare(Snapshot("/new"), Snapshot("/new")).HasChanges);
+    }
+
     private string CreateCleanFixture(string folderName)
     {
         var dir = Path.Combine(_root, folderName);
@@ -96,7 +122,7 @@ public class ArchitectureDiffTests : IDisposable
 
         Assert.Equal(ExitCodes.Success, jsonResult.Code);
         using var doc = JsonDocument.Parse(File.ReadAllText(diffJson));
-        Assert.Equal(1, doc.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.False(doc.RootElement.GetProperty("hasChanges").GetBoolean());
         Assert.Equal(0, doc.RootElement.GetProperty("summary").GetProperty("requests").GetProperty("delta").GetInt32());
     }

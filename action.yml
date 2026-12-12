@@ -95,9 +95,9 @@ inputs:
     required: false
     default: ''
   version:
-    description: CqrsLens NuGet tool version to install.
+    description: Use source for the CLI at this Action revision, or specify an exact NuGet tool version.
     required: false
-    default: '1.1.0'
+    default: 'source'
 
 outputs:
   report-path:
@@ -116,16 +116,25 @@ runs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: '10.0.x'
+        dotnet-version: '8.0.x'
 
     - name: Install CqrsLens
       shell: bash
       env:
         CQRSLENS_VERSION: ${{ inputs.version }}
       run: |
-        if ! dotnet tool install --global CqrsLens --version "$CQRSLENS_VERSION"; then
-          dotnet tool update --global CqrsLens --version "$CQRSLENS_VERSION"
+        set -euo pipefail
+        work="$(mktemp -d "$RUNNER_TEMP/cqrslens.XXXXXXXX")"
+        if [ "$CQRSLENS_VERSION" = source ]; then
+          # Build only the Action's tool and install exclusively from that package.
+          cd "$GITHUB_ACTION_PATH"
+          dotnet pack src/CqrsLens.Cli/CqrsLens.Cli.csproj -c Release -p:RestoreLockedMode=true -o "$work/packages"
+          printf '%s\n' '<configuration><packageSources><clear/><add key="local" value="./packages"/></packageSources></configuration>' > "$work/local.config"
+          dotnet tool install CqrsLens --tool-path "$work/tools" --configfile "$work/local.config"
+        else
+          dotnet tool install CqrsLens --tool-path "$work/tools" --version "$CQRSLENS_VERSION"
         fi
+        echo "$work/tools" >> "$GITHUB_PATH"
 
     - name: Scan
       id: scan

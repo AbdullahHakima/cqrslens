@@ -255,6 +255,8 @@ project boundaries stayed clean.
 
 ## Universal non-MediatR modeling examples
 
+Without an output path, `--draft-slice` prints a JSON envelope containing the status, design and open questions. With `-o` it saves only the design, ready for `--slice-design`. An unresolved or ambiguous target leaves the output file unchanged.
+
 CqrsLens works cleanly on repositories with zero MediatR/Wolverine usage (verified on `dotnet/eShop` commit `3c6e531a`, `nopCommerce` commit `0344b617`, and a synthetic zero-MediatR multi-project suite):
 
 - **Minimal API `Endpoint` slice (`dotnet/eShop`, `Catalog.API`)**:

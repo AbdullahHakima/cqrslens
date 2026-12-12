@@ -143,12 +143,12 @@ public static class CliRunner {
 
     internal static class DiffProcessor {
         public static ArchitectureDiff? Run(string? diffPath, string? diffOutputPath, AnalysisMode analysisMode,
-            AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null) {
+            AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null, bool legacyJson = false) {
             if (diffPath is null) return null;
             var baseline = ArchitectureDiffer.LoadSnapshot(diffPath, analysisMode, analysisOptions, analysisModeSpecified, baselinePath);
             var diff = ArchitectureDiffer.Compare(baseline, JsonReportGenerator.CreateDocument(result));
             if (diffOutputPath is not null) {
-                var content = diffOutputPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ArchitectureDiffer.GenerateJson(diff)
+                var content = diffOutputPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ArchitectureDiffer.GenerateJson(diff, legacyJson)
                     : ArchitectureDiffer.GenerateMarkdown(diff, result, ciRoot);
                 OutputFileWriter.Write(diffOutputPath, content);
             }
@@ -162,7 +162,12 @@ public static class CliRunner {
             var scan = ScanPreparer.Prepare(options, requireProjects: false);
             var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
             var draft = SliceDesignDrafter.Draft(current, options.DraftSliceRequest!);
-            stdout.WriteLine(JsonSerializer.Serialize(draft, OutputOptions));
+            if (options.Output is null) stdout.WriteLine(JsonSerializer.Serialize(draft, OutputOptions));
+            else {
+                if (draft.Design is null)
+                    throw new CliFailureException($"Cannot draft '{draft.Request}' ({draft.Status}). {string.Join(" ", draft.OpenQuestions)}", ExitCodes.Usage);
+                ModelingOutputWriter.Write(options, stdout, JsonSerializer.Serialize(draft.Design, OutputOptions));
+            }
             return ExitCodes.Success;
         }
     }
@@ -352,7 +357,7 @@ public static class CliRunner {
                 [outputs.Report, outputs.Sarif, outputs.Summary, outputs.Diff, options.WriteBaselinePath]);
             BaselineProcessor.Apply(options, result);
             var diff = DiffProcessor.Run(options.DiffPath, outputs.Diff, scan.AnalysisMode, analysisOptions, result, scan.CiRoot, options.AnalysisModeSpecified,
-                options.BaselinePath);
+                options.BaselinePath, options.LegacyDiffJson);
             ReportWriter.Write(result, options, scan, outputs, format, diff);
             if (options.ExportSvgDirectory is not null)
                 SvgExporter.Export(result, options.ExportSvgDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);

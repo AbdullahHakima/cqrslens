@@ -108,9 +108,8 @@ public sealed class DiffArchitectureToolTests : IDisposable
         var answer = Call(_fixtureHead, _fixtureBase);
         Assert.False(answer.IsError);
 
-        // The endpoint delta the MCP answer adds is not part of the CLI's serialized diff surface.
-        Assert.False(cli.RootElement.TryGetProperty("endpoints", out _));
-        Assert.False(cli.RootElement.GetProperty("summary").TryGetProperty("endpoints", out _));
+        Assert.Empty(cli.RootElement.GetProperty("endpoints").GetProperty("added").EnumerateArray());
+        Assert.Equal(0, cli.RootElement.GetProperty("summary").GetProperty("endpoints").GetProperty("delta").GetInt32());
 
         // Shape counts agree.
         Assert.Equal(

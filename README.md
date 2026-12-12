@@ -27,7 +27,15 @@ Noctua is a .NET CLI tool and read-only MCP server that statically scans any .NE
 
 ## Quick Start
 
-Install the global .NET tool (package ID `CqrsLens`, command `cqrslens`):
+The examples below use the current checkout. The v1.1.0 package supports basic scans but predates modeling, interactive HTML and service filters. To try all examples with the .NET 8 SDK, build the CLI from the repository root and use this Bash function.
+
+```bash
+dotnet restore CqrsLens.sln --locked-mode
+dotnet build src/CqrsLens.Cli -c Release --no-restore
+cqrslens() { dotnet src/CqrsLens.Cli/bin/Release/net8.0/cqrslens.dll "$@"; }
+```
+
+For the published release, install the global tool in a separate shell.
 
 ```bash
 dotnet tool install -g CqrsLens
@@ -55,7 +63,7 @@ cqrslens <path-to-solution> --analysis roslyn
 
 # 6. Architecture modeling, impact trace, PR diff & closed-loop TDD
 cqrslens <path-to-solution> --impact Order --impact-kind entity
-cqrslens <path-to-solution> --draft-slice CreateOrderCommand
+cqrslens <path-to-solution> --draft-slice CreateOrderCommand --format json -o create-order.slice.json
 cqrslens <path-to-solution> --slice-design create-order.slice.json --strict
 cqrslens <path-to-solution> --tdd-check create-order.slice.json --test-results TestResults/run.trx --strict
 cqrslens <path-to-solution> --diff base-architecture.json --diff-output cqrslens-diff.md
@@ -128,7 +136,7 @@ permissions:
   pull-requests: write     # needed when comment-pr is true
   security-events: write   # needed when upload-sarif is true
 
-- uses: AbdullahHakima/cqrslens@v1.1.0
+- uses: AbdullahHakima/cqrslens@main  # Pin a reviewed commit SHA in production
   with:
     path: src
     strict: 'true'
@@ -136,7 +144,7 @@ permissions:
     comment-pr: 'true'
     sarif-output: cqrslens-results.sarif
     annotations: 'true'
-    version: '1.1.0'
+    version: 'source'
 ```
 
 ---

@@ -13,6 +13,7 @@ public sealed class CliOptions {
     public bool ViewModeSpecified { get; set; } public string? FocusService { get; set; }
     public bool ExcludeTests { get; set; } public string? ConfigPath { get; set; }
     public string? BaselinePath { get; set; } public string? WriteBaselinePath { get; set; }
+    public bool LegacyDiffJson { get; set; }
     public string? DiffPath { get; set; } public string? DiffOutputPath { get; set; }
     public string? SarifPath { get; set; } public string? SummaryPath { get; set; }
     public string? ExportSvgDirectory { get; set; } public string? ExportMermaidDirectory { get; set; }

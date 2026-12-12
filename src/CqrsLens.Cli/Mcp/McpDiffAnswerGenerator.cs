@@ -19,10 +19,7 @@ internal static class McpDiffAnswerGenerator {
         sb.AppendLine();
         sb.AppendLine($"- **Base**: `{baseDisplay}` (`{diff.BaseRootName}`) · {(baseIsFolder ? "scanned folder" : "saved snapshot JSON")}");
         sb.AppendLine($"- **Head**: `{headDisplay}` (`{diff.HeadRootName}`)");
-        // The CLI's serialized HasChanges covers the shape kinds and findings; the MCP answer also
-        // sees the endpoint section (which the CLI diff deliberately does not model), so a change
-        // confined to endpoints still reads "Changed: yes" here.
-        sb.AppendLine($"- **Changed**: {(diff.HasChanges || diff.Endpoints.HasChanges ? "yes" : "no")}");
+        sb.AppendLine($"- **Changed**: {(diff.HasChanges ? "yes" : "no")}");
         sb.AppendLine();
         AppendShapeDelta(sb, diff);
         AppendFindingsDelta(sb, diff);

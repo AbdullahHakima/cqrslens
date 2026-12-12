@@ -205,6 +205,13 @@ def verify_cli(tool, proposal, verification, draft, impact, tdd):
     cli_draft = json.loads(run(tool, SAMPLE, "--draft-slice", "CreateOrderCommand"))
     expect(cli_draft == draft, "Slice design draft differs between CLI and MCP")
 
+    with tempfile.TemporaryDirectory() as scratch:
+        contract = Path(scratch) / "create-order.slice.json"
+        run(tool, SAMPLE, "--draft-slice", "CreateOrderCommand", "--format", "json", "-o", contract)
+        expect(json.loads(contract.read_text()) == draft["design"], "Draft file must contain just the contract")
+        check = json.loads(run(tool, SAMPLE, "--slice-design", contract, "--strict"))
+        expect(check["status"] == "matched", "The documented draft-to-verify sequence failed")
+
     cli_impact = json.loads(run(tool, SAMPLE, "--impact", "Order", "--impact-kind", "entity"))
     expect(cli_impact == impact, "Change impact report differs between CLI and MCP")
 

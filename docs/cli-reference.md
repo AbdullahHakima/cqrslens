@@ -73,6 +73,10 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--handler-markers LIST` | Extra CQRS handler wrapper roots for external packages, e.g. `ICommandHandler,IQueryHandler`. |
 | `--config FILE` | Explicit JSON config file (defaults to `<path>/.cqrslens.json` when present). See [Configuration](configuration.md). |
 
+Use `--draft-slice NAME --format json -o name.slice.json` to save a contract directly. Without `-o`, stdout includes the full draft and its status.
+For paths beginning with a switch, use a relative prefix such as `./--strict`.
+A streamed `--slice` honors strict checks, baselines and side files. Use `-o` with GitHub annotations to keep the two outputs separate.
+
 ### Checks, CI & Diffing
 
 | Flag | Description |
@@ -82,6 +86,7 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--write-baseline FILE` | Writes current check findings to `FILE` and continues. |
 | `--sarif FILE` | Writes SARIF 2.1.0 results for code scanning. |
 | `--diff PATH_OR_JSON` | Compares the current scan against a saved `ARCHITECTURE.json` snapshot or base checkout folder. |
+| `--legacy-diff-json` | Preserve schema 1 for older consumers of `--diff-output FILE.json`. The default schema 2 includes endpoint changes in the summary, item lists and `hasChanges`. |
 | `--diff-output FILE` | Writes a PR-ready Markdown diff (`<!-- cqrslens-architecture-diff -->` + Mermaid delta diagram) or `.json` diff. |
 | `--github-annotations` | Emits file/line GitHub Actions workflow annotations. |
 | `--ci-root DIR` | Repository root used to rebase annotation and SARIF paths. See [CI Integration](ci.md). |

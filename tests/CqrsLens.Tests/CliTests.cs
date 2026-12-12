@@ -682,6 +682,21 @@ public class CliTests : IDisposable
     }
 
     [Fact]
+    public void DraftFileRoundTripsAndFailedDraftPreservesExistingContent()
+    {
+        WriteValidFixture();
+        var path = Path.Combine(_root, "ping.slice.json");
+        var run = Run([_root, "--draft-slice", "PingQuery", "--format", "json", "-o", path]);
+        Assert.Equal(0, run.Code);
+        Assert.Empty(run.Stdout);
+        var original = File.ReadAllText(path);
+        Assert.Equal(0, Run([_root, "--slice-design", path, "--strict"]).Code);
+        Assert.Equal(1, Run([_root, "--draft-slice", "MissingTarget", "-o", path]).Code);
+        Assert.Equal(1, Run([_root, "--draft-slice", "PingQuery", "--format", "md", "-o", path]).Code);
+        Assert.Equal(original, File.ReadAllText(path));
+    }
+
+    [Fact]
     public void DraftSlice_OutputsSchemaValidDesignThatRoundTripsWithSliceDesign()
     {
         WriteValidFixture();
