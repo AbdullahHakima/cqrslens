@@ -70,7 +70,8 @@ public sealed class ServiceCallEdgeCorpusTests
 
         // Ruling on CP1 §4: notification handlers are sources, so the 7 domain-event
         // handlers contribute 19 edges on top of the 13 hand-audited command/service edges.
-        Assert.Equal(32, edges.Count);
+        var additional = tuples.Except(EshopPilot13).Except(EshopDomainEvent19);
+        Assert.True(edges.Count == 32, $"Expected 32 edges, saw {edges.Count}. Additional calls:\n{string.Join("\n", additional)}");
         Assert.Empty(EshopPilot13.Except(tuples));
         Assert.Empty(EshopDomainEvent19.Except(tuples));
         Assert.Equal(EshopPilot13.Count + EshopDomainEvent19.Count, edges.Count);

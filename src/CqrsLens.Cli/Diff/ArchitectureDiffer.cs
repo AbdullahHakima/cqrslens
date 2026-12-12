@@ -59,10 +59,12 @@ public static class ArchitectureDiffer {
         internal static ArchitectureDiff Compare(JsonReportDocument baseline, JsonReportDocument current) {
             ArgumentNullException.ThrowIfNull(baseline);
             ArgumentNullException.ThrowIfNull(current);
+            var baseEndpoints = EndpointDiffComparer.Collect(baseline);
+            var headEndpoints = EndpointDiffComparer.Collect(current);
             var diff = new ArchitectureDiff {
                 SchemaVersion = ArchitectureDiffer.CurrentSchemaVersion, ToolVersion = ToolInfo.Version,
                 Scanner = current.Scanner, GeneratedAt = current.GeneratedAt, BaseRootName = baseline.RootName, HeadRootName = current.RootName,
-                Watermark = current.Watermark, Summary = BuildSummary(baseline, current),
+                Watermark = current.Watermark, Summary = BuildSummary(baseline, current, baseEndpoints.Count, headEndpoints.Count),
                 Projects = ProjectDiffComparer.Compare(baseline.Projects, current.Projects),
                 Requests = RequestDiffComparer.Compare(baseline.Requests, current.Requests),
                 Handlers = HandlerDiffComparer.Compare(baseline.Handlers, current.Handlers),
@@ -70,16 +72,16 @@ public static class ArchitectureDiffer {
                 Behaviors = BehaviorDiffComparer.Compare(baseline.Behaviors, current.Behaviors),
                 DbContexts = DbContextDiffComparer.Compare(baseline.DbContexts, current.DbContexts),
                 Checks = CheckDiffComparer.Compare(baseline.Checks, current.Checks),
-                Endpoints = EndpointDiffComparer.Compare(baseline.Endpoints ?? new List<JsonEndpoint>(), current.Endpoints ?? new List<JsonEndpoint>()),
+                Endpoints = EndpointDiffComparer.Compare(baseEndpoints, headEndpoints),
             };
             diff.HasChanges = HasLegacyChanges(diff) || diff.Endpoints.HasChanges;
             return diff;
         }
-        private static DiffSummary BuildSummary(JsonReportDocument baseline, JsonReportDocument current) {
+        private static DiffSummary BuildSummary(JsonReportDocument baseline, JsonReportDocument current, int baseEndpoints, int headEndpoints) {
             var baseErrors = ActiveChecks(baseline).Count(IsError);
             var headErrors = ActiveChecks(current).Count(IsError);
             return new DiffSummary {
-                Endpoints = new DiffMetric(baseline.Endpoints?.Count ?? 0, current.Endpoints?.Count ?? 0),
+                Endpoints = new DiffMetric(baseEndpoints, headEndpoints),
                 Projects = new DiffMetric(baseline.Projects.Count, current.Projects.Count),
                 Requests = new DiffMetric(baseline.Requests.Count, current.Requests.Count),
                 Handlers = new DiffMetric(baseline.Handlers.Count, current.Handlers.Count),
@@ -173,8 +175,25 @@ public static class ArchitectureDiffer {
     }
 
     internal static class EndpointDiffComparer {
+        private static string Key(JsonEndpoint e) => DiffKey.Combine(e.Project, e.Name, e.HttpMethod, e.Route, e.TargetRequestFullName);
+
+        // Non-mediator HTTP routes live in the system inventory, outside the CQRS endpoint list.
+        internal static List<JsonEndpoint> Collect(JsonReportDocument document) {
+            var endpoints = document.Endpoints?.ToList() ?? new List<JsonEndpoint>();
+            if (document.SystemEntrypoints is null) return endpoints;
+            var mapped = endpoints.Select(e => (e.Project, e.HttpMethod, e.Route)).ToHashSet();
+            foreach (var entry in document.SystemEntrypoints) {
+                if (entry.Kind != "http" || entry.ExecutionStyle != "direct" ||
+                    mapped.Contains((entry.Project, entry.Method, entry.RouteOrTrigger))) continue;
+                endpoints.Add(new JsonEndpoint {
+                    Name = entry.Name, Project = entry.Project, HttpMethod = entry.Method,
+                    Route = entry.RouteOrTrigger, Inferred = entry.Inferred, Location = entry.Location,
+                });
+            }
+            return endpoints;
+        }
+
         public static EndpointDiffSection Compare(IReadOnlyList<JsonEndpoint> baseEndpoints, IReadOnlyList<JsonEndpoint> headEndpoints) {
-            static string Key(JsonEndpoint endpoint) => DiffKey.Combine(endpoint.Name, endpoint.HttpMethod, endpoint.Route, endpoint.TargetRequestFullName);
             var baseRemaining = CountKeys(baseEndpoints);
             var added = new List<JsonEndpoint>();
             foreach (var endpoint in headEndpoints) {
@@ -202,7 +221,7 @@ public static class ArchitectureDiffer {
         private static Dictionary<string, int> CountKeys(IEnumerable<JsonEndpoint> endpoints) {
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var endpoint in endpoints) {
-                var key = DiffKey.Combine(endpoint.Name, endpoint.HttpMethod, endpoint.Route, endpoint.TargetRequestFullName);
+                var key = Key(endpoint);
                 counts[key] = counts.TryGetValue(key, out var count) ? count + 1 : 1;
             }
             return counts;

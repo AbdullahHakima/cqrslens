@@ -353,16 +353,26 @@ public static class CliRunner {
             console.ClearProgress();
             var format = ReportFormatResolver.Resolve(options);
             var outputs = ReportOutputPathsResolver.Resolve(options, format);
-            InputProtection.Validate(options, scan.Settings.ConfigPath,
-                [outputs.Report, outputs.Sarif, outputs.Summary, outputs.Diff, options.WriteBaselinePath]);
+            var destinations = new List<string?> { outputs.Report, outputs.Sarif, outputs.Summary, outputs.Diff, options.WriteBaselinePath };
+            IReadOnlyList<(string Name, string Source)> diagrams = [];
+            if (options.ExportSvgDirectory is not null || options.ExportMermaidDirectory is not null) {
+                diagrams = SvgExporter.BuildDiagrams(result, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
+                foreach (var (name, _) in diagrams) {
+                    if (options.ExportSvgDirectory is not null)
+                        destinations.Add(Path.Combine(options.ExportSvgDirectory, name));
+                    if (options.ExportMermaidDirectory is not null)
+                        destinations.Add(Path.Combine(options.ExportMermaidDirectory, Path.ChangeExtension(name, ".mmd")));
+                }
+            }
+            InputProtection.Validate(options, scan.Settings.ConfigPath, destinations);
             BaselineProcessor.Apply(options, result);
             var diff = DiffProcessor.Run(options.DiffPath, outputs.Diff, scan.AnalysisMode, analysisOptions, result, scan.CiRoot, options.AnalysisModeSpecified,
                 options.BaselinePath, options.LegacyDiffJson);
             ReportWriter.Write(result, options, scan, outputs, format, diff);
             if (options.ExportSvgDirectory is not null)
-                SvgExporter.Export(result, options.ExportSvgDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
+                SvgExporter.Export(diagrams, options.ExportSvgDirectory);
             if (options.ExportMermaidDirectory is not null)
-                MermaidExporter.Export(result, options.ExportMermaidDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
+                MermaidExporter.Export(diagrams, options.ExportMermaidDirectory);
             if (options.GitHubAnnotations) GitHubAnnotations.Write(result, stdout, scan.CiRoot);
             if (console.StreamsSlice) stdout.Write(AgentReportGenerator.Generate(result, options.SliceFilter));
             else {

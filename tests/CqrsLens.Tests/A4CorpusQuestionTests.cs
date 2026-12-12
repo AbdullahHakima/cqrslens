@@ -65,6 +65,7 @@ public sealed class A4CorpusQuestionTests : IDisposable
         }
 
         var text = CallDiff(headRoot, basePath);
+        _output.WriteLine(text[..Math.Min(1200, text.Length)]);
 
         foreach (var marker in query.ExpectedMarkers)
             Assert.Contains(marker, text, StringComparison.Ordinal);

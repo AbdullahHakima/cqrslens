@@ -412,6 +412,20 @@ public class CliTests : IDisposable
     }
 
     [Fact]
+    public void DiagramDestinationsAreCheckedBeforeWritingAnyReports()
+    {
+        WriteValidFixture();
+        var baseline = Path.Combine(_root, "project-graph.svg");
+        const string original = """{"schemaVersion":1,"findings":[]}""";
+        File.WriteAllText(baseline, original);
+        var report = Path.Combine(_root, "output.md");
+        var run = Run([_root, "--baseline", baseline, "--export-svg", _root, "-o", report]);
+        Assert.Equal(ExitCodes.Usage, run.Code);
+        Assert.Equal(original, File.ReadAllText(baseline));
+        Assert.False(File.Exists(report));
+    }
+
+    [Fact]
     public void StreamedSliceHonorsStrictBaselineAndSideFiles()
     {
         WriteProject();

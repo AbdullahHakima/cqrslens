@@ -299,17 +299,42 @@ def johnson_cycles(nodes: list[str], adj: dict[str, list[str]], max_len: int, fi
             path.pop()
             return found, hit_cap
 
+        count_before = len(cycles)
         for si, s in enumerate(scc):
             path.clear()
             blocked.clear()
             blocked_map.clear()
             circuit(s, s, si)
+
+        # A multi-node SCC is cyclic even when every ring exceeds the detail limit.
+        if fix_ce39 and len(scc) > 1 and len(cycles) == count_before:
+            start = scc[0]
+            parents = {start: start}
+            queue = [start]
+            for node in queue:
+                if start in adj.get(node, []):
+                    ring = [node]
+                    while ring[-1] != start:
+                        ring.append(parents[ring[-1]])
+                    cycles.append(ring[::-1])
+                    break
+                for target in adj.get(node, []):
+                    if target in rank and target not in parents:
+                        parents[target] = node
+                        queue.append(target)
     return cycles
 
 
 def verify_cycle_enumeration() -> None:
     """INV-3.2, CE-3.9 reproduction, and verified fix."""
-    # Exhaustive check of SCC + cycle termination on random/small permutations
+    for limit in (25, 50):
+        for size in (limit, limit + 1):
+            ring = [f"N{i:03}" for i in range(size)]
+            edges = {v: [ring[(i + 1) % size]] for i, v in enumerate(ring)}
+            assert johnson_cycles(ring, edges, limit, True) == [ring]
+            edges[ring[-1]] = []
+            assert not johnson_cycles(ring, edges, limit, True)
+
     nodes = ["A00"] + [f"B{i:02d}" for i in range(1, 49)] + ["Z1_U", "Z2_W"]
     adj: dict[str, list[str]] = {"A00": ["B01", "Z1_U"]}
     for i in range(1, 48):

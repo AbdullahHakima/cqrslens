@@ -64,7 +64,7 @@ cqrslens [<path-to-solution-folder>] --mcp [--allow-root DIR]... [--allow-extern
 | `--slice FILTER` | Traces CQRS vertical slices or direct operations (Minimal API/MVC, gRPC, workers, consumers, services) matching `FILTER`. Streams to stdout when `-o` is omitted. |
 | `--proposal FILE` | Evaluates proposed projects and reference additions/removals against the scanned topology (`--strict`, `--format json\|md\|html`). |
 | `--slice-design PATH` | Verifies a `*.slice.json` file or directory of slice contracts across CQRS (`Command`, `Query`, `Request`) and universal (`Endpoint`, `Grpc`, `Worker`, `Consumer`, `Service`) kinds (`--strict`). |
-| `--draft-slice REQUEST` | Drafts a schema-valid v1 `SliceDesign` JSON to stdout from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. |
+| `--draft-slice REQUEST` | Writes a draft envelope to stdout or a v1 `SliceDesign` file with `-o` from scanned facts for a CQRS request, direct endpoint, gRPC method, worker, consumer, or service. |
 | `--impact TARGET` | Traces bounded bidirectional impact across projects, slices, entrypoints, integration flows, services, data stores, entities, and static test references. |
 | `--impact-kind KIND` | Disambiguates `--impact`: `project`, `entity`, `dbcontext`, `datastore`, `service`, `notification`, `handler`, `request`, `entrypoint`, or `event`. |
 | `--tdd-check FILE\|DIR` | Evaluates closed-loop TDD phase (`spec_draft`, `red`, `green_incomplete`, `verified`, `drifted`, `inconclusive`) for one spec or a directory (`--strict`). |

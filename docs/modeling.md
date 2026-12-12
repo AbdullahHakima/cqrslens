@@ -227,6 +227,8 @@ cqrslens samples/SampleShop --tdd-check samples/SampleShop/create-order.slice.js
 cqrslens samples/SampleShop --tdd-check samples/SampleShop --test-results TestResults/run.trx --format html --render svg -o tdd-batch.html
 ```
 
+A passing TRX result must identify a discovered method for the slice. A bare method or short class name is accepted only when unique across the scanned tests. A conflicting namespace or a matching class suffix cannot establish verification.
+
 Passing a directory to `--tdd-check` discovers all `*.slice.json` specs recursively, shares one static scan and parsed `.trx` summary, and emits a batch `TddBatchEvaluation` (with per-phase rollups, strict exit `4` whenever the aggregate phase is not `verified`, and Markdown/HTML summary tables + SVG badges).
 
 | Phase | Meaning |

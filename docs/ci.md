@@ -114,6 +114,8 @@ cqrslens src \
 - `--diff-output FILE` writes the architecture diff report as PR-comment-ready
   Markdown (with `<!-- cqrslens-architecture-diff -->` and a Mermaid CQRS delta
   diagram) or as structured JSON when `FILE` ends with `.json`.
+- Schema 2 includes endpoint changes in `hasChanges`, `summary.endpoints` and `endpoints`.
+  Use `--legacy-diff-json` with a JSON diff output for consumers that require the original schema 1.
 - `--sarif FILE` writes SARIF 2.1.0 alongside the normal report. Results include
   rule metadata, source locations, stable fingerprints and `baselineState`
   (`new` / `unchanged`) when a baseline is present.

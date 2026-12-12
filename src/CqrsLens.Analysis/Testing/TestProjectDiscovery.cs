@@ -6,7 +6,9 @@ namespace CqrsLens;
 
 /// <summary>Discovers test projects, test frameworks/mocking/assertion packages, and static test method references to scanned requests, handlers, and validators.</summary>
 public static partial class TestProjectDiscovery {
-    private sealed class CachedTestDiscovery { public IReadOnlyList<TestProjectInfo>? TestProjects; public IReadOnlyList<ParsedTestFile>? TestFiles;
+    private sealed class CachedTestDiscovery {
+        public IReadOnlyList<TestProjectInfo>? TestProjects;
+        public IReadOnlyList<ParsedTestFile>? TestFiles;
         public Dictionary<string, string?>? TestIdentities;
     }
     private static readonly ConditionalWeakTable<AnalysisResult, CachedTestDiscovery> DiscoveryCache = new();

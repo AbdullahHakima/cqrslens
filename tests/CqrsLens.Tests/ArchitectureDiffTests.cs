@@ -60,6 +60,23 @@ public class ArchitectureDiffTests : IDisposable
         Assert.False(ArchitectureDiffer.Compare(Snapshot("/new"), Snapshot("/new")).HasChanges);
     }
 
+    [Fact]
+    public void DirectHttpRoutesAreComparedWithoutDoubleCountingMappedEndpoints()
+    {
+        static JsonReportDocument Direct(string path) => new() {
+            SystemEntrypoints = [new JsonReportDocument.JsonSystemEntrypoint {
+                Kind = "http", ExecutionStyle = "direct", Method = "POST", RouteOrTrigger = path, Name = "Add"
+            }]
+        };
+        var head = Direct("/new");
+        var diff = ArchitectureDiffer.Compare(Direct("/old"), head);
+        Assert.True(diff.HasChanges);
+        Assert.Equal("/new", Assert.Single(diff.Endpoints.Added).Route);
+        Assert.Equal("/old", Assert.Single(diff.Endpoints.Removed).Route);
+        head.Endpoints = [new JsonEndpoint { HttpMethod = "POST", Route = "/new", Name = "Add" }];
+        Assert.Single(ArchitectureDiffer.Compare(new JsonReportDocument(), head).Endpoints.Added);
+    }
+
     private string CreateCleanFixture(string folderName)
     {
         var dir = Path.Combine(_root, folderName);

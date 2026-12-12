@@ -611,7 +611,7 @@ public sealed class InvariantCounterexampleTests
     }
 
     [Fact]
-    public void CE5_2_EndpointOnlyChangeLeavesArchitectureDiffHasChangesFalse()
+    public void CE5_2_EndpointOnlyChangeIsAnArchitectureChange()
     {
         var a = PropertyGenerators.MinimalAnalysisResult();
         a.Projects.Add(PropertyGenerators.MakeProject("Shop.Api", "Api"));
@@ -621,7 +621,7 @@ public sealed class InvariantCounterexampleTests
 
         var diff = ArchitectureDiffer.Compare(a, b);
         Assert.True(diff.Endpoints.HasChanges);
-        Assert.False(diff.HasChanges, "CE-5.2: Endpoints delta is intentionally excluded from ArchitectureDiff.HasChanges.");
+        Assert.True(diff.HasChanges);
     }
 
     [Fact]

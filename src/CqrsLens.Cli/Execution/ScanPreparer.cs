@@ -9,7 +9,7 @@ internal static class ScanPreparer {
             throw new CliFailureException($"path not found: {path}", ExitCodes.PathNotFound);
         var root = Path.GetFullPath(path);
         var settings = ConfigurationLoader.Load(root, options.ConfigPath);
-        if (options.Output is not null && !requireProjects)
+        if (options.Output is not null)
             InputProtection.Validate(options, settings.ConfigPath, [options.Output]);
         var ciRoot = ResolveCiRoot(options.CiRoot);
         if (requireProjects && CsprojParser.FindProjectFiles(root).Count == 0) {
