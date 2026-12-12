@@ -352,6 +352,7 @@ public static class Analyzer {
             copy.SystemEntrypoints.AddRange(src.SystemEntrypoints); copy.IntegrationFlows.AddRange(src.IntegrationFlows);
             copy.ServiceProfiles.AddRange(src.ServiceProfiles); copy.FlowEdges.AddRange(src.FlowEdges);
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
+            copy.ConstructorEdges.AddRange(src.ConstructorEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
             copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);

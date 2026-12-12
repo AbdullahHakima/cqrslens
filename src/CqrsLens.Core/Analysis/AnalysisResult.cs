@@ -60,6 +60,9 @@ public sealed class AnalysisResult {
     /// </summary>
     public List<ServiceCallEdge> ServiceCallEdges { get; } = new();
 
+    // Separate from method calls so stored dependencies do not appear in execution traces.
+    internal List<(string From, string Via, string To, string? ProjectName, SourceLocation? Location)> ConstructorEdges { get; } = new();
+
     /// <summary>
     /// Every resolved dispatch call site, including senders that are neither handlers
     /// nor endpoints. Drives production-reachability, so a service that sends a

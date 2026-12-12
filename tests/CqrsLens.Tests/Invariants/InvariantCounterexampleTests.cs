@@ -802,7 +802,7 @@ public sealed class InvariantCounterexampleTests
     }
 
     [Fact]
-    public void CE6_7_TddEvaluatorAllowsVerifiedOnGenericSuffixCollision()
+    public void CE6_7_TddEvaluatorRejectsGenericSuffixCollision()
     {
         using var scope = new TempSolutionScope("ce67");
         scope.Write("Shop.Tests/Shop.Tests.csproj", PropertyGenerators.BuildCsproj(packageRefs: ["xunit"]));
@@ -837,7 +837,8 @@ public sealed class InvariantCounterexampleTests
         ]);
 
         var eval = TddCycleEvaluator.Evaluate(r, design, trx);
-        Assert.Equal("verified", eval.Phase);
+        Assert.Equal("green_incomplete", eval.Phase);
+        Assert.Empty(eval.MatchingPassedTests);
     }
 
     [Fact]

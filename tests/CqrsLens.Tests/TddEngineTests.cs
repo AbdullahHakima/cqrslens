@@ -437,6 +437,35 @@ public sealed class TddEngineTests
         Assert.Equal("inconclusive", brokenEval.Phase);
     }
 
+    [Theory]
+    [InlineData("Billing.Tests.CreateOrderTests.Dispatch_CreateOrder_Succeeds", false, false)]
+    [InlineData("Shop.Tests.CreateOrderTests.Dispatch_CreateOrder_Succeeds(id: 1)", true, true)]
+    [InlineData("CreateOrderTests.Dispatch_CreateOrder_Succeeds", false, true)]
+    [InlineData("Dispatch_CreateOrder_Succeeds", false, true)]
+    [InlineData("Dispatch_CreateOrder_Succeeds", true, false)]
+    [InlineData("CreateOrderTests.Dispatch_CreateOrder_Succeeds", true, false)]
+    [InlineData("Shop.Tests.CreateOrderCommandTests.Unrelated", false, false)]
+    public void VerificationRequiresAnUnambiguousDiscoveredMethod(string name, bool duplicate, bool verified)
+    {
+        using var dir = new TempDir();
+        WriteFullSampleSolution(dir);
+        if (duplicate)
+            dir.Write("Shop.Tests/Other.cs", """
+                namespace Billing.Tests;
+                public class CreateOrderTests {
+                    [Xunit.Fact] public void Dispatch_CreateOrder_Succeeds() { }
+                }
+                """);
+        var scan = Analyzer.Analyze(dir.Path);
+        var design = new SliceDesign(1, "Shop.Application", "Shop.Application.Orders.CreateOrderCommand",
+            "Command", "Guid", "Shop.Application.Orders.CreateOrderCommandHandler",
+            "Shop.Application.Orders.CreateOrderCommandValidator", new("POST", "/api/orders"),
+            [new SliceDesignScenario("Create", "Customer", "Submit", "Saved")]);
+        var evaluation = TddCycleEvaluator.Evaluate(scan, design, ParseTrx((name, "Passed")));
+        Assert.Equal(verified ? "verified" : "green_incomplete", evaluation.Phase);
+        Assert.Equal(verified, evaluation.MatchingPassedTests.Count == 1);
+    }
+
     private static TrxTestSummary ParseTrx(params (string TestName, string Outcome)[] items)
     {
         var entries = string.Join(
