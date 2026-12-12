@@ -27,15 +27,38 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
         phases.Record("Scan: ApplyScan");
         DiscoverTransitiveDbContexts(ordered, hierarchy, result, masks, identities);
         phases.Record("Scan: transitive DbContexts");
+        DiscoverTransitiveBehaviors(ordered, hierarchy, result, identities);
+        phases.Record("Scan: transitive behaviors");
         foreach (var (file, scan) in ordered) DiscoverMarkerRequests(scan, file, hierarchy, interfaceMap, markers, result, identities);
         phases.Record("Scan: marker requests");
         foreach (var (file, scan) in ordered) DiscoverMarkerNotifications(scan, file, hierarchy, interfaceMap, result, identities);
         phases.Record("Scan: marker notifications");
         foreach (var (file, scan) in ordered) DiscoverIndirectShapes(scan, file, hierarchy, handlerRoots, result, identities);
         phases.Record("Scan: indirect shapes");
+        ResolveNotificationTargetNamespaces(ordered, hierarchy, result);
         EfCoreTextModelBuilder.Build(ordered, hierarchy, result, masks);
         phases.Record("Scan: EF model");
     }
+    /// <summary>
+    /// <c>INotificationHandler&lt;ContributorDeletedEvent&gt;</c> names the notification as written; when it is a source class the handler's
+    /// usings reach unambiguously, its namespace is the class's, as Roslyn binds it (P7.5: ardalis events deriving from a package base
+    /// class were materialised in the handlers' namespace).
+    /// </summary>
+    private static void ResolveNotificationTargetNamespaces(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan)> ordered, TypeHierarchy hierarchy,
+        AnalysisResult result) {
+        if (!result.NotificationHandlers.Any(h => h.NotificationNamespace is null)) return;
+        var decls = new Dictionary<string, CSharpScanner.ClassDecl?>(StringComparer.Ordinal);
+        foreach (var (_, scan) in ordered)
+            foreach (var decl in scan.Classes) decls[decl.FullName] = decls.ContainsKey(decl.FullName) ? null : decl;
+        foreach (var h in result.NotificationHandlers) {
+            if (h.NotificationNamespace is not null || string.IsNullOrEmpty(h.NotificationName) || !decls.TryGetValue(h.FullName, out var decl) || decl is null) continue;
+            var (name, args) = CSharpScanner.ParseTypeReference(h.NotificationName);
+            var target = hierarchy.TryResolveClass(name, decl.Namespace, decl.Usings, decl.ContainingTypes, args.Count, out var ambiguous);
+            if (target is not null && ambiguous.Count < 2 && target.ContainingTypes.Count == 0 && !string.IsNullOrEmpty(target.Namespace))
+                h.NotificationNamespace = target.Namespace;
+        }
+    }
+
     internal static Dictionary<string, List<UsingDirective>> ApplyGlobalUsings(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan)> ordered,
         IReadOnlyList<ProjectInfo> projects) {
         var globalsByProject = new Dictionary<string, List<UsingDirective>>(StringComparer.OrdinalIgnoreCase);
@@ -98,6 +121,51 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
                 SourceFileScanner.PopulateDbSets(file.Code, mask, addedInFile);
             }
         }
+    }
+    /// <summary>
+    /// Pipeline behaviors that reach <c>IPipelineBehavior&lt;,&gt;</c> through a base class or interface declared in source
+    /// (martinothamar/Mediator's <c>MessagePreProcessor</c>, <c>MessageExceptionHandler</c>), matching Roslyn's AllInterfaces.
+    /// </summary>
+    internal static void DiscoverTransitiveBehaviors(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan)> ordered,
+        TypeHierarchy hierarchy, AnalysisResult result, SourceFileScanner.ScanIdentityIndex? identities = null) {
+        identities ??= new SourceFileScanner.ScanIdentityIndex(result);
+        var interfacesByIdentity = new Dictionary<string, CSharpScanner.InterfaceDecl>(StringComparer.Ordinal);
+        foreach (var (_, scan) in ordered)
+            foreach (var iface in scan.InterfaceDecls) interfacesByIdentity.TryAdd(CSharpScanner.TypeIdentity(iface.FullName, iface.TypeParameters.Count), iface);
+        var implemented = new List<TypeHierarchy.ImplementedInterface>();
+        foreach (var (file, scan) in ordered) {
+            foreach (var decl in scan.Classes) {
+                if (decl.IsAbstract || decl.BaseRawNames.Count == 0 || decl.BaseRawNames.Contains("IPipelineBehavior") ||
+                    !DerivesFromPipelineBehavior(decl) || !identities.TryAddBehavior(decl, file.ProjectName))
+                    continue;
+                result.Behaviors.Add(new BehaviorInfo {
+                    Name = decl.Name, ProjectName = file.ProjectName, Location = SourceLocation.Create(file.Path, result.RootPath, file.Code, decl.NameIndex),
+                });
+            }
+        }
+        bool DerivesFromPipelineBehavior(CSharpScanner.ClassDecl start) {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            return Visit(start, 0);
+            bool Visit(CSharpScanner.ClassDecl current, int depth) {
+                if (depth > 32 || !visited.Add(CSharpScanner.TypeIdentity(current.FullName, current.TypeParameters.Count))) return false;
+                if (IsPipelineBehaviorBase(current.BaseList)) return true;
+                implemented.Clear();
+                hierarchy.CollectImplementedInterfaces(current, implemented);
+                if (implemented.Any(i => (CSharpScanner.SimpleNameFromIdentity(i.Identity) == "IPipelineBehavior" && i.Arity == 2) ||
+                                         (interfacesByIdentity.TryGetValue(i.Identity, out var decl) && IsPipelineBehaviorBase(decl.BaseList))))
+                    return true;
+                foreach (var part in CSharpScanner.SplitTopLevel(current.BaseList)) {
+                    var (name, args) = CSharpScanner.ParseTypeReference(part);
+                    var resolved = hierarchy.TryResolveClass(name, current.Namespace, current.Usings, current.ContainingTypes, args.Count, out _);
+                    if (resolved is not null && Visit(resolved, depth + 1)) return true;
+                }
+                return false;
+            }
+        }
+        static bool IsPipelineBehaviorBase(string baseList) => CSharpScanner.SplitTopLevel(baseList).Any(part => {
+            var (name, args) = CSharpScanner.ParseTypeReference(part);
+            return CSharpScanner.SimpleName(name) == "IPipelineBehavior" && args.Count == 2;
+        });
     }
     private static bool DerivesFromDbContext(CSharpScanner.ClassDecl start, TypeHierarchy hierarchy) {
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -289,11 +357,13 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
     }
     internal static void RecordRequestResolutionGap(
         AnalysisResult result, SourceFile file, int sourceIndex, string owner, TypeHierarchy.RequestShapeResolution shape) {
+        // Only request-shaped names are worth a diagnostic: every class with an ambiguous base would
+        // otherwise be reported (e.g. `App`, `FakeBusinessRule`, DbContexts on abp and evolutionary-architecture).
+        if (!LooksLikeRequestName(owner)) return;
         if (shape.AmbiguousCandidates.Count > 0) {
-            RecordAmbiguous(result, file, sourceIndex, owner, "base", shape.AmbiguousCandidates, "request base");
+            RecordAmbiguous(result, file, sourceIndex, owner, shape.AmbiguousCandidates[0], shape.AmbiguousCandidates, "request base");
             return;
         }
-        if (!owner.EndsWith("Command", StringComparison.Ordinal) && !owner.EndsWith("Query", StringComparison.Ordinal)) return;
         var unresolved = shape.UnresolvedBases.Where(n => n.EndsWith("Base", StringComparison.Ordinal) || n.Contains("Command", StringComparison.Ordinal) ||
                         n.Contains("Query", StringComparison.Ordinal) || n.Contains("Request", StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
@@ -303,10 +373,13 @@ internal sealed class TextArchitectureScanner : IArchitectureScanner {
             "which has no source declaration. Request discovery stopped at that base type.",
             SourceLocation.Create(file.Path, result.RootPath, file.Code, sourceIndex), file.ProjectName));
     }
+    private static bool LooksLikeRequestName(string owner) =>
+        owner.EndsWith("Command", StringComparison.Ordinal) || owner.EndsWith("Query", StringComparison.Ordinal);
     internal static void RecordShapeResolutionGap(AnalysisResult result, SourceFile file, int sourceIndex, string owner, string reference,
         TypeHierarchy hierarchy, IReadOnlyList<string> ambiguousCandidates, string role) {
         if (ambiguousCandidates.Count > 0) { RecordAmbiguous(result, file, sourceIndex, owner, reference, ambiguousCandidates, role); return; }
-        if (hierarchy.HasInterface(reference)) return;
+        // A source-declared base (interface or class) was resolved and simply does not reach a shape root: not a gap.
+        if (hierarchy.HasInterface(reference) || hierarchy.HasClass(reference)) return;
         var hint = role == "handler" ? "Name an external handler wrapper with --handler-markers / handlerMarkers to link it."
             : "FastEndpoints `Validator<T>` is recognized; other external validator wrappers are not linked yet.";
         result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.UnresolvedContractCode, AnalysisDiagnosticSeverity.Info,

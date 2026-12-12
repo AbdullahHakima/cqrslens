@@ -349,7 +349,9 @@ public static class DiagramBuilder {
                 .ThenBy(r => r.DependentEntity, StringComparer.Ordinal).ThenBy(r => r.PrincipalNavigation, StringComparer.Ordinal)
                 .ThenBy(r => r.DependentNavigation, StringComparer.Ordinal).ToList();
             var entityText = orderedEntities.Count == 1 ? "1 entity" : $"{orderedEntities.Count} entities";
-            var relationshipText = CountText(orderedRelationships.Count, "relationship");
+            var inheritance = orderedEntities.Where(e => e.BaseEntity is not null && entityIds.ContainsKey(e.BaseEntity)).ToList();
+            var relationshipText = CountText(orderedRelationships.Count, "relationship") +
+                (inheritance.Count == 0 ? "" : ", " + CountText(inheritance.Count, "inheritance link"));
             var sb = new StringBuilder();
             sb.AppendLine("erDiagram");
             sb.AppendLine($"    accTitle: {MermaidLabel(context.Name)} ER diagram");
@@ -380,6 +382,8 @@ public static class DiagramBuilder {
                 var label = MermaidLabel(ErRelationshipLabel(relationship));
                 sb.AppendLine($"    {principalId} {connector} {dependentId} : \"{label}\"");
             }
+            foreach (var derived in inheritance)
+                sb.AppendLine($"    {entityIds[derived.BaseEntity!]} ||..o| {entityIds[derived.FullName]} : \"inherits\"");
             return sb.ToString().TrimEnd();
         }
         private static string ErAttributeType(string? type) {
@@ -402,11 +406,16 @@ public static class DiagramBuilder {
             if (!char.IsLetter(result[0]) && result[0] != '_') return "t_" + result;
             return result;
         }
-        private static string ErConnector(EntityRelationshipInfo relationship) => relationship.Kind switch {
+        private static string ErConnector(EntityRelationshipInfo relationship) => relationship.ConfiguredBy switch {
+                "owned" or "complex" => relationship.Kind == EntityRelationshipKind.OneToMany ? "||--o{" : relationship.IsRequired ? "||--||" : "||--o|",
+                _ => ErConventionalConnector(relationship),
+            };
+        private static string ErConventionalConnector(EntityRelationshipInfo relationship) => relationship.Kind switch {
                 EntityRelationshipKind.ManyToMany => "}o--o{", EntityRelationshipKind.OneToOne => relationship.IsRequired ? "||--o|" : "|o--o|",
                 _ => relationship.IsRequired ? "||--o{" : "|o--o{",
             };
         private static string ErRelationshipLabel(EntityRelationshipInfo relationship) {
+            if (relationship.ConfiguredBy is "owned" or "complex") return $"{relationship.PrincipalNavigation} ({relationship.ConfiguredBy})";
             var principalNav = relationship.PrincipalNavigation;
             var dependentNav = relationship.DependentNavigation;
             if (!string.IsNullOrEmpty(principalNav) && !string.IsNullOrEmpty(dependentNav)) {

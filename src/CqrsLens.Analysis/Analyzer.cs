@@ -28,9 +28,10 @@ public static class Analyzer {
             nameof(TextArchitectureScanner) => "text", nameof(RoslynArchitectureScanner) => "roslyn", var name => name,
         };
         var cacheKey = AnalysisWorkspaceCache.BuildKey(root, scannerName, options);
+        var overlays = SourceOverlays.Create(root, options.SourceOverlays);
         AnalysisResult? cachedHit = null;
         var preScanStats = AnalysisWorkspaceCache.IsDisabled ? null
-            : AnalysisWorkspaceCache.TryGet(cacheKey, root, options, stopwatch, totalAllocatedStart, out cachedHit);
+            : AnalysisWorkspaceCache.TryGet(cacheKey, root, overlays, options, stopwatch, totalAllocatedStart, out cachedHit);
         if (preScanStats is null && cachedHit is not null) return cachedHit;
         var priorParsed = preScanStats is null ? null : AnalysisWorkspaceCache.GetPriorParsed(root);
         var markerSet = options.Markers;
@@ -40,13 +41,15 @@ public static class Analyzer {
             LayerRuleOverrides = ProjectLayerChecks.CaptureLayerRuleOverrides(options.RuleSeverities),
             HasSourceFilters = options.Include.Count > 0 || options.Exclude.Count > 0,
         };
-        var phases = new PhaseRecorder(result);
-        DiscoverProjects(root, options, result);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        ScanFiles.Register(result, root, preScanStats);
+        var phases = new PhaseRecorder(result, options.CancellationToken);
+        DiscoverProjects(root, options, result, preScanStats);
         phases.Record("Discover projects");
         var pathFilter = new SourcePathFilter(options.Include, options.Exclude);
         var tryReuse = priorParsed is null || preScanStats is null ? null
             : AnalysisWorkspaceCache.CreateReuseLookup(priorParsed, preScanStats);
-        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse);
+        var workspace = SourceWorkspace.Build(root, pathFilter, result, options.Progress, phases, tryReuse, CreateProjectScopeFilter(root, options, preScanStats), overlays);
         var cleanUsings = preScanStats is null ? null : AnalysisWorkspaceCache.CaptureCleanUsings(workspace);
         ScanShapes(workspace, scanner, markerSet, options, result);
         phases.Record("Scan shapes");
@@ -82,6 +85,10 @@ public static class Analyzer {
         // members. Additive model data; no existing count or surface reads it yet.
         ServiceCallEdgeResolver.Build(parsedFiles, result, serviceHierarchy);
         phases.Record("Resolve service calls");
+        FailurePathAnalyzer.Analyze(parsedFiles, result, serviceHierarchy);
+        phases.Record("Failure paths");
+        HandlerMetricsAnalyzer.Analyze(parsedFiles, result);
+        phases.Record("Handler metrics");
         FlowAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Flow graph");
         var systemContext = SystemEntrypointDiscovery.CreateContext(parsedFiles, result, serviceHierarchy, pathFilter);
@@ -97,20 +104,36 @@ public static class Analyzer {
         phases.Record("Integration flows");
         ServiceProfileBuilder.Build(systemContext);
         phases.Record("Service profiles");
-        ServiceProfileBuilder.DetectArchitectureStyles(systemContext);
+        ServiceProfileBuilder.DetectArchitectureStyles(systemContext, perSolution: options.ProjectScope is null);
         phases.Record("Architecture styles");
-        result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(ArchitectureChecker.RunChecks(result), options.RuleSeverities));
+        if (options.ProjectScope is null || options.WorkspaceSolutions is not null) WorkspaceTopologyBuilder.Build(systemContext, options.WorkspaceSolutions);
+        phases.Record("Workspace topology");
+        ComponentMetricsAnalyzer.Analyze(parsedFiles, result);
+        phases.Record("Component metrics");
+        FrameworkFanOutAnalyzer.Apply(result);
+        phases.Record("Framework fan-out");
+        result.ArchitectureRules = options.ArchitectureRules;
+        result.MetricThresholds = options.MetricThresholds;
+        result.Checks.AddRange(ArchitectureChecker.ApplyRuleSeverities(
+            ArchitectureChecker.RunChecks(result).Concat(CustomRuleChecker.Run(result, parsedFiles, options.ArchitectureRules))
+                .Concat(MetricThresholdChecks.Run(result, options.MetricThresholds)), options.RuleSeverities));
         phases.Record("Architecture checks");
         options.Progress?.Invoke(new ScanProgress("Scan complete", 4, 4, $"{result.Requests.Count} request(s), {result.Handlers.Count} handler(s)"));
         stopwatch.Stop();
         result.ElapsedMilliseconds = options.GeneratedAt is null ? stopwatch.ElapsedMilliseconds : 0;
         result.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: false) - totalAllocatedStart;
-        if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, preScanStats, result, workspace, cleanUsings);
+        if (preScanStats is not null) AnalysisWorkspaceCache.Store(cacheKey, root, overlays, preScanStats, result, workspace, cleanUsings);
         return result;
     }
-    private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result) {
+    private static void DiscoverProjects(string root, AnalysisOptions options, AnalysisResult result, AnalysisWorkspaceCache.StatEntry[]? stats) {
         options.Progress?.Invoke(new ScanProgress("Discovering projects", 0, 4));
-        result.Projects.AddRange(CsprojParser.LoadProjects(root));
+        var projects = ProjectDiscoveryMemo.Load(root, stats);
+        result.Projects.AddRange(options.ProjectScope is { } scope ? projects.Where(p => scope.Contains(Path.GetFullPath(p.FilePath))) : projects);
+        if (options.ProjectScope is { } listed) {
+            foreach (var missing in listed.Where(p => !File.Exists(p)).OrderBy(p => p, StringComparer.Ordinal))
+                result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.ProjectNotFoundCode, AnalysisDiagnosticSeverity.Warning,
+                    $"The solution lists `{Path.GetRelativePath(root, missing).Replace(Path.DirectorySeparatorChar, '/')}`, which does not exist; its shapes are missing.", null, null));
+        }
         result.HasConfiguredLayers = options.LayerOverrides.Count > 0;
         foreach (var project in result.Projects) {
             project.Layer = options.LayerOverrides.TryGetValue(project.Name, out var layerOverride) ? layerOverride
@@ -125,8 +148,16 @@ public static class Analyzer {
         var handlerMarkerSet = MediatorConventions.EffectiveHandlerMarkers(options.HandlerMarkers, result.Conventions);
         scanner.Scan(workspace, markerSet, handlerMarkerSet, result);
         if (result.Conventions.Contains(MediatorConventions.WolverineName)) MediatorConventions.ApplyWolverine(workspace, result);
+        MessageBusConventions.Apply(workspace, result);
         result.SkippedFiles.Sort(StringComparer.OrdinalIgnoreCase);
         result.FileCount = Math.Max(0, result.DiscoveredFileCount - result.SkippedFiles.Count);
+    }
+    /// <summary>With a project scope, a source file is scanned only when its owning project (judged against every project
+    /// under the root, so files of an unlisted nested project are not credited to a listed parent) is in scope.</summary>
+    private static Func<string, bool>? CreateProjectScopeFilter(string root, AnalysisOptions options, AnalysisWorkspaceCache.StatEntry[]? stats) {
+        if (options.ProjectScope is not { } scope) return null;
+        var ownership = new CompileItemOwnership(ProjectDiscoveryMemo.Load(root, stats));
+        return file => ownership.TryResolve(file, out var owner) && owner is not null && scope.Contains(Path.GetFullPath(owner.FilePath));
     }
     private static void RecordSkippedSourceDiagnostics(string root, AnalysisResult result) {
         foreach (var skipped in result.SkippedFiles) {
@@ -141,13 +172,19 @@ public static class Analyzer {
     internal sealed class PhaseRecorder {
         private readonly AnalysisResult _result; private readonly Stopwatch _watch = Stopwatch.StartNew();
         private long _allocatedStart = GC.GetTotalAllocatedBytes(precise: false);
-        public PhaseRecorder(AnalysisResult result) => _result = result;
+        public PhaseRecorder(AnalysisResult result, CancellationToken cancellationToken = default) { _result = result; Token = cancellationToken; }
+
+        /// <summary>The scan's cancellation token; long loops inside a phase check it too.</summary>
+        public CancellationToken Token { get; }
+
+        /// <summary>Records a finished phase, then stops the scan if it was cancelled.</summary>
         public void Record(string name) {
             _watch.Stop();
             var allocated = GC.GetTotalAllocatedBytes(precise: false) - _allocatedStart;
             _result.PhaseTimings.Add(new AnalysisPhaseTiming(name, _watch.Elapsed.TotalMilliseconds, allocated));
             _watch.Restart();
             _allocatedStart = GC.GetTotalAllocatedBytes(precise: false);
+            Token.ThrowIfCancellationRequested();
         }
     }
 
@@ -172,16 +209,27 @@ public static class Analyzer {
             foreach (var h in opts.HandlerMarkers.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eH:").Append(h);
             foreach (var i in opts.Include) sb.Append("\u001eI:").Append(i);
             foreach (var e in opts.Exclude) sb.Append("\u001eE:").Append(e);
+            if (opts.ProjectScope is { } scope)
+                foreach (var p in scope.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eP:").Append(p);
+            if (opts.WorkspaceSolutions is { } solutions)
+                foreach (var s in solutions.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eW:").Append(s);
             foreach (var kv in opts.LayerOverrides.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                 sb.Append("\u001eL:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value);
             foreach (var kv in opts.RuleSeverities.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                 sb.Append("\u001eR:").Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value?.ToString() ?? "off");
+            // Custom rules change Checks, so a cached result is only reusable under the same rule set.
+            foreach (var rule in opts.ArchitectureRules)
+                sb.Append("\u001eA:").Append(rule.Id).Append('|').Append(rule.Kind).Append('|').Append(rule.Severity).Append('|').Append(rule.Because)
+                  .Append('|').AppendJoin(',', rule.From).Append('|').AppendJoin(',', rule.MustNotDependOn).Append('|').Append(rule.Transitive)
+                  .Append('|').Append(rule.Types).Append('|').AppendJoin(',', rule.In).Append('|').Append(rule.NameMatches).Append('|').Append(rule.NamespaceMatches);
+            // Metric thresholds change Checks too.
+            sb.Append("\u001eT:").Append(opts.MetricThresholds);
             return sb.ToString();
         }
 
-        internal static StatEntry[]? TryGet(string key, string root, AnalysisOptions opts, Stopwatch sw, long allocStart, out AnalysisResult? hit) {
+        internal static StatEntry[]? TryGet(string key, string root, SourceOverlays overlays, AnalysisOptions opts, Stopwatch sw, long allocStart, out AnalysisResult? hit) {
             hit = null;
-            var currentStats = CaptureStats(root, out var nowTicks);
+            var currentStats = CaptureStats(root, overlays, out var nowTicks);
             CacheEntry? entry = null;
             lock (Gate) {
                 var idx = Entries.FindIndex(e => string.Equals(e.Key, key, StringComparison.Ordinal));
@@ -215,14 +263,16 @@ public static class Analyzer {
             return copy;
         }
 
-        internal static Func<string, string?, SourceWorkspace.ParsedSourceFile?>? CreateReuseLookup(
+        internal static Func<string, string?, string, SourceWorkspace.ParsedSourceFile?>? CreateReuseLookup(
             Dictionary<string, CachedParsed> priorParsed, StatEntry[] preScanStats) {
             if (priorParsed.Count == 0 || preScanStats.Length == 0) return null;
             var nowTicks = DateTime.UtcNow.Ticks;
             var statByPath = new Dictionary<string, StatEntry>(preScanStats.Length, PathComparer.Ordinal);
             foreach (var s in preScanStats) statByPath[s.FullPath] = s;
-            return (path, project) => {
+            return (path, project, parseContext) => {
                 if (!priorParsed.TryGetValue(path, out var prev) || !string.Equals(prev.ProjectName, project, StringComparison.Ordinal)) return null;
+                // Same text under different preprocessor symbols parses differently (for example a DefineConstants edit).
+                if (!string.Equals(prev.ParseContext, parseContext, StringComparison.Ordinal)) return null;
                 if (!statByPath.TryGetValue(path, out var cur) || cur.Length != prev.Length || cur.MtimeTicks != prev.MtimeTicks) return null;
                 if (prev.Hash is not null || Math.Abs(nowTicks - cur.MtimeTicks) < RecentMtimeWindowTicks) {
                     if (prev.Hash is null) return null;
@@ -234,9 +284,9 @@ public static class Analyzer {
             };
         }
 
-        internal static void Store(string key, string root, StatEntry[] stats, AnalysisResult result, SourceWorkspace workspace,
+        internal static void Store(string key, string root, SourceOverlays overlays, StatEntry[] stats, AnalysisResult result, SourceWorkspace workspace,
             Dictionary<string, UsingDirective[]>? cleanUsings) {
-            var checkNow = CaptureStats(root, out var checkTicks);
+            var checkNow = CaptureStats(root, overlays, out var checkTicks);
             if (!StatsMatch(checkNow, stats, checkTicks)) return;
             var byPath = new Dictionary<string, StatEntry>(stats.Length, PathComparer.Ordinal);
             foreach (var s in stats) byPath[s.FullPath] = s;
@@ -245,7 +295,8 @@ public static class Analyzer {
                 if (pf.Scan is not null && pf.Mask is not null && byPath.TryGetValue(pf.File.Path, out var st)
                     && cleanUsings is not null && cleanUsings.TryGetValue(pf.File.Path, out var origUsings)) {
                     var cleanPf = new SourceWorkspace.ParsedSourceFile(pf.File, CloneScan(pf.Scan, origUsings), pf.Mask);
-                    parsedMap[pf.File.Path] = new CachedParsed(st.Length, st.MtimeTicks, st.Hash, pf.File.ProjectName, origUsings, cleanPf);
+                    parsedMap[pf.File.Path] = new CachedParsed(st.Length, st.MtimeTicks, st.Hash, pf.File.ProjectName,
+                        workspace.ParseContextFor(pf.File.ProjectName), origUsings, cleanPf);
                 }
             }
             var snapshot = CloneResult(result, new AnalysisOptions { GeneratedAt = result.GeneratedAt }, null, 0);
@@ -261,7 +312,19 @@ public static class Analyzer {
             }
         }
 
-        private static StatEntry[] CaptureStats(string root, out long nowTicks) {
+        /// <summary>
+        /// The tracked inputs' identity. An overlaid file is identified by its buffer's hash alone (length -1, write time 0), so it
+        /// never matches its on-disk identity or an earlier, different buffer.
+        /// </summary>
+        private static StatEntry[] CaptureStats(string root, SourceOverlays overlays, out long nowTicks) {
+            var stats = CaptureDiskStats(root, out nowTicks);
+            if (overlays.Count == 0) return stats;
+            for (var i = 0; i < stats.Length; i++)
+                if (overlays.TryGet(stats[i].FullPath, out var overlay)) stats[i] = new StatEntry(stats[i].FullPath, -1, 0, overlay.Hash);
+            return stats;
+        }
+
+        private static StatEntry[] CaptureDiskStats(string root, out long nowTicks) {
             nowTicks = DateTime.UtcNow.Ticks;
             var cutoff = nowTicks;
             var list = new List<StatEntry>();
@@ -305,12 +368,21 @@ public static class Analyzer {
             var ext = Path.GetExtension(name);
             if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) || ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".razor", StringComparison.OrdinalIgnoreCase) || ext.Equals(".cshtml", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".props", StringComparison.OrdinalIgnoreCase) || ext.Equals(".targets", StringComparison.OrdinalIgnoreCase)) return true;
+                || ext.Equals(".props", StringComparison.OrdinalIgnoreCase) || ext.Equals(".targets", StringComparison.OrdinalIgnoreCase)
+                // Solution files and .cqrslens.json also reach the scan through its options (project scope, rules), which are in the key;
+                // tracking them too means an edit can never be missed through an option the key does not cover.
+                || ext.Equals(".sln", StringComparison.OrdinalIgnoreCase) || ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".slnf", StringComparison.OrdinalIgnoreCase)
+                || name.Equals(".cqrslens.json", StringComparison.OrdinalIgnoreCase) || name.Equals("cqrslens.json", StringComparison.OrdinalIgnoreCase)
+                // Project evaluation reads packages.config next to a project (MsBuildProjectLoader); P6.2 found an added one went unseen.
+                || name.Equals("packages.config", StringComparison.OrdinalIgnoreCase)
+                // Compose files, .proto files and Dockerfiles feed the workspace topology.
+                || ScanFiles.IsWorkspaceInput(name)) return true;
             foreach (var p in PropsNames) if (name.Equals(p, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
 
-        private static bool StatsMatch(StatEntry[] current, StatEntry[] prev, long nowTicks) {
+        internal static bool StatsMatch(StatEntry[] current, StatEntry[] prev, long nowTicks) {
             if (current.Length != prev.Length) return false;
             for (var i = 0; i < current.Length; i++) {
                 var c = current[i]; var p = prev[i];
@@ -338,7 +410,10 @@ public static class Analyzer {
                 LayerRuleOverrides = new Dictionary<string, CheckSeverity?>(src.LayerRuleOverrides, StringComparer.OrdinalIgnoreCase),
             };
             foreach (var p in src.Projects) {
-                var pc = new ProjectInfo { Name = p.Name, FilePath = p.FilePath, DirectoryPath = p.DirectoryPath, Layer = p.Layer, ImplicitUsings = p.ImplicitUsings, Sdk = p.Sdk, OutputType = p.OutputType };
+                var pc = new ProjectInfo { Name = p.Name, FilePath = p.FilePath, DirectoryPath = p.DirectoryPath, Layer = p.Layer, ImplicitUsings = p.ImplicitUsings, Sdk = p.Sdk, OutputType = p.OutputType,
+                    IsLegacyFormat = p.IsLegacyFormat, EnableDefaultCompileItems = p.EnableDefaultCompileItems, AssemblyName = p.AssemblyName, PackageId = p.PackageId };
+                pc.ProtobufItems.AddRange(p.ProtobufItems); pc.DefineConstants.AddRange(p.DefineConstants);
+                pc.CompileIncludes.AddRange(p.CompileIncludes); pc.CompileRemoves.AddRange(p.CompileRemoves);
                 pc.ReferenceIncludes.AddRange(p.ReferenceIncludes); pc.ReferenceNames.AddRange(p.ReferenceNames);
                 pc.PackageReferences.AddRange(p.PackageReferences); pc.ProjectUsings.AddRange(p.ProjectUsings);
                 pc.TargetFrameworks.AddRange(p.TargetFrameworks); pc.ConditionalReferences.AddRange(p.ConditionalReferences);
@@ -352,9 +427,10 @@ public static class Analyzer {
             copy.SystemEntrypoints.AddRange(src.SystemEntrypoints); copy.IntegrationFlows.AddRange(src.IntegrationFlows);
             copy.ServiceProfiles.AddRange(src.ServiceProfiles); copy.FlowEdges.AddRange(src.FlowEdges);
             copy.ResolvedEdges.AddRange(src.ResolvedEdges); copy.ServiceCallEdges.AddRange(src.ServiceCallEdges);
+            copy.ConstructorEdges.AddRange(src.ConstructorEdges);
             copy.DispatchCallSites.AddRange(src.DispatchCallSites); copy.UnresolvedDispatches.AddRange(src.UnresolvedDispatches);
             copy.Checks.AddRange(src.Checks); copy.Conventions.AddRange(src.Conventions);
-            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
+            copy.ArchitectureStyles.AddRange(src.ArchitectureStyles); copy.SolutionStyles.AddRange(src.SolutionStyles); copy.Workspace = src.Workspace; copy.ExceptionMappings.AddRange(src.ExceptionMappings); copy.ComponentMetrics.AddRange(src.ComponentMetrics); copy.MetricThresholds = src.MetricThresholds; copy.NonConcreteRequestNames.UnionWith(src.NonConcreteRequestNames);
             foreach (var s in src.SkippedFiles) copy.SkippedFiles.Add(s);
             foreach (var d in src.Diagnostics) copy.RecordDiagnostic(d);
             foreach (var kv in src.ServiceClassEffects) copy.ServiceClassEffects[kv.Key] = kv.Value;
@@ -368,7 +444,7 @@ public static class Analyzer {
         }
 
         internal sealed record StatEntry(string FullPath, long Length, long MtimeTicks, byte[]? Hash);
-        internal sealed record CachedParsed(long Length, long MtimeTicks, byte[]? Hash, string? ProjectName, UsingDirective[] OrigUsings, SourceWorkspace.ParsedSourceFile Parsed);
+        internal sealed record CachedParsed(long Length, long MtimeTicks, byte[]? Hash, string? ProjectName, string ParseContext, UsingDirective[] OrigUsings, SourceWorkspace.ParsedSourceFile Parsed);
         internal sealed record CacheEntry(string Key, string CanonicalRoot, StatEntry[] Stats, AnalysisResult Result);
     }
 }

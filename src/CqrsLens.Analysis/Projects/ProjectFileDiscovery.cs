@@ -45,6 +45,21 @@ internal static class ProjectFileDiscovery {
             return results;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException) { return new List<string>(); }
     }
+    internal delegate bool FileNamePredicate(ReadOnlySpan<char> fileName);
+
+    /// <summary>Every file under the root (same folder rules as the other walks) whose name satisfies the predicate, unsorted.</summary>
+    internal static List<string> FindFiles(string rootDir, FileNamePredicate include) {
+        if (!Directory.Exists(rootDir)) return new List<string>();
+        var fullRoot = Path.GetFullPath(rootDir);
+        try {
+            var enumerable = new FileSystemEnumerable<string>(fullRoot, static (ref FileSystemEntry entry) => entry.ToFullPath(), WalkOptions) {
+                ShouldRecursePredicate = static (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0 &&
+                    !IsSkippedFolderName(entry.FileName), ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+                    !entry.IsDirectory && (entry.Attributes & FileAttributes.ReparsePoint) == 0 && include(entry.FileName),
+            };
+            return new List<string>(enumerable);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException) { return new List<string>(); }
+    }
     private static List<string> FindWithExtension(string rootDir, string extension) {
         if (!Directory.Exists(rootDir)) return new List<string>();
         var fullRoot = Path.GetFullPath(rootDir);

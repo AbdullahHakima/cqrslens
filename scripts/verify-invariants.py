@@ -299,17 +299,42 @@ def johnson_cycles(nodes: list[str], adj: dict[str, list[str]], max_len: int, fi
             path.pop()
             return found, hit_cap
 
+        count_before = len(cycles)
         for si, s in enumerate(scc):
             path.clear()
             blocked.clear()
             blocked_map.clear()
             circuit(s, s, si)
+
+        # A multi-node SCC is cyclic even when every ring exceeds the detail limit.
+        if fix_ce39 and len(scc) > 1 and len(cycles) == count_before:
+            start = scc[0]
+            parents = {start: start}
+            queue = [start]
+            for node in queue:
+                if start in adj.get(node, []):
+                    ring = [node]
+                    while ring[-1] != start:
+                        ring.append(parents[ring[-1]])
+                    cycles.append(ring[::-1])
+                    break
+                for target in adj.get(node, []):
+                    if target in rank and target not in parents:
+                        parents[target] = node
+                        queue.append(target)
     return cycles
 
 
 def verify_cycle_enumeration() -> None:
     """INV-3.2, CE-3.9 reproduction, and verified fix."""
-    # Exhaustive check of SCC + cycle termination on random/small permutations
+    for limit in (25, 50):
+        for size in (limit, limit + 1):
+            ring = [f"N{i:03}" for i in range(size)]
+            edges = {v: [ring[(i + 1) % size]] for i, v in enumerate(ring)}
+            assert johnson_cycles(ring, edges, limit, True) == [ring]
+            edges[ring[-1]] = []
+            assert not johnson_cycles(ring, edges, limit, True)
+
     nodes = ["A00"] + [f"B{i:02d}" for i in range(1, 49)] + ["Z1_U", "Z2_W"]
     adj: dict[str, list[str]] = {"A00": ["B01", "Z1_U"]}
     for i in range(1, 48):
@@ -326,39 +351,33 @@ def verify_cycle_enumeration() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Category 5: Diff Conservation & CE-5.1 Permutation Anomaly
+# Category 5: Diff Conservation & CE-5.1 Project Identity
 # ---------------------------------------------------------------------------
 
 def verify_diff_conservation() -> None:
     """INV-5.1 & CE-5.1."""
-    def greedy_pair(base: list[tuple[str, tuple[str, ...]]], head: list[tuple[str, tuple[str, ...]]]) -> int:
-        used = [False] * len(head)
-        modified = 0
-        matched = 0
-        for name_b, refs_b in base:
-            hit = -1
-            for j, (name_h, _) in enumerate(head):
-                if not used[j] and name_h == name_b:
-                    hit = j
-                    break
-            if hit >= 0:
-                used[hit] = True
-                matched += 1
-                if head[hit][1] != refs_b:
-                    modified += 1
-        removed = len(base) - matched
-        added = len(head) - matched
-        assert len(base) - removed + added == len(head)
-        return modified + removed + added
+    # Model the explicit-path case of ProjectDiffComparer. The old name-only
+    # match paired duplicates in input order and invented reference changes.
+    def project_changes(base, head) -> int:
+        left = {path: refs for path, refs in base}
+        right = {path: refs for path, refs in head}
+        assert len(left) == len(base) and len(right) == len(head)
+        added = right.keys() - left.keys()
+        removed = left.keys() - right.keys()
+        modified = {path for path in left.keys() & right.keys() if left[path] != right[path]}
+        assert len(base) - len(removed) + len(added) == len(head)
+        return len(added) + len(removed) + len(modified)
 
-    # Conservation across all small subsets (bounded check)
-    universe = [("P1", ("X",)), ("P1", ("Y",)), ("P2", ("Z",)), ("P3", ())]
-    for a in itertools.combinations(universe, 2):
-        for b in itertools.combinations(universe, 2):
-            _ = greedy_pair(list(a), list(b))
-    # CE-5.1 permutation counterexample:
-    base_perm = [("Dup", ("X",)), ("Dup", ("Y",))]
-    assert greedy_pair(base_perm, [("Dup", ("Y",)), ("Dup", ("X",))]) > 0
+    universe = [("A/Dup.csproj", ("X",)), ("B/Dup.csproj", ("Y",)), ("P2.csproj", ("Z",)), ("P3.csproj", ())]
+    for size in range(len(universe) + 1):
+        for base in itertools.combinations(universe, size):
+            for head in itertools.permutations(base):
+                assert project_changes(base, head) == 0
+            for other_size in range(len(universe) + 1):
+                for head in itertools.combinations(universe, other_size):
+                    assert project_changes(base, head) == len(set(base) ^ set(head))
+    # Both projects are named Dup, but only B changed its reference.
+    assert project_changes(universe[:2], [("B/Dup.csproj", ("X",)), universe[0]]) == 1
 
 
 # ---------------------------------------------------------------------------
