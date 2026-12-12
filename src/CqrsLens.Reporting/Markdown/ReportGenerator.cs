@@ -96,6 +96,7 @@ public static class ReportGenerator {
             var warnings = newChecks.Count - errors;
             md.AppendLine(result.BaselineApplied ? $"{errors} new error(s), {warnings} new warning(s); {knownCount} known finding(s) from the baseline."
                 : $"{errors} error(s), {warnings} warning(s).");
+            ProjectCycleGroupWriter.Write(md, result);
             if (newChecks.Count > 0) {
                 var metrics = FindingsClustering.Analyze(newChecks, result);
                 md.AppendLine();
@@ -122,6 +123,7 @@ public static class ReportGenerator {
             }
             md.AppendLine();
             if (baselineApplied && newChecks.Count == 0) { md.AppendLine("No new findings."); md.AppendLine(); }
+            if (result is not null) ProjectCycleGroupWriter.Write(md, result);
             foreach (var group in GroupChecks(newChecks)) AppendCheckGroupMarkdown(md, group, known: false);
             if (knownChecks.Count > 0) {
                 md.AppendLine();
