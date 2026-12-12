@@ -191,8 +191,12 @@ public static class CliRunner {
         public static ArchitectureDiff? Run(string? diffPath, string? diffOutputPath, AnalysisMode analysisMode,
             AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null, bool legacyJson = false) {
             if (diffPath is null) return null;
-            var baseline = ArchitectureDiffer.LoadSnapshot(diffPath, analysisMode, analysisOptions, analysisModeSpecified, baselinePath);
+            // Keep the folder scan for path-level evidence: snapshot references contain only project names.
+            var (baseline, scan) = ArchitectureDiffer.ArchitectureSnapshotLoader.LoadSnapshot(
+                diffPath, analysisMode, analysisOptions, analysisModeSpecified, baselinePath);
             var diff = ArchitectureDiffer.Compare(baseline, JsonReportGenerator.CreateDocument(result));
+            diff.CycleEvidence = ProjectCycleDiff.Compare(scan, result, analysisOptions.ProjectScope is not null,
+                diff.Checks.NewFindings.Any(c => c.Code == ArchitectureChecker.CircularProjectDependencyCode));
             if (diffOutputPath is not null) {
                 var content = diffOutputPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ArchitectureDiffer.GenerateJson(diff, legacyJson)
                     : ArchitectureDiffer.GenerateMarkdown(diff, result, ciRoot);

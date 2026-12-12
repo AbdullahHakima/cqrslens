@@ -13,11 +13,11 @@ public static class ArchitectureDiffer {
     };
     internal static JsonReportDocument LoadSnapshot(string path, AnalysisMode analysisMode, AnalysisOptions options,
         bool analysisModeSpecified = false, string? baselinePath = null)
-        => ArchitectureSnapshotLoader.LoadSnapshot(path, analysisMode, options, analysisModeSpecified, baselinePath);
+        => ArchitectureSnapshotLoader.LoadSnapshot(path, analysisMode, options, analysisModeSpecified, baselinePath).Document;
     internal static ArchitectureDiff Compare(AnalysisResult baseline, AnalysisResult current) => ArchitectureDiffCalculator.Compare(baseline, current);
     internal static ArchitectureDiff Compare(JsonReportDocument baseline, JsonReportDocument current) => ArchitectureDiffCalculator.Compare(baseline, current);
     internal static string FormatConsoleSummary(ArchitectureDiff diff) {
-        if (!diff.HasChanges) return "Architecture diff: no changes detected.";
+        if (!diff.HasChanges && diff.CycleEvidence is not { Count: > 0 }) return "Architecture diff: no changes detected.";
         var parts = new List<string> {
             $"+{diff.Requests.Added.Count}/-{diff.Requests.Removed.Count}/~{diff.Requests.Modified.Count} request(s)",
             $"+{diff.Handlers.Added.Count}/-{diff.Handlers.Removed.Count} handler(s)",
@@ -32,6 +32,9 @@ public static class ArchitectureDiffer {
         if (diff.DbContexts.HasChanges)
             parts.Add($"+{diff.DbContexts.Added.Count}/-{diff.DbContexts.Removed.Count}/~{diff.DbContexts.Modified.Count} DbContext(s)");
         parts.Add($"+{diff.Checks.NewFindings.Count}/-{diff.Checks.ResolvedFindings.Count} check finding(s)");
+        if (diff.CycleEvidence is { Count: > 0 } cycles)
+            parts.Add($"{cycles.Count} added project reference(s) on cycles (see --diff-output diff.md)");
+        else if (diff.CycleEvidence?.Note is { } note) parts.Add(note);
         return "Architecture diff: " + string.Join(", ", parts) + ".";
     }
     internal static string GenerateJson(ArchitectureDiff diff, bool legacy = false) {
@@ -97,7 +100,7 @@ public static class ArchitectureDiffer {
     }
 
     internal static class ArchitectureSnapshotLoader {
-        internal static JsonReportDocument LoadSnapshot(string path, AnalysisMode analysisMode, AnalysisOptions options,
+        internal static (JsonReportDocument Document, AnalysisResult? Scan) LoadSnapshot(string path, AnalysisMode analysisMode, AnalysisOptions options,
             bool analysisModeSpecified = false, string? baselinePath = null) {
             if (Directory.Exists(path)) {
                 var fullDir = Path.GetFullPath(path);
@@ -119,9 +122,9 @@ public static class ArchitectureDiffer {
                     var baseline = BaselineStore.Read(baselinePath);
                     BaselineMatcher.Apply(baseResult, baseline, baselinePath);
                 }
-                return JsonReportGenerator.CreateDocument(baseResult);
+                return (JsonReportGenerator.CreateDocument(baseResult), baseResult);
             }
-            if (File.Exists(path)) return JsonReportGenerator.ReadDocument(path);
+            if (File.Exists(path)) return (JsonReportGenerator.ReadDocument(path), null);
             throw new DiffException($"diff path not found: {path}");
         }
     }
@@ -294,11 +297,12 @@ public static class ArchitectureDiffer {
             markdown.AppendLine($"Compared {rootComparison} with **CqrsLens {ToolInfo.Version}** " + $"({ReportGenerator.InlineText(diff.Scanner)} scanner) on {timestamp}.");
             markdown.AppendLine();
             WriteWatermark(markdown, diff.Watermark);
-            if (diff.HasChanges) {
+            if (diff.HasChanges || diff.CycleEvidence is { Count: > 0 }) {
                 markdown.AppendLine(DiffHeadlineBuilder.Build(diff));
                 markdown.AppendLine();
             } else { markdown.AppendLine("✅ **No architecture changes detected** between the base scan and this revision."); markdown.AppendLine(); }
             DiffSummaryTableWriter.Write(markdown, diff.Summary);
+            ProjectCycleDiffWriter.Write(markdown, diff.CycleEvidence, headResult, ciRoot);
             DiffChecksSectionWriter.Write(markdown, diff, headResult, ciRoot);
             DiffCqrsSurfaceSectionWriter.Write(markdown, diff);
             if (diff.Endpoints.HasChanges) {
@@ -542,6 +546,7 @@ public static class ArchitectureDiffer {
                 items.Add($"+{diff.DbContexts.Added.Count}/-{diff.DbContexts.Removed.Count}/~{diff.DbContexts.Modified.Count} DbContext(s)");
             if (diff.Checks.HasChanges)
                 items.Add($"+{diff.Checks.NewFindings.Count} new / -{diff.Checks.ResolvedFindings.Count} resolved check finding(s)");
+            if (diff.CycleEvidence is { Count: > 0 } cycles) items.Add($"{cycles.Count} added project reference(s) on cycles");
             return $"🔄 **Changes detected:** {string.Join(", ", items)}.";
         }
     }

@@ -6,6 +6,10 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- [Markdown architecture diffs](docs/ci.md#review-project-references-that-close-loops)
+  show added project references on cycles and a return path when comparing complete
+  folders. Diff JSON and strict checks are unchanged.
+
 - **Cyclic project groups** in full and overview Markdown reports: one row per mutually
   reachable set of projects, with a sample reference loop using scan-relative project
   files. Membership is independent of the cycle finding cap. Checks, baselines and

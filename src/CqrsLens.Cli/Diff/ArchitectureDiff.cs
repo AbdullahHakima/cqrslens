@@ -15,6 +15,9 @@ internal sealed class ArchitectureDiff {
 
     public EndpointDiffSection Endpoints { get; set; } = new();
 
+    // Supplementary review evidence, not a finding or a change to either JSON schema.
+    [JsonIgnore] internal ProjectCycleDiff? CycleEvidence { get; set; }
+
     internal sealed record DiffMetric(int Base, int Head) { public int Delta => Head - Base; }
 
     internal sealed class DiffSummary {
