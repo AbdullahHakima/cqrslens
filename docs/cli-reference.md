@@ -92,7 +92,7 @@ A streamed `--slice` honors strict checks, baselines and side files. Use `-o` wi
 | `--baseline FILE` | Marks known findings from a saved baseline; `--strict` fails only on **new** errors. See [Baselines](baseline.md). |
 | `--write-baseline FILE` | Writes current check findings to `FILE` and continues. |
 | `--sarif FILE` | Writes SARIF 2.1.0 results for code scanning. |
-| `--diff PATH_OR_JSON` | Compares the current scan against a saved `ARCHITECTURE.json` snapshot or base checkout folder. |
+| `--diff PATH_OR_JSON` | Compares against a saved `ARCHITECTURE.json`, a corresponding base checkout folder, or the same solution/project file. See [matching worktrees](ci.md#compare-the-same-solution-in-two-worktrees). |
 | `--legacy-diff-json` | Preserve schema 1 for older consumers of `--diff-output FILE.json`. The default schema 2 includes endpoint changes in the summary, item lists and `hasChanges`. |
 | `--diff-output FILE` | Writes a PR-ready Markdown diff (`<!-- cqrslens-architecture-diff -->` + Mermaid delta diagram) or `.json` diff. |
 | `--github-annotations` | Emits file/line GitHub Actions workflow annotations. |

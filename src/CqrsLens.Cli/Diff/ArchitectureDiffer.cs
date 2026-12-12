@@ -101,14 +101,15 @@ public static class ArchitectureDiffer {
 
     internal static class ArchitectureSnapshotLoader {
         internal static (JsonReportDocument Document, AnalysisResult? Scan) LoadSnapshot(string path, AnalysisMode analysisMode, AnalysisOptions options,
-            bool analysisModeSpecified = false, string? baselinePath = null) {
-            if (Directory.Exists(path)) {
-                var fullDir = Path.GetFullPath(path);
-                if (CsprojParser.FindProjectFiles(fullDir).Count == 0)
+            bool analysisModeSpecified = false, string? baselinePath = null, ScanTarget? baseTarget = null) {
+            if (baseTarget is not null || Directory.Exists(path)) {
+                var fullDir = baseTarget?.Root ?? Path.GetFullPath(path);
+                if (baseTarget is null && CsprojParser.FindProjectFiles(fullDir).Count == 0)
                     throw new DiffException($"no .csproj files found under diff directory: {path}");
-                var baseSettings = ConfigurationLoader.Load(fullDir, null);
+                var baseSettings = ConfigurationLoader.Load(baseTarget?.ConfigRoot ?? fullDir, null);
                 var effectiveMode = analysisModeSpecified ? analysisMode : baseSettings.AnalysisMode ?? analysisMode;
-                var baseResult = Analyzer.Analyze(path, effectiveMode, new AnalysisOptions {
+                var baseResult = Analyzer.Analyze(fullDir, effectiveMode, new AnalysisOptions {
+                        ProjectScope = baseTarget?.ProjectScope, WorkspaceSolutions = baseTarget?.WorkspaceSolutions,
                         Markers = options.Markers.Count > 0 ? options.Markers : baseSettings.Markers,
                         HandlerMarkers = options.HandlerMarkers.Count > 0 ? options.HandlerMarkers : baseSettings.HandlerMarkers,
                         GeneratedAt = options.GeneratedAt, Include = baseSettings.Include.Count > 0 ? baseSettings.Include : options.Include,

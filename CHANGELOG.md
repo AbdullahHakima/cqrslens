@@ -6,6 +6,10 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- CLI `--diff` now compares a selected solution, filter or project with its
+  [counterpart in the base worktree](docs/ci.md#compare-the-same-solution-in-two-worktrees)
+  instead of treating unrelated base projects as removals.
+
 - [Markdown architecture diffs](docs/ci.md#review-project-references-that-close-loops)
   show added project references on cycles and a return path when comparing complete
   folders. Diff JSON and strict checks are unchanged.

@@ -5,7 +5,7 @@ namespace CqrsLens;
 /// <summary>Reject input and output collisions before the first file of a command is written.</summary>
 internal static class InputProtection {
     public static void ValidateScan(CliOptions options, PreparedScan scan, ReportOutputPaths report,
-        IReadOnlyList<(string Name, string Source)> diagrams) {
+        IReadOnlyList<(string Name, string Source)> diagrams, DiffScope? diffScope) {
         // A streamed slice has no report file, but its side files are still destinations.
         var outputs = new List<string?> { report.Report, report.Sarif, report.Summary, report.Diff, options.WriteBaselinePath };
         foreach (var (name, _) in diagrams) {
@@ -14,7 +14,7 @@ internal static class InputProtection {
             if (options.ExportMermaidDirectory is not null)
                 outputs.Add(Path.Combine(options.ExportMermaidDirectory, Path.ChangeExtension(name, ".mmd")));
         }
-        Validate(options, scan, outputs, [options.BaselinePath, options.DiffPath]);
+        Validate(options, scan, outputs, [options.BaselinePath, options.DiffPath, .. diffScope?.Inputs ?? []]);
     }
 
     public static void Validate(CliOptions options, PreparedScan scan, IEnumerable<string?> outputs, IEnumerable<string?>? otherInputs = null) {
