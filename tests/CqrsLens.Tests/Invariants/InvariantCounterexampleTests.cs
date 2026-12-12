@@ -596,22 +596,31 @@ public sealed class InvariantCounterexampleTests
     // -------------------------------------------------------------------------
 
     [Fact]
-    public void CE5_1_DuplicateProjectNamesSwappedRefsProduceFalsePositiveDiffUnderPermutation()
+    public void CE5_1_DuplicateProjectNamesPreserveReferenceIdentityUnderPermutation()
     {
-        var a = PropertyGenerators.MinimalAnalysisResult();
-        a.Projects.Add(PropertyGenerators.MakeProject("Dup", "Core", "X"));
-        a.Projects.Add(PropertyGenerators.MakeProject("Dup", "Core", "Y"));
+        using var scope = new TempSolutionScope("ce51");
+        scope.Write("X/X.csproj", PropertyGenerators.BuildCsproj());
+        scope.Write("Y/Y.csproj", PropertyGenerators.BuildCsproj());
+        scope.Write("Billing/Dup.csproj", PropertyGenerators.BuildCsproj(projectRefs: ["../X/X.csproj"]));
+        scope.Write("Orders/Dup.csproj", PropertyGenerators.BuildCsproj(projectRefs: ["../Y/Y.csproj"]));
 
-        var b = PropertyGenerators.MinimalAnalysisResult();
-        b.Projects.Add(PropertyGenerators.MakeProject("Dup", "Core", "Y"));
-        b.Projects.Add(PropertyGenerators.MakeProject("Dup", "Core", "X"));
+        var scan = Analyzer.Analyze(scope.Root);
+        var baseline = JsonReportGenerator.CreateDocument(scan);
+        var current = JsonReportGenerator.CreateDocument(scan);
+        current.Projects.Reverse(); // Reorder the actual snapshot, after the writer's deterministic sort.
+        Assert.False(ArchitectureDiffer.Compare(baseline, current).HasChanges);
 
-        var diff = ArchitectureDiffer.Compare(a, b);
-        Assert.True(diff.HasChanges, "CE-5.1: greedy DiffPairing pairs positional duplicates with swapped refs.");
+        var orders = Assert.Single(current.Projects, project => project.Path == "Orders/Dup.csproj");
+        Assert.Equal("Y", Assert.Single(orders.References));
+        orders.References[0] = "X";
+        var changed = Assert.Single(ArchitectureDiffer.Compare(baseline, current).Projects.Modified);
+        Assert.Equal("Orders/Dup.csproj", changed.Path);
+        Assert.Equal("Y", Assert.Single(changed.RemovedReferences));
+        Assert.Equal("X", Assert.Single(changed.AddedReferences));
     }
 
     [Fact]
-    public void CE5_2_EndpointOnlyChangeLeavesArchitectureDiffHasChangesFalse()
+    public void CE5_2_EndpointOnlyChangeIsAnArchitectureChange()
     {
         var a = PropertyGenerators.MinimalAnalysisResult();
         a.Projects.Add(PropertyGenerators.MakeProject("Shop.Api", "Api"));
@@ -621,7 +630,7 @@ public sealed class InvariantCounterexampleTests
 
         var diff = ArchitectureDiffer.Compare(a, b);
         Assert.True(diff.Endpoints.HasChanges);
-        Assert.False(diff.HasChanges, "CE-5.2: Endpoints delta is intentionally excluded from ArchitectureDiff.HasChanges.");
+        Assert.True(diff.HasChanges);
     }
 
     [Fact]
@@ -802,7 +811,7 @@ public sealed class InvariantCounterexampleTests
     }
 
     [Fact]
-    public void CE6_7_TddEvaluatorAllowsVerifiedOnGenericSuffixCollision()
+    public void CE6_7_TddEvaluatorRejectsGenericSuffixCollision()
     {
         using var scope = new TempSolutionScope("ce67");
         scope.Write("Shop.Tests/Shop.Tests.csproj", PropertyGenerators.BuildCsproj(packageRefs: ["xunit"]));
@@ -837,7 +846,8 @@ public sealed class InvariantCounterexampleTests
         ]);
 
         var eval = TddCycleEvaluator.Evaluate(r, design, trx);
-        Assert.Equal("verified", eval.Phase);
+        Assert.Equal("green_incomplete", eval.Phase);
+        Assert.Empty(eval.MatchingPassedTests);
     }
 
     [Fact]

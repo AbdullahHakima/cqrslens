@@ -197,9 +197,17 @@ summary and uploads the reports/SARIF/logs for 30 days. It is not triggered by
 pull requests and is not a required check.
 
 [`mermaid-render-check.yml`](../.github/workflows/mermaid-render-check.yml) runs
-weekly and on `workflow_dispatch`. It generates the sample and adversarial
+weekly, on relevant pull requests and on `workflow_dispatch`. It generates the sample and adversarial
 reports, then parses and renders every Mermaid block with Mermaid 12.2.0 in
-Chromium. It is separate from PR checks and is not required.
+Chromium on Ubuntu 24.04.
+
+[`frozen-corpus.yml`](../.github/workflows/frozen-corpus.yml) runs the five external
+xUnit groups nightly, on manual dispatch, and when a pull request changes the
+corpus harness. It fetches four pinned source trees outside the workspace.
+The runner sets `CQRSLENS_CORPUS_ROOT` for NorthwindTraders, eShop and the
+modular monolith, and `CQRSLENS_ABP_ROOT` for ABP. Only the test harness is built.
+The job checks the TRX for missing groups, skips and failures, then uploads it.
+Ordinary local runs can still skip external fixtures when those paths are absent.
 
 ## Adding a repository
 

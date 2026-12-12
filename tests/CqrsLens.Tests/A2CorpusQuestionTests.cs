@@ -39,6 +39,7 @@ public sealed class A2CorpusQuestionTests
             result,
             new CheckFilter(query.Rules, query.Severity, query.Target, query.Limit));
 
+        _output.WriteLine(text[..Math.Min(380, text.Length)]);
         Assert.Contains($"**Matching findings**: {query.ExpectedTotal}", text);
         Assert.Contains($"**Showing**: {query.ExpectedShown}", text);
         foreach (var marker in query.ExpectedMarkers)

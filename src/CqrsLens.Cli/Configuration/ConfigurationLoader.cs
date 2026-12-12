@@ -53,7 +53,11 @@ public static class ConfigurationLoader {
             var exclude = ValidatePatterns(path, "exclude", config.Exclude);
             var layers = ValidateLayers(path, config.Layers);
             var rules = ValidateRules(path, config.Rules);
-            return new CqrsLensSettings(path, analysis, markers, handlerMarkers, include, exclude, layers, rules, render, watermark, cqrsMapSplit);
+            var architectureRules = ValidateArchitectureRules(path, config.ArchitectureRules);
+            var metricThresholds = ValidateMetricThresholds(path, config.Metrics);
+            return new CqrsLensSettings(path, analysis, markers, handlerMarkers, include, exclude, layers, rules, render, watermark, cqrsMapSplit) {
+                ArchitectureRules = architectureRules, MetricThresholds = metricThresholds,
+            };
         }
         private static CqrsMapSplitMode? ValidateCqrsMapSplit(string path, string? value) {
             if (string.IsNullOrWhiteSpace(value)) return null;
@@ -129,6 +133,88 @@ public static class ConfigurationLoader {
             }
             return result;
         }
+        private static IReadOnlyList<ArchitectureRule> ValidateArchitectureRules(string path, IReadOnlyList<ArchitectureRuleConfiguration>? rules) {
+            var result = new List<ArchitectureRule>();
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in rules ?? Array.Empty<ArchitectureRuleConfiguration>()) {
+                if (rule is null) throw Invalid(path, "architectureRules cannot contain null entries");
+                var id = rule.Id?.Trim() ?? "";
+                if (id.Length == 0 || id.Length > 100 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+                    throw Invalid(path, $"architecture rule id '{rule.Id}' must be 1-100 characters of letters, digits, '-', '_' or '.'");
+                if (KnownRules.All.Contains(id, StringComparer.OrdinalIgnoreCase))
+                    throw Invalid(path, $"architecture rule id '{id}' collides with a built-in rule code");
+                if (!ids.Add(id)) throw Invalid(path, $"architecture rule id '{id}' is used more than once");
+                var severity = (rule.Severity?.Trim().ToLowerInvariant() ?? "warning") switch {
+                    "warning" => CheckSeverity.Warning, "error" => CheckSeverity.Error,
+                    _ => throw Invalid(path, $"architecture rule '{id}': invalid severity '{rule.Severity}' - use warning or error"),
+                };
+                var isDependency = rule.MustNotDependOn is { Count: > 0 } || rule.From is { Count: > 0 };
+                var isConvention = rule.Types is not null || rule.NameMatches is not null || rule.NamespaceMatches is not null || rule.In is { Count: > 0 };
+                if (isDependency == isConvention)
+                    throw Invalid(path, $"architecture rule '{id}' must be either a dependency rule (from + mustNotDependOn) or a convention rule (types + nameMatches/namespaceMatches)");
+                var because = string.IsNullOrWhiteSpace(rule.Because) ? null : rule.Because.Trim();
+                if (isDependency) {
+                    var from = Selectors(path, id, "from", rule.From);
+                    var targets = Selectors(path, id, "mustNotDependOn", rule.MustNotDependOn);
+                    if (from.Count == 0 || targets.Count == 0) throw Invalid(path, $"architecture rule '{id}' needs both from and mustNotDependOn");
+                    if (from.Any(f => f.Kind == RuleSelectorKind.Package)) throw Invalid(path, $"architecture rule '{id}': from cannot select packages");
+                    if (from.Any(f => f.Kind == RuleSelectorKind.Namespace) && targets.Any(t => t.Kind is not RuleSelectorKind.Namespace))
+                        throw Invalid(path, $"architecture rule '{id}': a namespace 'from' can only be checked against namespace targets");
+                    result.Add(new ArchitectureRule(id, ArchitectureRuleKind.Dependency, severity, because) {
+                        From = from, MustNotDependOn = targets, Transitive = rule.Transitive ?? true,
+                    });
+                } else {
+                    if (rule.Transitive is not null) throw Invalid(path, $"architecture rule '{id}': transitive only applies to dependency rules");
+                    var types = rule.Types?.Trim().ToLowerInvariant() switch {
+                        "requests" => RuleTypeSet.Requests, "commands" => RuleTypeSet.Commands, "queries" => RuleTypeSet.Queries,
+                        "handlers" => RuleTypeSet.Handlers, "notifications" => RuleTypeSet.Notifications,
+                        "notificationhandlers" => RuleTypeSet.NotificationHandlers, "validators" => RuleTypeSet.Validators,
+                        "dbcontexts" => RuleTypeSet.DbContexts,
+                        _ => throw Invalid(path, $"architecture rule '{id}': types must be one of requests, commands, queries, handlers, notifications, notificationHandlers, validators, dbContexts"),
+                    };
+                    var scope = Selectors(path, id, "in", rule.In);
+                    if (scope.Any(s => s.Kind == RuleSelectorKind.Package)) throw Invalid(path, $"architecture rule '{id}': in cannot select packages");
+                    if (rule.NameMatches is null && rule.NamespaceMatches is null)
+                        throw Invalid(path, $"architecture rule '{id}' needs nameMatches and/or namespaceMatches");
+                    result.Add(new ArchitectureRule(id, ArchitectureRuleKind.Convention, severity, because) {
+                        Types = types, In = scope, NameMatches = Pattern(path, id, "nameMatches", rule.NameMatches),
+                        NamespaceMatches = Pattern(path, id, "namespaceMatches", rule.NamespaceMatches),
+                    });
+                }
+            }
+            return result;
+        }
+        private static MetricThresholds ValidateMetricThresholds(string path, MetricThresholdsConfiguration? metrics) {
+            if (metrics is null) return MetricThresholds.None;
+            int? Positive(string property, int? value) => value is null or > 0 ? value
+                : throw Invalid(path, $"metrics.{property} must be a positive whole number, got {value}");
+            ComponentMetricLimits? Limits(string group, ComponentLimitsConfiguration? limits) => limits is null ? null : new ComponentMetricLimits {
+                MaxLines = Positive($"components.{group}.maxLines", limits.MaxLines),
+                MaxConstructorDependencies = Positive($"components.{group}.maxConstructorDependencies", limits.MaxConstructorDependencies),
+                MaxFanOut = Positive($"components.{group}.maxFanOut", limits.MaxFanOut),
+                MaxCyclomaticComplexity = Positive($"components.{group}.maxCyclomaticComplexity", limits.MaxCyclomaticComplexity),
+            };
+            return new MetricThresholds {
+                MaxHandlerLines = Positive("maxHandlerLines", metrics.MaxHandlerLines),
+                MaxConstructorDependencies = Positive("maxConstructorDependencies", metrics.MaxConstructorDependencies),
+                MaxFanOut = Positive("maxFanOut", metrics.MaxFanOut),
+                MaxCyclomaticComplexity = Positive("maxCyclomaticComplexity", metrics.MaxCyclomaticComplexity),
+                Service = Limits("service", metrics.Components?.Service), Entity = Limits("entity", metrics.Components?.Entity),
+                Endpoint = Limits("endpoint", metrics.Components?.Endpoint), DbContext = Limits("dbContext", metrics.Components?.DbContext),
+            };
+        }
+        private static List<RuleSelector> Selectors(string path, string id, string property, IReadOnlyList<string>? values) {
+            var list = new List<RuleSelector>();
+            foreach (var value in values ?? Array.Empty<string>()) {
+                if (!RuleSelector.TryParse(value ?? "", out var selector, out var error)) throw Invalid(path, $"architecture rule '{id}' {property}: {error}");
+                list.Add(selector!);
+            }
+            return list;
+        }
+        private static NamePattern? Pattern(string path, string id, string property, string? value) {
+            if (value is null) return null;
+            return NamePattern.TryCreate(value, out var pattern, out var error) ? pattern : throw Invalid(path, $"architecture rule '{id}' {property}: {error}");
+        }
         private static ConfigurationException Invalid(string path, string message) => new($"invalid config '{path}': {message}");
     }
 
@@ -139,6 +225,31 @@ public static class ConfigurationLoader {
         public List<string>? Markers { get; set; } public List<string>? HandlerMarkers { get; set; }
         public List<string>? Include { get; set; } public List<string>? Exclude { get; set; }
         public Dictionary<string, string>? Layers { get; set; } public Dictionary<string, string>? Rules { get; set; }
+        public List<ArchitectureRuleConfiguration>? ArchitectureRules { get; set; }
+        public MetricThresholdsConfiguration? Metrics { get; set; }
+    }
+
+    internal sealed class MetricThresholdsConfiguration {
+        public int? MaxHandlerLines { get; set; } public int? MaxConstructorDependencies { get; set; }
+        public int? MaxFanOut { get; set; } public int? MaxCyclomaticComplexity { get; set; }
+        public ComponentGroupsConfiguration? Components { get; set; }
+    }
+
+    internal sealed class ComponentGroupsConfiguration {
+        public ComponentLimitsConfiguration? Service { get; set; } public ComponentLimitsConfiguration? Entity { get; set; }
+        public ComponentLimitsConfiguration? Endpoint { get; set; } public ComponentLimitsConfiguration? DbContext { get; set; }
+    }
+
+    internal sealed class ComponentLimitsConfiguration {
+        public int? MaxLines { get; set; } public int? MaxConstructorDependencies { get; set; }
+        public int? MaxFanOut { get; set; } public int? MaxCyclomaticComplexity { get; set; }
+    }
+
+    internal sealed class ArchitectureRuleConfiguration {
+        public string? Id { get; set; } public string? Severity { get; set; } public string? Because { get; set; }
+        public List<string>? From { get; set; } public List<string>? MustNotDependOn { get; set; } public bool? Transitive { get; set; }
+        public string? Types { get; set; } public List<string>? In { get; set; }
+        public string? NameMatches { get; set; } public string? NamespaceMatches { get; set; }
     }
 
     internal static class CqrsMapSplitValues {
@@ -169,6 +280,10 @@ public static class ConfigurationLoader {
             ArchitectureChecker.OrphanValidatorCode, ArchitectureChecker.OrphanNotificationCode,
             ArchitectureChecker.AmbiguousProjectNameCode, ArchitectureChecker.UnreachableRequestCode,
             ArchitectureChecker.UnpublishedNotificationCode, ArchitectureChecker.CircularServiceDependencyCode,
+            MetricThresholdChecks.HandlerTooLongCode, MetricThresholdChecks.HandlerTooManyDependenciesCode,
+            MetricThresholdChecks.HandlerHighFanOutCode, MetricThresholdChecks.HandlerTooComplexCode,
+            MetricThresholdChecks.ComponentTooLongCode, MetricThresholdChecks.ComponentTooManyDependenciesCode,
+            MetricThresholdChecks.ComponentHighFanOutCode, MetricThresholdChecks.ComponentTooComplexCode,
         };
     }
 }

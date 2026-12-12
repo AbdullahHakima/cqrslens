@@ -6,6 +6,7 @@ namespace CqrsLens;
 public static class AgentSystemOverviewGenerator {
     private const int MaxFlows = 50; private const int MaxEntrypointsPerServiceUnfiltered = 25;
     private const int MaxEntrypointsPerServiceFocused = 80; private const int MaxBlindSpots = 15;
+    private const int MaxComponents = 10;
     public static string Generate(AnalysisResult result, string? serviceFilter = null, bool includeTests = false) {
         ArgumentNullException.ThrowIfNull(result);
         var rootName = new DirectoryInfo(result.RootPath).Name;
@@ -25,6 +26,7 @@ public static class AgentSystemOverviewGenerator {
         WriteServiceInventory(sb, result, focused, profiles);
         WriteIntegrationFlows(sb, flows);
         WriteEntrypointsAndLineage(sb, result, focused, entrypoints);
+        WriteComponentHotspots(sb, result, focused);
         WriteRisksAndBlindSpots(sb, result, focused, excludeTests, entrypoints);
         return sb.ToString();
     }
@@ -179,6 +181,21 @@ public static class AgentSystemOverviewGenerator {
                 sb.AppendLine($"- _+{ordered.Count - maxPerGroup} more entrypoint(s) in `{group.Key}`._");
             sb.AppendLine();
         }
+    }
+    /// <summary>The most complex services, entities, endpoint classes and DbContexts (P5.2), production only, within the focused projects.</summary>
+    private static void WriteComponentHotspots(StringBuilder sb, AnalysisResult result, HashSet<string> focused) {
+        var rows = ComponentMetricsView.Rows(result)
+            .Where(r => focused.Count == 0 || (r.Component.ProjectName is not null && focused.Contains(r.Component.ProjectName))).ToList();
+        if (rows.Count == 0) return;
+        sb.AppendLine(rows.Count > MaxComponents ? $"## Most Complex Components (top {MaxComponents} of {rows.Count})" : $"## Most Complex Components ({rows.Count})");
+        sb.AppendLine();
+        foreach (var row in rows.Take(MaxComponents)) {
+            var c = row.Component;
+            var project = c.ProjectName is null ? "" : $", `{c.ProjectName}`";
+            var breaches = row.Breaches.Count == 0 ? "" : $" ⚠ over limit: {string.Join(", ", row.Breaches)}";
+            sb.AppendLine($"- `{c.Name}` ({row.KindLabel}{project}): {HandlerMetricsView.Summary(c.Metrics)}{breaches}{FormatLoc(c.Location)}");
+        }
+        sb.AppendLine();
     }
     private static void WriteRisksAndBlindSpots(StringBuilder sb, AnalysisResult result, HashSet<string> focused,
         bool excludeTests, IReadOnlyList<SystemEntrypointInfo> entrypoints) {

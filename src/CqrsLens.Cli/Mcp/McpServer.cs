@@ -12,22 +12,53 @@ namespace CqrsLens;
 /// prepare test-first plans grounded in its architecture.
 /// </summary>
 public static class McpServer {
-    public static int Run(CliOptions defaultOptions, TextReader? stdin = null, TextWriter? stdout = null, TextWriter? stderr = null) {
+    public static int Run(CliOptions defaultOptions, TextReader? stdin = null, TextWriter? stdout = null, TextWriter? stderr = null) =>
+        Run(defaultOptions, stdin, stdout, stderr, beforeRequest: null);
+
+    /// <summary>
+    /// Requests run one at a time, in order, on a worker thread while this thread keeps reading stdin, so a
+    /// <c>notifications/cancelled</c> can reach a running scan (P7.4). A cancelled request, running or still queued, gets no
+    /// response, as the MCP cancellation spec asks. <paramref name="beforeRequest"/> is a test hook called on the worker with each
+    /// request id before it is processed.
+    /// </summary>
+    internal static int Run(CliOptions defaultOptions, TextReader? stdin, TextWriter? stdout, TextWriter? stderr, Action<string>? beforeRequest) {
         stdin ??= Console.In;
         stdout ??= Console.Out;
         stderr ??= Console.Error;
         var cache = new McpScanCache();
+        var output = stdout;
+        var writeGate = new object();
+        void Write(string response, bool useContentLength) { lock (writeGate) McpMessageFraming.Write(output, response, useContentLength); }
+        using var requests = new McpRequestQueue();
+        var worker = new Thread(() => {
+            foreach (var (payload, useContentLength, id, token) in requests.Consume()) {
+                if (id is not null) beforeRequest?.Invoke(id);
+                string? response;
+                using (McpRequestCancellation.Enter(token)) {
+                    try {
+                        response = token.IsCancellationRequested ? null : McpRequestRouter.Process(payload, defaultOptions, cache, stderr);
+                    } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                        response = null;
+                    }
+                }
+                var cancelled = requests.Finish(id);
+                if (response is not null && !cancelled) Write(response, useContentLength);
+            }
+        }) { IsBackground = true, Name = "cqrslens-mcp-worker" };
+        worker.Start();
         while (true) {
             var message = McpMessageFraming.Read(stdin);
             if (message.Error is { } framingError) {
-                McpMessageFraming.Write(stdout, McpResponses.BuildError(null, -32700, framingError), message.UseContentLength);
+                Write(McpResponses.BuildError(null, -32700, framingError), message.UseContentLength);
                 continue;
             }
             if (message.Payload is null) break;
             if (string.IsNullOrWhiteSpace(message.Payload)) continue;
-            var response = McpRequestRouter.Process(message.Payload, defaultOptions, cache, stderr);
-            if (response is not null) McpMessageFraming.Write(stdout, response, message.UseContentLength);
+            if (McpRequestQueue.TryReadCancellation(message.Payload, out var cancelledId)) { requests.Cancel(cancelledId); continue; }
+            requests.Add(message.Payload, message.UseContentLength);
         }
+        requests.Complete();
+        worker.Join();
         return ExitCodes.Success;
     }
     internal static string? ProcessMessage(string jsonPayload, CliOptions defaultOptions, McpScanCache? cache = null,

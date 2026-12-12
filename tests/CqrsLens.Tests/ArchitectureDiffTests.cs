@@ -34,6 +34,49 @@ public class ArchitectureDiffTests : IDisposable
         return (code, stdout.ToString(), stderr.ToString());
     }
 
+    [Fact]
+    public void RouteOnlyChangeAppearsInAllDiffSurfacesAndLegacyJsonIsOptIn()
+    {
+        static JsonReportDocument Snapshot(string route) => new() {
+            Endpoints = [new JsonEndpoint { Name = "Orders", Route = route, HttpMethod = "GET" }]
+        };
+        var diff = ArchitectureDiffer.Compare(Snapshot("/old"), Snapshot("/new"));
+        Assert.True(diff.HasChanges);
+        Assert.Contains("endpoint(s)", ArchitectureDiffer.FormatConsoleSummary(diff));
+        var markdown = ArchitectureDiffer.GenerateMarkdown(diff);
+        Assert.Contains("GET /old", markdown);
+        Assert.Contains("GET /new", markdown);
+        Assert.Contains("**Changed**: yes", McpDiffAnswerGenerator.Generate(diff, "base", "head", false, 10));
+        using var json = JsonDocument.Parse(ArchitectureDiffer.GenerateJson(diff));
+        var endpoints = json.RootElement.GetProperty("endpoints");
+        Assert.Equal("/old", endpoints.GetProperty("removed")[0].GetProperty("route").GetString());
+        Assert.Equal("/new", endpoints.GetProperty("added")[0].GetProperty("route").GetString());
+        using var legacy = JsonDocument.Parse(ArchitectureDiffer.GenerateJson(diff, legacy: true));
+        Assert.Equal(1, legacy.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.False(legacy.RootElement.GetProperty("hasChanges").GetBoolean());
+        Assert.False(legacy.RootElement.TryGetProperty("endpoints", out _));
+        Assert.False(legacy.RootElement.GetProperty("summary").TryGetProperty("endpoints", out _));
+        Assert.True(diff.HasChanges);
+        Assert.False(ArchitectureDiffer.Compare(Snapshot("/new"), Snapshot("/new")).HasChanges);
+    }
+
+    [Fact]
+    public void DirectHttpRoutesAreComparedWithoutDoubleCountingMappedEndpoints()
+    {
+        static JsonReportDocument Direct(string path) => new() {
+            SystemEntrypoints = [new JsonReportDocument.JsonSystemEntrypoint {
+                Kind = "http", ExecutionStyle = "direct", Method = "POST", RouteOrTrigger = path, Name = "Add"
+            }]
+        };
+        var head = Direct("/new");
+        var diff = ArchitectureDiffer.Compare(Direct("/old"), head);
+        Assert.True(diff.HasChanges);
+        Assert.Equal("/new", Assert.Single(diff.Endpoints.Added).Route);
+        Assert.Equal("/old", Assert.Single(diff.Endpoints.Removed).Route);
+        head.Endpoints = [new JsonEndpoint { HttpMethod = "POST", Route = "/new", Name = "Add" }];
+        Assert.Single(ArchitectureDiffer.Compare(new JsonReportDocument(), head).Endpoints.Added);
+    }
+
     private string CreateCleanFixture(string folderName)
     {
         var dir = Path.Combine(_root, folderName);
@@ -96,7 +139,7 @@ public class ArchitectureDiffTests : IDisposable
 
         Assert.Equal(ExitCodes.Success, jsonResult.Code);
         using var doc = JsonDocument.Parse(File.ReadAllText(diffJson));
-        Assert.Equal(1, doc.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.False(doc.RootElement.GetProperty("hasChanges").GetBoolean());
         Assert.Equal(0, doc.RootElement.GetProperty("summary").GetProperty("requests").GetProperty("delta").GetInt32());
     }

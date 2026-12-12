@@ -13,9 +13,11 @@ internal sealed class TypeHierarchy {
     private readonly Dictionary<string, CSharpScanner.InterfaceDecl> _interfacesByFull = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<CSharpScanner.InterfaceDecl>> _interfacesBySimple = new(StringComparer.Ordinal);
     private readonly HashSet<string> _interfaceSimpleNames = new(StringComparer.Ordinal);
-    private readonly Dictionary<ResolveKey, (CSharpScanner.InterfaceDecl? Value, IReadOnlyList<string> Ambiguous)> _interfaceCache = new();
-    private readonly Dictionary<ResolveKey, (CSharpScanner.ClassDecl? Value, IReadOnlyList<string> Ambiguous)> _classCache = new();
-    private readonly ConditionalWeakTable<object, string[]> _usingNamespaces = new();
+    private readonly HashSet<string> _classSimpleNames = new(StringComparer.Ordinal);
+    // Concurrent: Roslyn mode binds files in parallel (P7.2) and resolves through this hierarchy.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ResolveKey, (CSharpScanner.InterfaceDecl? Value, IReadOnlyList<string> Ambiguous)> _interfaceCache = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ResolveKey, (CSharpScanner.ClassDecl? Value, IReadOnlyList<string> Ambiguous)> _classCache = new();
+    private readonly ConditionalWeakTable<object, string[][]> _usingNamespaces = new();
     private readonly ConditionalWeakTable<object, StrongBox<int>> _usingHashes = new();
     private IReadOnlyList<UsingDirective>? _lastUsings;
     private int _lastUsingsHash;
@@ -25,6 +27,7 @@ internal sealed class TypeHierarchy {
         foreach (var decl in classes) {
             var identity = CSharpScanner.TypeIdentity(decl.FullName, decl.TypeParameters.Count);
             _classesByFull[identity] = _classesByFull.TryGetValue(identity, out var existing) ? MergeClasses(existing, decl) : decl;
+            _classSimpleNames.Add(CSharpScanner.SimpleName(decl.Name));
         }
         foreach (var decl in _classesByFull.Values)
             AddBySimple(_classesBySimple, CSharpScanner.TypeIdentity(CSharpScanner.SimpleName(decl.Name), decl.TypeParameters.Count), decl, static d => d.FullName);
@@ -37,12 +40,18 @@ internal sealed class TypeHierarchy {
             AddBySimple(_interfacesBySimple, CSharpScanner.TypeIdentity(CSharpScanner.SimpleName(decl.Name), decl.TypeParameters.Count), decl, static d => d.FullName);
     }
     public bool HasInterface(string name) => _interfaceSimpleNames.Contains(CSharpScanner.SimpleNameFromIdentity(name));
+    /// <summary>True when a class, record or struct with this simple name is declared in source.</summary>
+    public bool HasClass(string name) => _classSimpleNames.Contains(CSharpScanner.SimpleNameFromIdentity(name));
     public string? ResolveInterfaceReference(string name, string currentNamespace, IReadOnlyList<UsingDirective> usings,
         IReadOnlyList<string> containingTypes, int arity, out IReadOnlyList<string> ambiguousCandidates) {
         var decl = ResolveInterfaceDecl(name, currentNamespace, usings, containingTypes, arity, out ambiguousCandidates);
         if (decl is not null) return CSharpScanner.TypeIdentity(decl.FullName, decl.TypeParameters.Count);
         return ambiguousCandidates.Count > 0 ? null : CSharpScanner.SimpleName(name);
     }
+    /// <summary>The interface declaration a reference resolves to from the given scope, or null (ambiguous candidates in <paramref name="ambiguousCandidates"/>).</summary>
+    public CSharpScanner.InterfaceDecl? TryResolveInterface(string name, string currentNamespace, IReadOnlyList<UsingDirective> usings,
+        IReadOnlyList<string> containingTypes, int arity, out IReadOnlyList<string> ambiguousCandidates)
+        => ResolveInterfaceDecl(name, currentNamespace, usings, containingTypes, arity, out ambiguousCandidates);
     public CSharpScanner.ClassDecl? TryResolveClass(string name, string currentNamespace, IReadOnlyList<UsingDirective> usings,
         IReadOnlyList<string> containingTypes, int arity, out IReadOnlyList<string> ambiguousCandidates)
         => ResolveClassDecl(name, currentNamespace, usings, containingTypes, arity, out ambiguousCandidates);
@@ -242,10 +251,15 @@ internal sealed class TypeHierarchy {
         foreach (var c in candidates)
             if (seen.Add(c) && findFull(CSharpScanner.TypeIdentity(c, arity)) is { } hit) return hit;
         var usingMatches = new List<string>();
-        foreach (var ns in GetUsingNamespaces(usings)) {
-            var candidate = $"{ns}.{name}";
-            if (findFull(CSharpScanner.TypeIdentity(candidate, arity)) is not null && !usingMatches.Contains(candidate, StringComparer.Ordinal))
-                usingMatches.Add(candidate);
+        // Each directive contributes at most its first hit: C# binds a relative directive to the innermost
+        // enclosing namespace that resolves, so outer fallbacks of the same directive are not ambiguities.
+        foreach (var directiveNamespaces in GetUsingNamespaces(usings)) {
+            foreach (var ns in directiveNamespaces) {
+                var candidate = $"{ns}.{name}";
+                if (findFull(CSharpScanner.TypeIdentity(candidate, arity)) is null) continue;
+                if (!usingMatches.Contains(candidate, StringComparer.Ordinal)) usingMatches.Add(candidate);
+                break;
+            }
         }
         if (usingMatches.Count == 1) return findFull(CSharpScanner.TypeIdentity(usingMatches[0], arity));
         if (usingMatches.Count > 1) { ambiguousCandidates = usingMatches.OrderBy(c => c, StringComparer.Ordinal).ToList(); return null; }
@@ -255,11 +269,9 @@ internal sealed class TypeHierarchy {
         ambiguousCandidates = simpleCandidates.Select(fullNameOf).Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal).ToList();
         return null;
     }
-    private string[] GetUsingNamespaces(IReadOnlyList<UsingDirective> usings) {
+    private string[][] GetUsingNamespaces(IReadOnlyList<UsingDirective> usings) {
         if (_usingNamespaces.TryGetValue(usings, out var cached)) return cached;
-        var namespaces = new List<string>();
-        foreach (var directive in usings) namespaces.AddRange(directive.NamespaceCandidates());
-        var result = namespaces.ToArray();
+        var result = usings.Select(d => d.NamespaceCandidates().ToArray()).Where(c => c.Length > 0).ToArray();
         _usingNamespaces.AddOrUpdate(usings, result);
         return result;
     }
@@ -353,6 +365,14 @@ internal sealed class TypeHierarchy {
             if (!merged.Properties.Any(e => e.SourceIndex == p.SourceIndex && string.Equals(e.Name, p.Name, StringComparison.Ordinal) &&
                                              string.Equals(e.Type, p.Type, StringComparison.Ordinal)))
                 merged.Properties.Add(p);
+        }
+        merged.Attributes.AddRange(a.Attributes);
+        foreach (var attribute in b.Attributes) if (!merged.Attributes.Contains(attribute, StringComparer.Ordinal)) merged.Attributes.Add(attribute);
+        merged.GetterOnlyProperties.AddRange(a.GetterOnlyProperties);
+        foreach (var p in b.GetterOnlyProperties) {
+            if (!merged.GetterOnlyProperties.Any(e => e.SourceIndex == p.SourceIndex && string.Equals(e.Name, p.Name, StringComparison.Ordinal) &&
+                                                      string.Equals(e.Type, p.Type, StringComparison.Ordinal)))
+                merged.GetterOnlyProperties.Add(p);
         }
         return merged;
     }

@@ -38,6 +38,55 @@ internal static partial class EfAnnotations {
         }
         return null;
     }
+    /// <summary>The positional arguments of the first matching attribute as member names (<c>nameof(X.Y)</c> → <c>Y</c>, <c>"Y"</c> → <c>Y</c>); named arguments are skipped.</summary>
+    public static IReadOnlyList<string> AttributeArguments(IEnumerable<string> attributes, string name) {
+        foreach (var attribute in attributes) {
+            if (!string.Equals(AttributeName(attribute), name, StringComparison.Ordinal) &&
+                !string.Equals(AttributeName(attribute), name + "Attribute", StringComparison.Ordinal))
+                continue;
+            var open = attribute.IndexOf('(');
+            var close = attribute.LastIndexOf(')');
+            if (open < 0 || close <= open) return Array.Empty<string>();
+            var values = new List<string>();
+            foreach (var raw in CSharpScanner.SplitTopLevel(attribute[(open + 1)..close])) {
+                var argument = raw.Trim();
+                if (argument.Length == 0 || argument.Contains('=') || (argument.Contains(':') && !argument.StartsWith('"'))) continue;
+                if (argument.StartsWith("nameof", StringComparison.Ordinal)) {
+                    var nameOpen = argument.IndexOf('(');
+                    var nameClose = argument.LastIndexOf(')');
+                    if (nameOpen < 0 || nameClose <= nameOpen) continue;
+                    argument = argument[(nameOpen + 1)..nameClose].Trim();
+                    var dot = argument.LastIndexOf('.');
+                    if (dot >= 0) argument = argument[(dot + 1)..];
+                } else if (argument.Length >= 2 && argument[0] == '"' && argument[^1] == '"') {
+                    argument = argument[1..^1];
+                } else continue;
+                if (argument.Length > 0) values.Add(argument);
+            }
+            return values;
+        }
+        return Array.Empty<string>();
+    }
+
+    /// <summary>The <c>[Table("name", Schema = "s")]</c> table as <c>s.name</c> or <c>name</c>, when written as literals.</summary>
+    public static string? TableName(IEnumerable<string> attributes) {
+        foreach (var attribute in attributes) {
+            if (AttributeName(attribute) is not ("Table" or "TableAttribute")) continue;
+            var open = attribute.IndexOf('(');
+            var close = attribute.LastIndexOf(')');
+            if (open < 0 || close <= open) return null;
+            string? table = null, schema = null;
+            foreach (var raw in CSharpScanner.SplitTopLevel(attribute[(open + 1)..close])) {
+                var argument = raw.Trim();
+                var equals = argument.IndexOf('=');
+                if (equals > 0 && argument[..equals].Trim() == "Schema") schema = Literal(argument[(equals + 1)..].Trim());
+                else if (equals < 0 && table is null) table = Literal(argument);
+            }
+            return table is null ? null : schema is null ? table : schema + "." + table;
+        }
+        return null;
+        static string? Literal(string text) => text.Length >= 2 && text[0] == '"' && text[^1] == '"' && text.IndexOf('"', 1) == text.Length - 1 ? text[1..^1] : null;
+    }
     public static string AttributeName(string attribute) {
         var text = attribute.Trim();
         if (text.StartsWith('[')) text = text[1..];

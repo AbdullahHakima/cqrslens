@@ -9,10 +9,22 @@ namespace CqrsLens;
 
 /// <summary>Dispatches parsed commands and translates failures into process exit codes.</summary>
 public static class CliRunner {
-    public static int Run(string[] args, TextWriter? stdout = null, TextWriter? stderr = null) {
+    public static int Run(string[] args, TextWriter? stdout = null, TextWriter? stderr = null) => Run(args, stdout, stderr, CancellationToken.None);
+
+    /// <summary>Runs one command. A cancelled <paramref name="cancellationToken"/> surfaces as <see cref="OperationCanceledException"/>.</summary>
+    public static int Run(string[] args, TextWriter? stdout, TextWriter? stderr, CancellationToken cancellationToken) =>
+        Run(args, stdout, stderr, null, cancellationToken);
+
+    /// <summary>Runs one command with unsaved editor buffers (path → text) overlaid on disk, as a <c>--serve</c> run does.</summary>
+    internal static int Run(string[] args, TextWriter? stdout, TextWriter? stderr, IReadOnlyDictionary<string, string>? overlays,
+        CancellationToken cancellationToken) {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
         var command = CliParser.Parse(args);
+        if (command.Options is not null) {
+            command.Options.CancellationToken = cancellationToken;
+            if (overlays is { Count: > 0 }) command.Options.SourceOverlays = overlays;
+        }
         switch (command.Kind) {
             case CliCommandKind.Help:
                 UsageWriter.Write(stdout, command.Options);
@@ -27,12 +39,17 @@ public static class CliRunner {
         }
         try {
             if (command.Options!.Mcp) return McpServer.Run(command.Options, Console.In, stdout, stderr);
+            if (command.Options.Serve) return ServeServer.Run(Console.In, stdout, stderr);
             if (command.Options.ProposalPath is not null) return ArchitectureProposalCommand.Run(command.Options, stdout);
             if (command.Options.SliceDesignPath is not null) return SliceDesignCommand.Run(command.Options, stdout);
             if (command.Options.DraftSliceRequest is not null) return DraftSliceCommand.Run(command.Options, stdout);
-            if (command.Options.ImpactTarget is not null) return ChangeImpactCommand.Run(command.Options, stdout);
+            if (command.Options.ImpactTarget is not null) return ChangeImpactCommand.Run(command.Options, stdout, stderr);
             if (command.Options.TddCheckPath is not null) return TddCycleCommand.Run(command.Options, stdout);
+            if (command.Options.Hotspots) return HotspotsCommand.Run(command.Options, stdout);
+            if (command.Options.Workspace) return WorkspaceCommand.Run(command.Options, stdout);
             return ScanCommand.Run(command.Options!, stdout, stderr);
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw;
         } catch (CliFailureException ex) {
             stderr.WriteLine($"error: {ex.Message}");
             return ex.ExitCode;
@@ -57,7 +74,7 @@ public static class CliRunner {
                 "md" => ProposalReportGenerator.GenerateMarkdown(current, evaluation),
                 "html" => ProposalReportGenerator.GenerateHtml(current, evaluation, scan.RenderMode), _ => JsonSerializer.Serialize(evaluation, OutputOptions),
             };
-            ModelingOutputWriter.Write(options, stdout, output);
+            ModelingOutputWriter.Write(options, scan, stdout, output);
             return options.Strict && evaluation.Status != "checks_passed" ? ExitCodes.StrictFailure : ExitCodes.Success;
         }
         private static ArchitectureProposalInput ReadInput(string path) {
@@ -125,30 +142,59 @@ public static class CliRunner {
 
     internal static class ChangeImpactCommand {
         private static readonly JsonSerializerOptions OutputOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-        public static int Run(CliOptions options, TextWriter stdout) {
+        public static int Run(CliOptions options, TextWriter stdout, TextWriter stderr) {
             var scan = ScanPreparer.Prepare(options, requireProjects: false);
             var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
             ChangeImpactReport report;
             try {
                 report = ChangeImpactAnalyzer.Analyze(current, options.ImpactTarget!, options.ImpactKind);
             } catch (ArgumentException ex) { throw new CliFailureException(ex.Message, ExitCodes.Usage); }
+            if (report.Status == "not_found") {
+                // The report stays a successful, machine-readable answer; the hint is for the person at the terminal.
+                var suggestions = NameSuggester.Suggest(options.ImpactTarget!, current.Requests.Select(r => r.FullName)
+                    .Concat(current.Notifications.Select(n => n.FullName)).Concat(current.DbContexts.Select(c => c.FullName))
+                    .Concat(current.Projects.Select(p => p.Name)));
+                var hint = suggestions.Count == 0 ? "" : $" Did you mean: {string.Join(", ", suggestions)}?";
+                stderr.WriteLine($"warning: impact target '{options.ImpactTarget!.Trim()}' was not found.{hint}");
+            }
             var output = ModelingOutputWriter.ResolveFormat(options) switch {
                 "md" => ImpactReportGenerator.GenerateMarkdown(report), "html" => ImpactReportGenerator.GenerateHtml(report, scan.RenderMode),
                 _ => JsonSerializer.Serialize(report, OutputOptions),
             };
-            ModelingOutputWriter.Write(options, stdout, output);
+            ModelingOutputWriter.Write(options, scan, stdout, output);
+            return ExitCodes.Success;
+        }
+    }
+
+    internal static class HotspotsCommand {
+        public static int Run(CliOptions options, TextWriter stdout) {
+            var scan = ScanPreparer.Prepare(options, requireProjects: false);
+            var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
+            var report = HotspotAnalyzer.Analyze(current, options.HotspotsSince ?? HotspotAnalyzer.DefaultSince);
+            var output = ModelingOutputWriter.ResolveFormat(options) == "md" ? HotspotReportGenerator.GenerateMarkdown(report) : HotspotReportGenerator.GenerateJson(report);
+            ModelingOutputWriter.Write(options, scan, stdout, output);
+            return ExitCodes.Success;
+        }
+    }
+
+    internal static class WorkspaceCommand {
+        public static int Run(CliOptions options, TextWriter stdout) {
+            var scan = ScanPreparer.Prepare(options, requireProjects: false);
+            var result = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
+            var json = options.Format == "json" || (options.Format is null && options.Output?.EndsWith(".json", StringComparison.OrdinalIgnoreCase) == true);
+            ModelingOutputWriter.Write(options, scan, stdout, json ? JsonReportGenerator.GenerateWorkspace(result) : WorkspaceTopologyRenderer.GenerateMarkdown(result));
             return ExitCodes.Success;
         }
     }
 
     internal static class DiffProcessor {
         public static ArchitectureDiff? Run(string? diffPath, string? diffOutputPath, AnalysisMode analysisMode,
-            AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null) {
+            AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null, bool legacyJson = false) {
             if (diffPath is null) return null;
             var baseline = ArchitectureDiffer.LoadSnapshot(diffPath, analysisMode, analysisOptions, analysisModeSpecified, baselinePath);
             var diff = ArchitectureDiffer.Compare(baseline, JsonReportGenerator.CreateDocument(result));
             if (diffOutputPath is not null) {
-                var content = diffOutputPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ArchitectureDiffer.GenerateJson(diff)
+                var content = diffOutputPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ArchitectureDiffer.GenerateJson(diff, legacyJson)
                     : ArchitectureDiffer.GenerateMarkdown(diff, result, ciRoot);
                 OutputFileWriter.Write(diffOutputPath, content);
             }
@@ -162,7 +208,12 @@ public static class CliRunner {
             var scan = ScanPreparer.Prepare(options, requireProjects: false);
             var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
             var draft = SliceDesignDrafter.Draft(current, options.DraftSliceRequest!);
-            stdout.WriteLine(JsonSerializer.Serialize(draft, OutputOptions));
+            if (options.Output is null) stdout.WriteLine(JsonSerializer.Serialize(draft, OutputOptions));
+            else {
+                if (draft.Design is null)
+                    throw new CliFailureException($"Cannot draft '{draft.Request}' ({draft.Status}). {string.Join(" ", draft.OpenQuestions)}", ExitCodes.Usage);
+                ModelingOutputWriter.Write(options, scan, stdout, JsonSerializer.Serialize(draft.Design, OutputOptions));
+            }
             return ExitCodes.Success;
         }
     }
@@ -189,9 +240,10 @@ public static class CliRunner {
             }
             return "json";
         }
-        public static void Write(CliOptions options, TextWriter stdout, string content) {
-            if (!string.IsNullOrWhiteSpace(options.Output)) { OutputFileWriter.Write(Path.GetFullPath(options.Output), content); return; }
-            stdout.WriteLine(content.TrimEnd());
+        public static void Write(CliOptions options, PreparedScan scan, TextWriter stdout, string content, IEnumerable<string>? designs = null) {
+            if (string.IsNullOrWhiteSpace(options.Output)) { stdout.WriteLine(content.TrimEnd()); return; }
+            InputProtection.Validate(options, scan, [options.Output], designs);
+            OutputFileWriter.Write(Path.GetFullPath(options.Output), content);
         }
         public static List<(string FullPath, string DisplayPath)> DiscoverSliceDesignFiles(string fullDesignDir, string rootBase) {
             try {
@@ -232,10 +284,22 @@ public static class CliRunner {
     internal sealed record PreparedScan(string RootPath, string DisplayPath, string? CiRoot,
         CqrsLensSettings Settings, AnalysisMode AnalysisMode, DiagramRenderMode RenderMode, IReadOnlySet<string> Markers,
         IReadOnlySet<string> HandlerMarkers, string? Watermark, DateTimeOffset? GeneratedAt, CqrsMapSplitMode CqrsMapSplit) {
+        /// <summary>Projects listed by a solution/project file passed as the scan path; null scans the whole folder.</summary>
+        public IReadOnlySet<string>? ProjectScope { get; init; }
+
+        /// <summary>The solution files passed together (<c>cqrslens A.sln B.slnx</c>); null for a single path.</summary>
+        public IReadOnlyList<string>? WorkspaceSolutions { get; init; }
+
+        /// <summary>Cancels the scan; set by <c>--serve</c>, none for a one-shot run.</summary>
+        public CancellationToken CancellationToken { get; init; }
+
+        /// <summary>Unsaved editor buffers (<c>--overlays</c> or a <c>--serve</c> run's <c>overlays</c>).</summary>
+        public IReadOnlyDictionary<string, string> SourceOverlays { get; init; } = SourceOverlayFile.Empty;
         public AnalysisOptions CreateAnalysisOptions(Action<ScanProgress>? progress = null) => new() {
+            ProjectScope = ProjectScope, WorkspaceSolutions = WorkspaceSolutions, CancellationToken = CancellationToken, SourceOverlays = SourceOverlays,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,
-            RuleSeverities = Settings.RuleSeverities,
+            RuleSeverities = Settings.RuleSeverities, ArchitectureRules = Settings.ArchitectureRules, MetricThresholds = Settings.MetricThresholds,
         };
     }
 
@@ -270,12 +334,12 @@ public static class CliRunner {
     internal static class ReportOutputPathsResolver {
         public static ReportOutputPaths Resolve(CliOptions options, ReportFormat format) {
             var output = options.Output ?? Path.Combine(Directory.GetCurrentDirectory(), ReportFormatResolver.DefaultFileName(format));
-            var fullReport = ResolveFullPath(output, "output");
+            var fullReport = options.StreamsSlice ? string.Empty : ResolveFullPath(output, "output");
             var fullSarif = ResolveOptional(options.SarifPath, "SARIF");
             var fullSummary = ResolveOptional(options.SummaryPath, "summary");
             var fullDiff = ResolveOptional(options.DiffOutputPath, "diff output");
             var fullWriteBaseline = ResolveOptional(options.WriteBaselinePath, "write-baseline");
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var comparison = PathComparer.Comparison;
             if (fullSarif is not null && string.Equals(fullSarif, fullReport, comparison))
                 throw new CliFailureException("--sarif and the report output must be different files.", ExitCodes.Usage);
             if (fullSummary is not null && (string.Equals(fullSummary, fullReport, comparison) || string.Equals(fullSummary, fullSarif, comparison))) {
@@ -313,7 +377,7 @@ public static class CliRunner {
     internal static class ReportWriter {
         public static void Write(AnalysisResult result, CliOptions options, PreparedScan scan,
             ReportOutputPaths outputs, ReportFormat format, ArchitectureDiff? diff) {
-            OutputFileWriter.Write(outputs.Report, Render(result, options, format, scan.RenderMode, scan.CqrsMapSplit));
+            if (!options.StreamsSlice) OutputFileWriter.Write(outputs.Report, Render(result, options, format, scan.RenderMode, scan.CqrsMapSplit));
             if (outputs.Sarif is not null) OutputFileWriter.Write(outputs.Sarif, SarifReportGenerator.Generate(result, scan.CiRoot));
             if (outputs.Summary is not null) OutputFileWriter.Write(outputs.Summary, SummaryGenerator.Generate(result, scan.CiRoot, diff));
         }
@@ -327,6 +391,12 @@ public static class CliRunner {
     }
 
     internal static class ScanCommand {
+        private static void WarnWhenFocusMatchesNothing(string? focus, AnalysisResult result, TextWriter stderr) {
+            if (string.IsNullOrWhiteSpace(focus) || SystemViewFilter.ResolveFocus(result, focus).Count > 0) return;
+            var suggestions = NameSuggester.Suggest(focus, SystemViewFilter.KnownProjectNames(result));
+            var hint = suggestions.Count == 0 ? "" : $" Did you mean: {string.Join(", ", suggestions)}?";
+            stderr.WriteLine($"warning: --focus '{focus.Trim()}' matches no project or service, so views are not focused.{hint}");
+        }
         public static int Run(CliOptions options, TextWriter stdout, TextWriter stderr) {
             var scan = ScanPreparer.Prepare(options);
             var console = new ScanConsole(options, stdout);
@@ -345,28 +415,28 @@ public static class CliRunner {
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
             };
             if (options.Profile) ProfileWriter.Write(result, stderr);
-            if (console.StreamsSlice) {
-                stdout.Write(AgentReportGenerator.Generate(result, options.SliceFilter));
-                if (options.ExportSvgDirectory is not null)
-                    SvgExporter.Export(result, options.ExportSvgDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
-                if (options.ExportMermaidDirectory is not null)
-                    MermaidExporter.Export(result, options.ExportMermaidDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
-                return ExitCodes.Success;
-            }
+            WarnWhenFocusMatchesNothing(options.FocusService, result, stderr);
+            IReadOnlyList<(string Name, string Source)> diagrams = [];
+            if (options.ExportSvgDirectory is not null || options.ExportMermaidDirectory is not null)
+                diagrams = SvgExporter.BuildDiagrams(result, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
             console.ClearProgress();
             var format = ReportFormatResolver.Resolve(options);
             var outputs = ReportOutputPathsResolver.Resolve(options, format);
+            InputProtection.ValidateScan(options, scan, outputs, diagrams);
             BaselineProcessor.Apply(options, result);
             var diff = DiffProcessor.Run(options.DiffPath, outputs.Diff, scan.AnalysisMode, analysisOptions, result, scan.CiRoot, options.AnalysisModeSpecified,
-                options.BaselinePath);
+                options.BaselinePath, options.LegacyDiffJson);
             ReportWriter.Write(result, options, scan, outputs, format, diff);
             if (options.ExportSvgDirectory is not null)
-                SvgExporter.Export(result, options.ExportSvgDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
+                SvgExporter.Export(diagrams, options.ExportSvgDirectory);
             if (options.ExportMermaidDirectory is not null)
-                MermaidExporter.Export(result, options.ExportMermaidDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
+                MermaidExporter.Export(diagrams, options.ExportMermaidDirectory);
             if (options.GitHubAnnotations) GitHubAnnotations.Write(result, stdout, scan.CiRoot);
-            console.WriteSummaryCard(result, outputs.Report);
-            ScanReporter.Write(result, options, outputs, diff, stdout, stderr);
+            if (console.StreamsSlice) stdout.Write(AgentReportGenerator.Generate(result, options.SliceFilter));
+            else {
+                console.WriteSummaryCard(result, outputs.Report);
+                ScanReporter.Write(result, options, outputs, diff, stdout, stderr);
+            }
             return ScanReporter.StrictExitCode(result, options, stderr);
         }
     }
@@ -379,7 +449,7 @@ public static class CliRunner {
         public ScanConsole(CliOptions options, TextWriter stdout) {
             _options = options;
             _stdout = stdout;
-            StreamsSlice = options.SliceFilter is not null && options.Output is null && options.Format is null;
+            StreamsSlice = options.StreamsSlice;
             _useColor = ConsoleArtwork.ShouldUseColor(stdout, options.Color);
             _ascii = options.Ascii;
             _showBanner = !StreamsSlice && ConsoleArtwork.ShouldShowBanner(stdout, options.Banner, options.GitHubAnnotations);
@@ -395,7 +465,7 @@ public static class CliRunner {
                 }
                 return;
             }
-            if (!string.IsNullOrWhiteSpace(watermark) && _options.WatermarkSpecified && _options.Banner != false && !_options.GitHubAnnotations) {
+            if (!StreamsSlice && !string.IsNullOrWhiteSpace(watermark) && _options.WatermarkSpecified && _options.Banner != false && !_options.GitHubAnnotations) {
                 _stdout.WriteLine(ConsoleArtwork.RenderWatermarkStamp(watermark, _useColor, _ascii));
                 _stdout.WriteLine();
             }
@@ -533,7 +603,7 @@ public static class CliRunner {
                 "md" => SliceDesignReportGenerator.GenerateMarkdown(evaluation), "html" => SliceDesignReportGenerator.GenerateHtml(evaluation, scan.RenderMode),
                 _ => JsonSerializer.Serialize(evaluation, OutputOptions),
             };
-            ModelingOutputWriter.Write(options, stdout, output);
+            ModelingOutputWriter.Write(options, scan, stdout, output);
             return options.Strict && evaluation.Status != SliceDesignEvaluator.Matched ? ExitCodes.StrictFailure : ExitCodes.Success;
         }
         private static int RunDirectory(CliOptions options, string designDirectory, TextWriter stdout) {
@@ -570,7 +640,7 @@ public static class CliRunner {
                     ["status"] = overallStatus, ["root"] = rootDisplay, ["total"] = designs.Count, ["matched"] = matched, ["results"] = resultsArray,
                 }.ToJsonString(OutputOptions),
             };
-            ModelingOutputWriter.Write(options, stdout, output);
+            ModelingOutputWriter.Write(options, scan, stdout, output, designFiles.Select(f => f.FullPath));
             return options.Strict && (designs.Count == 0 || matched != designs.Count) ? ExitCodes.StrictFailure : ExitCodes.Success;
         }
     }
@@ -673,7 +743,7 @@ public static class CliRunner {
                 "md" => TddReportGenerator.GenerateMarkdown(evaluation), "html" => TddReportGenerator.GenerateHtml(evaluation, scan.RenderMode),
                 _ => JsonSerializer.Serialize(evaluation, OutputOptions),
             };
-            ModelingOutputWriter.Write(options, stdout, output);
+            ModelingOutputWriter.Write(options, scan, stdout, output);
             return options.Strict && evaluation.Phase != "verified" ? ExitCodes.StrictFailure : ExitCodes.Success;
         }
         private static int RunDirectory(CliOptions options, string designDirectory, TextWriter stdout) {
@@ -702,7 +772,7 @@ public static class CliRunner {
                 "md" => TddReportGenerator.GenerateMarkdown(batch), "html" => TddReportGenerator.GenerateHtml(batch, scan.RenderMode),
                 _ => JsonSerializer.Serialize(batch, OutputOptions),
             };
-            ModelingOutputWriter.Write(options, stdout, output);
+            ModelingOutputWriter.Write(options, scan, stdout, output, designFiles.Select(f => f.FullPath));
             return options.Strict && (items.Count == 0 || verified != items.Count) ? ExitCodes.StrictFailure : ExitCodes.Success;
         }
         private static TrxTestSummary? ReadTestResults(string? path) {

@@ -10,6 +10,10 @@ public static class JsonReportGenerator {
     private static readonly JsonSerializerOptions WriteOptions = new() {
         WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
+    /// <summary>The workspace topology alone (<c>--workspace --format json</c>, MCP <c>get_workspace_topology</c>); empty lists for a single solution.</summary>
+    internal static string GenerateWorkspace(AnalysisResult result) =>
+        JsonSerializer.Serialize(JsonWorkspace.From(result.Workspace ?? new WorkspaceTopologyInfo(), JsonReportDocumentFactory.ToJsonLocation), WriteOptions);
+
     public static string Generate(AnalysisResult result) {
         var document = CreateDocument(result);
         return JsonSerializer.Serialize(document, WriteOptions) + "\n";
@@ -31,6 +35,12 @@ public static class JsonReportGenerator {
                 ElapsedMilliseconds = result.ElapsedMilliseconds, RootName = rootName,
                 Watermark = result.Watermark, Conventions = result.Conventions.Count > 0 ? result.Conventions.ToList() : null,
                 ArchitectureStyles = result.ArchitectureStyles.Count > 0 ? result.ArchitectureStyles.ToList() : null,
+                Solutions = result.SolutionStyles.Count > 0 ? result.SolutionStyles.ToList() : null,
+                Workspace = JsonWorkspace.From(result.Workspace, ToJsonLocation),
+                ExceptionMappings = result.ExceptionMappings.Count > 0
+                    ? result.ExceptionMappings.Select(m => new JsonExceptionMapping {
+                        Failure = m.Failure, StatusCode = m.StatusCode, Project = m.ProjectName, Location = ToJsonLocation(m.Location),
+                    }).ToList() : null,
                 DiscoveredFileCount = result.DiscoveredFileCount, FileCount = result.FileCount,
                 BaselineApplied = result.BaselineApplied, CanRunStrictChecks = result.CanRunStrictChecks, Summary = new JsonSummary {
                     Projects = result.Projects.Count, Requests = result.Requests.Count, Handlers = result.Handlers.Count, Validators = result.Validators.Count,
@@ -41,7 +51,8 @@ public static class JsonReportGenerator {
                     DispatchCallSites = result.DispatchCallSites.Count, UnresolvedDispatches = result.UnresolvedDispatches.Count,
                 }, Projects = result.Projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.FilePath, StringComparer.Ordinal)
                     .Select(p => new JsonProject {
-                        Name = p.Name, Layer = p.Layer, References = p.ReferenceNames.OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
+                        Name = p.Name, Layer = p.Layer, Path = p.RelativePath(result.RootPath),
+                        References = p.ReferenceNames.OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(r => r, StringComparer.Ordinal).ToList(), Packages = p.PackageReferences.OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(r => r, StringComparer.Ordinal).ToList(),
                     }).ToList(), Requests = result.Requests.Select(r => new JsonRequest {
@@ -53,6 +64,10 @@ public static class JsonReportGenerator {
                         TouchedEntities = r.TouchedEntities.Count > 0 ? r.TouchedEntities.ToList() : null,
                         PublishedNotifications = r.PublishedNotifications.Count > 0 ? r.PublishedNotifications.ToList() : null,
                         DispatchedRequests = r.DispatchedRequests.Count > 0 ? r.DispatchedRequests.ToList() : null, Location = ToJsonLocation(r.Location),
+                        FailurePaths = r.FailurePaths.Count > 0 ? r.FailurePaths.Select(f => new JsonFailurePath {
+                            Failure = f.Failure, Kind = f.Kind, Origin = f.Origin, Via = f.Via, StatusCode = f.StatusCode, StatusSource = f.StatusSource,
+                            MappingLocation = ToJsonLocation(f.MappingLocation), Location = ToJsonLocation(f.Location),
+                        }).ToList() : null,
                     }).ToList(), Handlers = result.Handlers.OrderBy(h => h.FullName, StringComparer.Ordinal)
                     .ThenBy(h => h.RequestName, StringComparer.Ordinal).Select(h => new JsonHandler {
                         Name = h.Name, Namespace = EmptyToNull(h.Namespace), FullName = h.FullName, RequestName = h.RequestName,
@@ -60,7 +75,7 @@ public static class JsonReportGenerator {
                         TouchedEntities = h.TouchedEntities.Count > 0 ? h.TouchedEntities.ToList() : null,
                         PublishedNotifications = h.PublishedNotifications.Count > 0 ? h.PublishedNotifications.ToList() : null,
                         DispatchedRequests = h.DispatchedRequests.Count > 0 ? h.DispatchedRequests.ToList() : null, Project = h.ProjectName,
-                        Location = ToJsonLocation(h.Location),
+                        Location = ToJsonLocation(h.Location), Metrics = JsonHandlerMetrics.From(h.Metrics),
                     }).ToList(), Validators = result.Validators.OrderBy(v => v.FullName, StringComparer.Ordinal)
                     .ThenBy(v => v.TargetType, StringComparer.Ordinal).Select(v => new JsonValidator {
                         Name = v.Name, Namespace = EmptyToNull(v.Namespace), FullName = v.FullName, TargetType = v.TargetType,
@@ -78,8 +93,8 @@ public static class JsonReportGenerator {
                                 Location = ToJsonLocation(e.Location), Properties = e.Properties.Select(p => new JsonEntityProperty {
                                         Name = p.Name, Type = p.Type, IsKey = p.IsKey, IsForeignKey = p.IsForeignKey,
                                         IsNavigation = p.IsNavigation, IsCollection = p.IsCollection, TargetEntity = p.TargetEntity, IsRequired = p.IsRequired,
-                                        Location = ToJsonLocation(p.Location),
-                                    }).ToList(),
+                                        MappedFrom = p.MappedFrom, Location = ToJsonLocation(p.Location),
+                                    }).ToList(), Table = e.Table, Keyless = e.IsKeyless ? true : null, Ownership = e.Ownership, BaseEntity = e.BaseEntity,
                             }).ToList(), Relationships = c.Relationships.OrderBy(r => r.PrincipalEntity, StringComparer.Ordinal)
                             .ThenBy(r => r.DependentEntity, StringComparer.Ordinal).ThenBy(r => r.PrincipalNavigation, StringComparer.Ordinal)
                             .ThenBy(r => r.DependentNavigation, StringComparer.Ordinal).Select(r => new JsonEntityRelationship {
@@ -106,7 +121,7 @@ public static class JsonReportGenerator {
                         TouchedEntities = h.TouchedEntities.Count > 0 ? h.TouchedEntities.ToList() : null,
                         PublishedNotifications = h.PublishedNotifications.Count > 0 ? h.PublishedNotifications.ToList() : null,
                         DispatchedRequests = h.DispatchedRequests.Count > 0 ? h.DispatchedRequests.ToList() : null, Project = h.ProjectName,
-                        Location = ToJsonLocation(h.Location),
+                        Location = ToJsonLocation(h.Location), Metrics = JsonHandlerMetrics.From(h.Metrics),
                     }).ToList(), Endpoints = result.Endpoints.Count > 0 ? result.Endpoints.Select(e => new JsonEndpoint {
                             Name = e.Name, HttpMethod = e.HttpMethod, Route = e.Route, TargetRequest = e.TargetRequestName,
                             TargetRequestFullName = e.TargetRequestFullName, Inferred = e.IsInferred,
@@ -154,6 +169,9 @@ public static class JsonReportGenerator {
                             Name = d.Name, Kind = DataStoreKindName(d.Kind), Technology = d.Technology, Provider = EmptyToNull(d.Provider),
                             Project = EmptyToNull(d.ProjectName), Entities = d.Entities.Count > 0 ? d.Entities.ToList() : null,
                             AccessedBy = d.AccessedBy.Count > 0 ? d.AccessedBy.ToList() : null, Location = ToJsonLocation(d.Location),
+                        }).ToList() : null, ComponentMetrics = result.ComponentMetrics.Count > 0 ? result.ComponentMetrics.Select(c => new JsonComponentMetrics {
+                            Name = c.Name, FullName = c.FullName, Kind = JsonComponentMetrics.KindName(c.Kind), Project = c.ProjectName,
+                            Location = ToJsonLocation(c.Location), Metrics = JsonHandlerMetrics.From(c.Metrics)!,
                         }).ToList() : null,
             };
         }
@@ -190,7 +208,7 @@ public static class JsonReportGenerator {
             ServiceRuntimeRole.Library => "library", ServiceRuntimeRole.Tests => "tests", _ => "unknown",
         };
         private static string? EmptyToNull(string? value) => string.IsNullOrEmpty(value) ? null : value;
-        private static JsonLocation? ToJsonLocation(SourceLocation? location) => location is null ? null : new JsonLocation {
+        internal static JsonLocation? ToJsonLocation(SourceLocation? location) => location is null ? null : new JsonLocation {
                     File = location.File, Line = location.Line, Column = location.Column,
                 };
     }

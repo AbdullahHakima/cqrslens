@@ -26,6 +26,19 @@ public static class SarifReportGenerator {
                 ("OrphanNotification", "Notification has no handler", "warning"), [ArchitectureChecker.UnreachableRequestCode] =
                 ("UnreachableRequest", "Request has a handler but no production call site", "warning"), [ArchitectureChecker.UnpublishedNotificationCode] =
                 ("UnpublishedNotification", "Notification has handlers but no production publisher", "warning"),
+            [MetricThresholdChecks.HandlerTooLongCode] = ("HandlerTooLong", "Handler has more lines of code than the configured limit", "warning"),
+            [MetricThresholdChecks.HandlerTooManyDependenciesCode] =
+                ("HandlerTooManyDependencies", "Handler takes more constructor dependencies than the configured limit", "warning"),
+            [MetricThresholdChecks.HandlerHighFanOutCode] = ("HandlerHighFanOut", "Handler uses more source types than the configured limit", "warning"),
+            [MetricThresholdChecks.HandlerTooComplexCode] = ("HandlerTooComplex", "Handler member is more complex than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentTooLongCode] =
+                ("ComponentTooLong", "Service, entity, endpoint class or DbContext has more lines of code than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentTooManyDependenciesCode] =
+                ("ComponentTooManyDependencies", "Service, entity, endpoint class or DbContext takes more constructor parameters than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentHighFanOutCode] =
+                ("ComponentHighFanOut", "Service, entity, endpoint class or DbContext uses more source types than the configured limit", "warning"),
+            [MetricThresholdChecks.ComponentTooComplexCode] =
+                ("ComponentTooComplex", "Service, entity, endpoint class or DbContext member is more complex than the configured limit", "warning"),
         };
     public static string Generate(AnalysisResult result, string? ciRoot = null) {
         ArgumentNullException.ThrowIfNull(result);
@@ -48,7 +61,7 @@ public static class SarifReportGenerator {
             writer.WriteString("informationUri", InformationUri);
             writer.WriteStartArray("rules");
             foreach (var code in ruleCodes) {
-                var rule = Rules.TryGetValue(code, out var found) ? found : (Name: code, Description: code, Level: "warning");
+                var rule = Rules.TryGetValue(code, out var found) ? found : DescribeCustomRule(result, code);
                 writer.WriteStartObject();
                 writer.WriteString("id", code);
                 writer.WriteString("name", rule.Name);
@@ -138,4 +151,14 @@ public static class SarifReportGenerator {
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
     }
     private static string Fingerprint(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
+    /// <summary>User-defined rules carry their own id, reason and configured severity; anything else falls back to the bare code.</summary>
+    private static (string Name, string Description, string Level) DescribeCustomRule(AnalysisResult result, string code) {
+        var custom = result.ArchitectureRules.FirstOrDefault(r => string.Equals(r.Id, code, StringComparison.Ordinal));
+        if (custom is null) return (code, code, "warning");
+        var summary = custom.Kind == ArchitectureRuleKind.Dependency
+            ? $"{string.Join(", ", custom.From)} must not depend on {string.Join(", ", custom.MustNotDependOn)}"
+            : $"{custom.Types} must match{(custom.NameMatches is null ? "" : $" name {custom.NameMatches}")}{(custom.NamespaceMatches is null ? "" : $" namespace {custom.NamespaceMatches}")}";
+        return (code, custom.Because is null ? $"Custom rule: {summary}." : $"Custom rule: {summary}. {custom.Because}",
+            custom.Severity == CheckSeverity.Error ? "error" : "warning");
+    }
 }

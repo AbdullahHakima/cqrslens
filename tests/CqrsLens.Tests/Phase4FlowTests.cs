@@ -230,6 +230,10 @@ public sealed class Phase4FlowTests : IDisposable
         Assert.True(result.UnresolvedDispatches.Count >= 2);
         Assert.Contains(result.UnresolvedDispatches, u => u.ReceiverName == "sender");
 
+        var claim = AgentClaimVerifier.Verify(result, "RuntimeCommand", "dispatched by", "RuntimeDispatcher");
+        Assert.Equal(ClaimVerdict.NotDeterminable, claim.Verdict);
+        Assert.Contains("unresolved dispatch", claim.Reason, StringComparison.OrdinalIgnoreCase);
+
         var warning = Assert.Single(
             result.Checks, c => c.Code == ArchitectureChecker.UnreachableRequestCode);
         Assert.Equal("App.Runtime.RuntimeCommand", warning.Target);

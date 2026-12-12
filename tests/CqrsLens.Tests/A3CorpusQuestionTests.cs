@@ -37,6 +37,7 @@ public sealed class A3CorpusQuestionTests
 
         var result = Scan(root);
         var text = AgentReportGenerator.GenerateRequestImpact(result, query.Request, query.Contains, query.Limit);
+        _output.WriteLine(text[..Math.Min(1500, text.Length)]);
 
         foreach (var marker in query.ExpectedMarkers)
             Assert.Contains(marker, text, StringComparison.Ordinal);
@@ -57,6 +58,7 @@ public sealed class A3CorpusQuestionTests
         var result = Scan(root);
         var text = AgentChecksSummaryGenerator.GenerateGrouped(
             result, new CheckFilter(query.Rules, query.Severity, query.Target, query.Limit), "project");
+        _output.WriteLine(text[..Math.Min(1000, text.Length)]);
 
         Assert.Contains($"- **Matching findings**: {query.ExpectedMatching}", text, StringComparison.Ordinal);
         Assert.Contains($"- **Projects**: {query.ExpectedGroups}", text, StringComparison.Ordinal);

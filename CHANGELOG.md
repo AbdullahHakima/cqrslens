@@ -6,6 +6,33 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- **Cross-solution microservices** ([design](docs/design/cross-solution-microservices.md)), identical in text and Roslyn mode:
+  - Workspace topology for a folder with several solutions: solution roles (unit, duplicate, subset, aggregate), deployable
+    units formed by shared host projects (service, orchestration, library, tests), evidence links and systems.
+  - Links: integration events whose consumer references the contract package or project, HTTP clients, `.proto`
+    client/server stubs, Aspire references, and docker-compose `depends_on`/service URLs. Ambiguous evidence is refused
+    and counted (`refusedLinks`). Two linked service units add **Microservices / Distributed** to the styles.
+  - `cqrslens A.sln B.slnx` scans several solutions as one workspace; `--workspace` prints the topology as Markdown or JSON.
+  - JSON `workspace` section, a Markdown/HTML **Workspace Topology** section with a Mermaid unit graph, an agent line and a
+    console row. New MCP tool `get_workspace_topology` (16 tools).
+  - Project evaluation reads `AssemblyName`, `PackageId` and `<Protobuf>` items; compose, `.proto` and Dockerfile changes
+    invalidate the incremental cache and the MCP fingerprint.
+
+- **EF Core data model (#6)**, identical in text and Roslyn mode:
+  - Entities registered with `modelBuilder.Entity<T>()`, `ApplyConfiguration(new XConfig())` or
+    `ApplyConfigurationsFromAssembly(...)` join their DbContext. Expression-bodied `OnModelCreating`/`Configure` are read.
+  - Getter-only collection navigations (`IReadOnlyCollection<OrderItem> OrderItems => _items.AsReadOnly()`) and getter-only
+    members that Fluent configuration names are mapped. `Ignore(x => x.P)` and `Ignore<T>()` are respected.
+  - Keys follow EF precedence: `HasNoKey`, `HasKey`, `[Keyless]`, `[PrimaryKey]`, `[Key]`, then the convention.
+  - Owned and complex types (`OwnsOne`/`OwnsMany` with nested blocks, `ComplexProperty`, `[Owned]`, `[ComplexType]`,
+    `Owned<T>()`) become entities linked to their owner (`||--o|`, `||--o{`, `||--||`, labelled `Nav (owned)`).
+  - Derived entities point at their nearest base entity (`baseEntity`); the ER diagram draws an `inherits` link.
+  - JSON entities gain `table`, `keyless`, `ownership` and `baseEntity`; properties gain `mappedFrom` (`field` or `shadow`)
+    for `Property("_field")` and `Property<T>("Name")`. The Markdown and HTML data-model tables gain a **Mapping** column.
+  - New MCP tool `get_data_model` (15 tools): per DbContext, a Mermaid `erDiagram` and a mapping table with sources, or JSON.
+    Filters: `dbContext`, `entity` (keeps direct neighbours), `match`, `limit`.
+  - `benchmarks/parity-check.py` compares the EF model (entities, properties, relationships) per DbContext.
+
 - **Architecture modeling & proposal upgrades**:
   - Evaluate hypothetical .NET projects and references through `--proposal` or
     `evaluate_architecture_proposal`, now detecting `SelfProjectReference`,
@@ -53,6 +80,12 @@ All notable changes to CqrsLens are documented here.
 
 ### Changed
 
+- JSON architecture diffs now use schema 2 and include endpoint changes.
+  Pass `--legacy-diff-json` for schema 1. Scan snapshots retain schema 1.
+- The GitHub Action builds the CLI from its own revision by default.
+  The `version` input still accepts an explicit NuGet release.
+- `--draft-slice -o FILE` writes a contract ready for `--slice-design`.
+  Standard output retains the draft envelope when no output path is supplied.
 - `LayerViolation` now also checks dependencies from Domain to Application.
   Both scans and proposals honor the existing severity override.
 - JSON slice traces and the new modeling tools include native structured MCP
@@ -60,6 +93,22 @@ All notable changes to CqrsLens are documented here.
 
 ### Fixed
 
+- Publishes through a static factory (`Publish(ContractSignedEvent.Create(id))`) are detected, and a publish call inside a
+  method body is no longer mistaken for a method header.
+- A generic envelope publish (`new EventEnvelope<CartFinalized>(...)`) no longer links to every envelope handler by the
+  wrapper's name (18 false integration flows on eventsourcing).
+- Integration flows from repeated copies of a project name (sample chapters) are kept per owning project instead of collapsed.
+- Text mode missed properties whose accessors have bodies (`public int Id { get => _id; protected set => _id = value; }`),
+  so eShop `Entity.Id` and jt-clean `TodoItem.Done` were absent from the ER diagram (#6).
+- Project cycles and comparisons use project file paths to distinguish same-name projects. Regenerate ambiguous legacy snapshots from the base checkout.
+- Streamed slices honor strict checks, baselines, diffs and side files.
+  The CLI rejects missing option values and conflicting input and output paths.
+- Baseline JSON uses LF across platforms. The TDD gate requires an unambiguous
+  test identity before it credits a passing test to a slice.
+- Cycle checks include stored constructor dependencies and retain a witness
+  for long cycles. CLI and MCP now report route-only changes.
+- The renderer runs on a supported Chromium image. A separate workflow runs
+  the frozen regression tests against pinned repositories and detects skips.
 - MCP architecture diffs now show project reference changes and identify
   findings-only changes correctly.
 - Malformed JSON-RPC requests no longer terminate the MCP server, and explicit

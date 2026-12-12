@@ -16,7 +16,7 @@ permissions:
 steps:
   - uses: actions/checkout@v4
 
-  - uses: AbdullahHakima/cqrslens@v1.1.0
+  - uses: AbdullahHakima/cqrslens@main  # Pin a reviewed commit SHA in production
     with:
       path: src
       output: ARCHITECTURE.md
@@ -30,7 +30,10 @@ steps:
       annotations: 'true'
 ```
 
-The Action installs the requested NuGet tool version and passes paths relative to
+By default the Action builds its own CLI from the selected Action revision with locked dependencies.
+Only the tool is built. The scanned project is read as source.
+Set `version` to a published NuGet version to override that default. The v1.1.0
+package predates slice and TDD checks. The Action passes paths relative to
 the repository root. It uploads `cqrslens-architecture-report`,
 `cqrslens-architecture-diff` (when a diff is generated), and `cqrslens-sarif`
 artifacts even when the strict check fails.
@@ -72,7 +75,10 @@ update a sticky pull request comment marked with
 | `sarif-output` | `cqrslens-results.sarif` | SARIF path; empty disables SARIF. |
 | `upload-sarif` | `false` | Upload SARIF to GitHub code scanning. |
 | `annotations` | `true` | Emit file/line annotations for new findings. |
-| `version` | release version | NuGet tool version installed by the Action. |
+| `slice-design` | empty | Verify a slice contract or directory. |
+| `tdd-check` | empty | Check the TDD phase of a contract or directory. |
+| `test-results` | empty | TRX results for the TDD check. |
+| `version` | `source` | Build the selected Action revision or supply an exact NuGet version. |
 
 Outputs: `report-path`, `sarif-path`, and `diff-path`.
 
@@ -108,6 +114,8 @@ cqrslens src \
 - `--diff-output FILE` writes the architecture diff report as PR-comment-ready
   Markdown (with `<!-- cqrslens-architecture-diff -->` and a Mermaid CQRS delta
   diagram) or as structured JSON when `FILE` ends with `.json`.
+- Schema 2 includes endpoint changes in `hasChanges`, `summary.endpoints` and `endpoints`.
+  Use `--legacy-diff-json` with a JSON diff output for consumers that require the original schema 1.
 - `--sarif FILE` writes SARIF 2.1.0 alongside the normal report. Results include
   rule metadata, source locations, stable fingerprints and `baselineState`
   (`new` / `unchanged`) when a baseline is present.
@@ -123,3 +131,37 @@ cqrslens src \
 Scan diagnostics remain in the full report and the summary. Strict checks still
 skip when a scan is incomplete or ambiguous; new error annotations may still be
 useful, but `--strict` will not fail on low-confidence data.
+
+### Projects with the same name
+
+Cycle checks follow explicit `ProjectReference` paths within the scan. Unique project
+names keep their existing cycle labels and baseline keys. Namesakes use their
+scan-relative `.csproj` paths instead. Review newly identified cycles before
+updating a baseline: an old name-only label cannot safely identify a namesake.
+
+JSON snapshots add an optional `projects[].path` to schema v1. A path change is
+reported as a removal and addition; the diff does not infer renames. Unique names
+still match old snapshots without paths. If a name occurs more than once in either checkout, a diff
+needs distinct relative paths to match that name across both scans. Regenerate
+an ambiguous legacy snapshot from the **base** checkout with `--format json`,
+using the same scan root in both checkouts.
+
+## Supported runtimes for building and testing CqrsLens itself
+
+- The product targets `net8.0`. The CLI tool uses `RollForward=LatestMajor`, so the packed tool runs on .NET 8, 9 or 10
+  (the `runtime-compat` CI job installs and runs it on each).
+- The test project also targets `net8.0` and sets `RollForward=Major`: it runs on .NET 8 when an 8.0 runtime is
+  installed, and otherwise on the next installed major runtime. A machine with only the .NET 10 SDK can build and run
+  the whole suite: `dotnet test CqrsLens.sln -c Release`.
+- CI checks both: the `build` job on .NET 8, and the `tests-on-dotnet10-only` job on a runner where only .NET 10 is on
+  the `DOTNET_ROOT` (the job fails if an 8.0 runtime is visible).
+- Why not multi-target the tests (`net8.0;net10.0`)? It doubles test time for every contributor and still compiles the
+  product for net8.0 only, so it would test the same binaries twice. Roll-forward exercises the real case, the net8.0
+  build running on a newer runtime.
+
+
+## VS Code extension job
+
+The `vscode-extension` job tests the extension in [`vscode/`](../vscode/): unit tests in Node, integration tests in a real VS Code under
+`xvfb-run`, then it packages a `.vsix`, installs it into a clean extensions folder, runs the integration tests against the installed copy, and
+uploads the `.vsix` as a build artifact. It never publishes to the Marketplace.

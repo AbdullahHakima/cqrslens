@@ -60,6 +60,9 @@ public sealed class AnalysisResult {
     /// </summary>
     public List<ServiceCallEdge> ServiceCallEdges { get; } = new();
 
+    // Separate from method calls so stored dependencies do not appear in execution traces.
+    internal List<(string From, string Via, string To, string? ProjectName, SourceLocation? Location)> ConstructorEdges { get; } = new();
+
     /// <summary>
     /// Every resolved dispatch call site, including senders that are neither handlers
     /// nor endpoints. Drives production-reachability, so a service that sends a
@@ -77,6 +80,15 @@ public sealed class AnalysisResult {
     /// </summary>
     internal bool FlowAnalyzed { get; set; }
     public List<CheckFinding> Checks { get; } = new();
+
+    /// <summary>User-defined rules evaluated for <see cref="Checks"/>, so reports can describe their codes. Internal so JSON contracts stay unchanged.</summary>
+    internal IReadOnlyList<ArchitectureRule> ArchitectureRules { get; set; } = [];
+
+    /// <summary>Metrics for services, entities, aggregate roots, endpoint classes, controllers and DbContexts (P5.2), ordered by full name.</summary>
+    public List<ComponentMetricsInfo> ComponentMetrics { get; } = new();
+
+    /// <summary>Handler metric limits the checks used, so reports can mark breaches.</summary>
+    public MetricThresholds MetricThresholds { get; set; } = MetricThresholds.None;
 
     /// <summary>True when checks were compared with a baseline file.</summary>
     public bool BaselineApplied { get; set; }
@@ -96,6 +108,13 @@ public sealed class AnalysisResult {
 
     /// <summary>Architecture styles inferred across the scanned system.</summary>
     public List<string> ArchitectureStyles { get; } = new();
+    /// <summary>Per-solution styles; filled only for a folder scan that contains two or more solutions with scanned projects.</summary>
+    public List<SolutionStyleInfo> SolutionStyles { get; } = new();
+    /// <summary>Cross-solution topology; null unless the scan covers two or more solutions (docs/design/cross-solution-microservices.md).</summary>
+    public WorkspaceTopologyInfo? Workspace { get; set; }
+
+    /// <summary>Failure → HTTP status mappings declared in source (R8).</summary>
+    public List<ExceptionMappingInfo> ExceptionMappings { get; } = new();
 
     /// <summary>Internal per-service dependency and persistence summary populated during system scanning for universal change-impact traversal. Kept internal so JSON contracts stay unchanged.</summary>
     internal Dictionary<string, ServiceClassEffect> ServiceClassEffects { get; } = new(StringComparer.Ordinal);
@@ -118,9 +137,18 @@ public sealed class AnalysisResult {
     /// <summary>Strict architecture errors are trustworthy only when scanning completed and linking was unambiguous. Incomplete scans are reported as diagnostics.</summary>
     public bool CanRunStrictChecks => !Diagnostics.Any(d => d.Severity == AnalysisDiagnosticSeverity.Error ||
         d.Code is SourceFileSkippedCode or RoslynScanFailureCode or
-            RoslynUnresolvedContractsCode or AmbiguousLinkCode);
+            RoslynUnresolvedContractsCode or AmbiguousLinkCode or ProjectNotFoundCode);
+
+    /// <summary>Source files that sit in a project folder but are not compiled by it (legacy explicit &lt;Compile&gt; lists). Informational.</summary>
+    public const string SourceNotCompiledCode = "SourceNotCompiled";
+
+    /// <summary>A project listed by the scanned solution does not exist on disk, so its shapes are missing from the model.</summary>
+    public const string ProjectNotFoundCode = "ProjectNotFound";
     public const string SourceFileSkippedCode = "SourceFileSkipped"; public const string RoslynScanFailureCode = "RoslynScanFailure";
     public const string RoslynUnresolvedContractsCode = "RoslynUnresolvedContracts"; public const string AmbiguousLinkCode = "AmbiguousLink";
+
+    /// <summary>Roslyn mode found the same fully-qualified type declared in several projects, so bindings to it are ambiguous. A warning that explains a gap; it does not block strict checks.</summary>
+    public const string RoslynDuplicateTypesCode = "RoslynDuplicateTypes";
 
     /// <summary>A shape contract has multiple source candidates and no local/using match. Informational only: it explains a gap without changing check severity.</summary>
     public const string AmbiguousContractCode = "AmbiguousContract";

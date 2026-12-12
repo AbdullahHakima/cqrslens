@@ -13,12 +13,7 @@ internal sealed class ArchitectureDiff {
     public ValidatorDiffSection Validators { get; set; } = new(); public BehaviorDiffSection Behaviors { get; set; } = new();
     public DbContextDiffSection DbContexts { get; set; } = new(); public CheckDiffSection Checks { get; set; } = new();
 
-    /// <summary>
-    /// Endpoint delta for the MCP diff answer. Deliberately <see cref="JsonIgnoreAttribute">ignored</see>
-    /// by the CLI's diff serializer and excluded from <see cref="HasChanges"/>, so the CLI
-    /// <c>--diff</c> JSON and Markdown stay byte-for-byte unchanged.
-    /// </summary>
-    [JsonIgnore] public EndpointDiffSection Endpoints { get; set; } = new();
+    public EndpointDiffSection Endpoints { get; set; } = new();
 
     internal sealed record DiffMetric(int Base, int Head) { public int Delta => Head - Base; }
 
@@ -26,6 +21,7 @@ internal sealed class ArchitectureDiff {
         public DiffMetric Projects { get; set; } = new(0, 0); public DiffMetric Requests { get; set; } = new(0, 0);
         public DiffMetric Handlers { get; set; } = new(0, 0); public DiffMetric Validators { get; set; } = new(0, 0);
         public DiffMetric Behaviors { get; set; } = new(0, 0); public DiffMetric DbContexts { get; set; } = new(0, 0);
+        public DiffMetric Endpoints { get; set; } = new(0, 0);
         public DiffMetric Errors { get; set; } = new(0, 0); public DiffMetric Warnings { get; set; } = new(0, 0);
     }
 
@@ -75,6 +71,7 @@ internal sealed class ArchitectureDiff {
     }
 
     internal sealed class ModifiedProjectDiff {
+        public string? Path { get; set; }
         public string Name { get; set; } = ""; public string? OldLayer { get; set; }
         public string? NewLayer { get; set; } public List<string> AddedReferences { get; set; } = new();
         public List<string> RemovedReferences { get; set; } = new(); public List<string> AddedPackages { get; set; } = new();
@@ -94,6 +91,7 @@ internal sealed class ArchitectureDiff {
     }
 
     internal sealed class ProjectDiffSection {
+        [JsonIgnore] internal HashSet<string> QualifiedNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<JsonProject> Added { get; set; } = new(); public List<JsonProject> Removed { get; set; } = new();
         public List<ModifiedProjectDiff> Modified { get; set; } = new();
 

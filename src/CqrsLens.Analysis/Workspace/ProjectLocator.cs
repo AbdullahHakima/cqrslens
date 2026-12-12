@@ -2,16 +2,26 @@ using System.Runtime.CompilerServices;
 
 namespace CqrsLens;
 
-/// <summary>Finds the project that owns a source file, preferring the deepest directory.</summary>
+/// <summary>
+/// Finds the project that owns a source file, preferring the deepest directory. A file outside every project folder belongs to
+/// the first project (by name) whose <c>&lt;Compile Include&gt;</c> links it, as in the source scan (D4, R12).
+/// </summary>
 internal static class ProjectLocator {
     private static readonly ConditionalWeakTable<IReadOnlyList<ProjectInfo>, LocatorIndex> Cache = new();
     public static ProjectInfo? FindOwningProject(IReadOnlyList<ProjectInfo> projects, string file) {
         if (projects.Count == 0 || string.IsNullOrEmpty(file)) return null;
-        var first = projects[0];
-        var last = projects[^1];
+        var index = Index(projects);
+        return index.Find(file) ?? index.Linking?.FirstLinking(file);
+    }
+
+    /// <summary>Folder ownership only; <see cref="CompileItemOwnership"/> builds on it.</summary>
+    internal static ProjectInfo? FindByFolder(IReadOnlyList<ProjectInfo> projects, string file) =>
+        projects.Count == 0 || string.IsNullOrEmpty(file) ? null : Index(projects).Find(file);
+
+    private static LocatorIndex Index(IReadOnlyList<ProjectInfo> projects) {
         var index = Cache.GetValue(projects, static p => new LocatorIndex(p));
-        if (!index.Matches(projects.Count, first, last)) { index = new LocatorIndex(projects); Cache.AddOrUpdate(projects, index); }
-        return index.Find(file);
+        if (!index.Matches(projects.Count, projects[0], projects[^1])) { index = new LocatorIndex(projects); Cache.AddOrUpdate(projects, index); }
+        return index;
     }
 
     private sealed class LocatorIndex {
@@ -20,6 +30,8 @@ internal static class ProjectLocator {
         private readonly Dictionary<string, ProjectInfo>? _byDir; private readonly int[]? _lengthsDesc;
         private readonly ProjectInfo? _rootProject;
         public LocatorIndex(IReadOnlyList<ProjectInfo> projects) {
+            _linking = new Lazy<CompileItemOwnership?>(() => projects.Any(p => p.CompileIncludes.Count > 0) ? new CompileItemOwnership(projects) : null,
+                LazyThreadSafetyMode.PublicationOnly);
             _count = projects.Count;
             _first = projects[0];
             _last = projects[^1];
@@ -42,6 +54,9 @@ internal static class ProjectLocator {
             Array.Sort(sorted, static (a, b) => b.CompareTo(a));
             _lengthsDesc = sorted;
         }
+        private readonly Lazy<CompileItemOwnership?> _linking;
+        /// <summary>Null when no project lists compile items, so the common case never normalises a path.</summary>
+        public CompileItemOwnership? Linking => _linking.Value;
         public bool Matches(int count, ProjectInfo first, ProjectInfo last)
             => _count == count && ReferenceEquals(_first, first) && ReferenceEquals(_last, last);
         public ProjectInfo? Find(string file) {
