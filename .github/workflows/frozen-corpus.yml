@@ -1,0 +1,70 @@
+name: Frozen corpus tests
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/frozen-corpus.yml'
+      - 'tests/CqrsLens.Tests/*Corpus*'
+      - 'tests/CqrsLens.Tests/FrozenQuestionSet.cs'
+      - 'scripts/check-corpus-results.py'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Build test harness
+        run: |
+          dotnet restore CqrsLens.sln --locked-mode
+          dotnet build tests/CqrsLens.Tests -c Release --no-restore
+          python3 scripts/check-corpus-results.py --self-test
+      - name: Fetch pinned sources outside the test workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/frozen"
+          fetch_source() {
+            local checkout="$root/$1"
+            git init -q "$checkout"
+            git -C "$checkout" fetch -q --depth 1 --no-tags "https://github.com/$2.git" "$3"
+            git -C "$checkout" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$checkout" rev-parse HEAD)" = "$3"
+            test -n "$(find "$checkout" -name '*.csproj' -print -quit)"
+          }
+          fetch_source northwindtraders jasontaylordev/NorthwindTraders 647fafc87c4c34bcb9fc67a08db422a3018a0cab
+          fetch_source eshop dotnet/eShop 3c6e531a6063676ece317644f72172fb42a935b3
+          fetch_source modular-monolith kgrzybek/modular-monolith-with-ddd 91c8ef24b4cb6ef558c95d8267fa07d68c7059f8
+          fetch_source abp abpframework/abp 7ed7a9131cbddfd1373e96938f266117c62fadb3
+          echo "CQRSLENS_CORPUS_ROOT=$root" >> "$GITHUB_ENV"
+          echo "CQRSLENS_ABP_ROOT=$root/abp" >> "$GITHUB_ENV"
+      - name: Run all five groups with their real fixtures
+        id: corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          filter='FullyQualifiedName~A2CorpusQuestionTests|FullyQualifiedName~A3CorpusQuestionTests|FullyQualifiedName~A4CorpusQuestionTests|FullyQualifiedName~VerifyClaimCorpusTests|FullyQualifiedName~ServiceCallEdgeCorpusTests'
+          dotnet test tests/CqrsLens.Tests -c Release --no-build --filter "$filter" \
+            --results-directory artifacts/corpus --logger "trx;LogFileName=frozen.trx" \
+            -- xUnit.MaxParallelThreads=1
+      - name: Require a complete corpus run
+        if: always() && steps.corpus.outcome != 'skipped'
+        run: python3 scripts/check-corpus-results.py artifacts/corpus/frozen.trx | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: frozen-corpus-trx
+          path: artifacts/corpus/*.trx
+          if-no-files-found: warn
