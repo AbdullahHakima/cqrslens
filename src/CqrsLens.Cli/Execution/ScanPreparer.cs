@@ -20,6 +20,7 @@ internal static class ScanPreparer {
             options.HandlerMarkersSpecified ? options.HandlerMarkers : settings.HandlerMarkers,
             options.WatermarkSpecified ? options.Watermark : settings.Watermark, options.GeneratedAt, options.CqrsMapSplitSpecified ? options.CqrsMapSplit
                 : settings.CqrsMapSplit ?? options.CqrsMapSplit) {
+            SelectedSolutionDirectory = target.SelectedSolutionDirectory,
             ProjectScope = projectScope, WorkspaceSolutions = target.WorkspaceSolutions, CancellationToken = options.CancellationToken,
             SourceOverlays = options.SourceOverlays ?? (options.OverlaysPath is { } overlays ? SourceOverlayFile.Read(overlays) : SourceOverlayFile.Empty),
         };
@@ -44,7 +45,9 @@ internal static class ScanPreparer {
         if (scope.ProjectPaths.Count == 0)
             throw new CliFailureException($"none of the C# projects listed in '{path}' exist on disk.", ExitCodes.NoProjects);
         // Missing projects stay in the scope so the analyzer reports them as ProjectNotFound diagnostics.
-        return new ScanTarget(scope.RootPath, fileDir, scope.ProjectPaths.Concat(scope.MissingProjectPaths).ToHashSet(PathComparer.Ordinal));
+        return new ScanTarget(scope.RootPath, fileDir, scope.ProjectPaths.Concat(scope.MissingProjectPaths).ToHashSet(PathComparer.Ordinal)) {
+            SelectedSolutionDirectory = full.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase) ? null : fileDir,
+        };
     }
     /// <summary>
     /// Several solutions scanned as one workspace: the union of their projects, scanned from the solutions' common directory, with the

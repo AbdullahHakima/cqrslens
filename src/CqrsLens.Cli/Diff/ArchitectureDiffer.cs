@@ -110,6 +110,7 @@ public static class ArchitectureDiffer {
                 var effectiveMode = analysisModeSpecified ? analysisMode : baseSettings.AnalysisMode ?? analysisMode;
                 var baseResult = Analyzer.Analyze(fullDir, effectiveMode, new AnalysisOptions {
                         ProjectScope = baseTarget?.ProjectScope, WorkspaceSolutions = baseTarget?.WorkspaceSolutions,
+                        SelectedSolutionDirectory = baseTarget?.SelectedSolutionDirectory,
                         Markers = options.Markers.Count > 0 ? options.Markers : baseSettings.Markers,
                         HandlerMarkers = options.HandlerMarkers.Count > 0 ? options.HandlerMarkers : baseSettings.HandlerMarkers,
                         GeneratedAt = options.GeneratedAt, Include = baseSettings.Include.Count > 0 ? baseSettings.Include : options.Include,

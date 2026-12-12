@@ -134,6 +134,7 @@ public static class Analyzer {
                 result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.ProjectNotFoundCode, AnalysisDiagnosticSeverity.Warning,
                     $"The solution lists `{Path.GetRelativePath(root, missing).Replace(Path.DirectorySeparatorChar, '/')}`, which does not exist; its shapes are missing.", null, null));
         }
+        SolutionDirectoryReferences.Bind(result, options);
         result.HasConfiguredLayers = options.LayerOverrides.Count > 0;
         foreach (var project in result.Projects) {
             project.Layer = options.LayerOverrides.TryGetValue(project.Name, out var layerOverride) ? layerOverride
@@ -211,6 +212,7 @@ public static class Analyzer {
             foreach (var e in opts.Exclude) sb.Append("\u001eE:").Append(e);
             if (opts.ProjectScope is { } scope)
                 foreach (var p in scope.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eP:").Append(p);
+            if (opts.SelectedSolutionDirectory is { } directory) sb.Append("\u001eD:").Append(directory);
             if (opts.WorkspaceSolutions is { } solutions)
                 foreach (var s in solutions.OrderBy(x => x, StringComparer.Ordinal)) sb.Append("\u001eW:").Append(s);
             foreach (var kv in opts.LayerOverrides.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
@@ -414,6 +416,7 @@ public static class Analyzer {
                     IsLegacyFormat = p.IsLegacyFormat, EnableDefaultCompileItems = p.EnableDefaultCompileItems, AssemblyName = p.AssemblyName, PackageId = p.PackageId };
                 pc.ProtobufItems.AddRange(p.ProtobufItems); pc.DefineConstants.AddRange(p.DefineConstants);
                 pc.CompileIncludes.AddRange(p.CompileIncludes); pc.CompileRemoves.AddRange(p.CompileRemoves);
+                pc.SolutionReferencePaths = p.SolutionReferencePaths;
                 pc.ReferenceIncludes.AddRange(p.ReferenceIncludes); pc.ReferenceNames.AddRange(p.ReferenceNames);
                 pc.PackageReferences.AddRange(p.PackageReferences); pc.ProjectUsings.AddRange(p.ProjectUsings);
                 pc.TargetFrameworks.AddRange(p.TargetFrameworks); pc.ConditionalReferences.AddRange(p.ConditionalReferences);

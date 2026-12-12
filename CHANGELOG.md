@@ -106,6 +106,9 @@ All notable changes to CqrsLens are documented here.
 
 ### Fixed
 
+- Text and Roslyn now resolve literal `$(SolutionDir)` project references when the declaring solution directory is
+  unambiguous. Unresolved references produce a warning rather than disappearing silently.
+
 - Publishes through a static factory (`Publish(ContractSignedEvent.Create(id))`) are detected, and a publish call inside a
   method body is no longer mistaken for a method header.
 - A generic envelope publish (`new EventEnvelope<CartFinalized>(...)`) no longer links to every envelope handler by the

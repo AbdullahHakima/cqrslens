@@ -294,6 +294,7 @@ public static class CliRunner {
 
         /// <summary>The solution files passed together (<c>cqrslens A.sln B.slnx</c>); null for a single path.</summary>
         public IReadOnlyList<string>? WorkspaceSolutions { get; init; }
+        internal string? SelectedSolutionDirectory { get; init; }
 
         /// <summary>Cancels the scan; set by <c>--serve</c>, none for a one-shot run.</summary>
         public CancellationToken CancellationToken { get; init; }
@@ -301,6 +302,7 @@ public static class CliRunner {
         /// <summary>Unsaved editor buffers (<c>--overlays</c> or a <c>--serve</c> run's <c>overlays</c>).</summary>
         public IReadOnlyDictionary<string, string> SourceOverlays { get; init; } = SourceOverlayFile.Empty;
         public AnalysisOptions CreateAnalysisOptions(Action<ScanProgress>? progress = null) => new() {
+            SelectedSolutionDirectory = SelectedSolutionDirectory,
             ProjectScope = ProjectScope, WorkspaceSolutions = WorkspaceSolutions, CancellationToken = CancellationToken, SourceOverlays = SourceOverlays,
             Markers = Markers, HandlerMarkers = HandlerMarkers, GeneratedAt = GeneratedAt, Watermark = Watermark,
             Progress = progress, Include = Settings.Include, Exclude = Settings.Exclude, LayerOverrides = Settings.LayerOverrides,

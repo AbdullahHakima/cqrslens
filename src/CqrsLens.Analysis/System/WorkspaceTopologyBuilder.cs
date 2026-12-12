@@ -283,9 +283,7 @@ internal static class WorkspaceTopologyBuilder {
         while (queue.Count > 0) {
             var p = queue.Dequeue();
             foreach (var include in p.ReferenceIncludes) {
-                string full;
-                try { full = Path.GetFullPath(Path.Combine(p.DirectoryPath, include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar))); }
-                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+                if (MsBuildProjectLoader.ResolveProjectReference(p, include) is not { } full) continue;
                 if (PathComparer.Ordinal.Equals(full, targetPath)) return true;
                 if (byPath.TryGetValue(full, out var next) && seen.Add(next)) queue.Enqueue(next);
             }

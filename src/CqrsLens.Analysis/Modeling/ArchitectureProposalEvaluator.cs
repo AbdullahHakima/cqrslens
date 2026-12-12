@@ -205,7 +205,7 @@ public static class ArchitectureProposalEvaluator {
             foreach (var p in scannedProjects) {
                 if (p.ReferenceIncludes.Count > 0)
                     foreach (var inc in p.ReferenceIncludes)
-                        if (MsBuildProjectLoader.ResolvePath(p.DirectoryPath, inc) is { } path && byPath.TryGetValue(path, out var target)) Add(p, target);
+                        if (MsBuildProjectLoader.ResolveProjectReference(p, inc) is { } path && byPath.TryGetValue(path, out var target)) Add(p, target);
                         else _unresolved.TryAdd(p, inc);
                 else
                     foreach (var name in p.ReferenceNames)
