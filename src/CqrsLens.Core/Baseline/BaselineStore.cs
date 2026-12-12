@@ -64,7 +64,7 @@ public static class BaselineStore {
         try {
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            File.WriteAllText(path, JsonSerializer.Serialize(document, WriteOptions) + "\n");
+            File.WriteAllText(path, JsonSerializer.Serialize(document, WriteOptions).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException) {
             throw new BaselineException($"could not write baseline '{path}': {ex.Message}");
         }

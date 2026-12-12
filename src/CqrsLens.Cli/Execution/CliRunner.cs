@@ -270,12 +270,12 @@ public static class CliRunner {
     internal static class ReportOutputPathsResolver {
         public static ReportOutputPaths Resolve(CliOptions options, ReportFormat format) {
             var output = options.Output ?? Path.Combine(Directory.GetCurrentDirectory(), ReportFormatResolver.DefaultFileName(format));
-            var fullReport = ResolveFullPath(output, "output");
+            var fullReport = options.StreamsSlice ? string.Empty : ResolveFullPath(output, "output");
             var fullSarif = ResolveOptional(options.SarifPath, "SARIF");
             var fullSummary = ResolveOptional(options.SummaryPath, "summary");
             var fullDiff = ResolveOptional(options.DiffOutputPath, "diff output");
             var fullWriteBaseline = ResolveOptional(options.WriteBaselinePath, "write-baseline");
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var comparison = PathComparer.Comparison;
             if (fullSarif is not null && string.Equals(fullSarif, fullReport, comparison))
                 throw new CliFailureException("--sarif and the report output must be different files.", ExitCodes.Usage);
             if (fullSummary is not null && (string.Equals(fullSummary, fullReport, comparison) || string.Equals(fullSummary, fullSarif, comparison))) {
@@ -313,7 +313,7 @@ public static class CliRunner {
     internal static class ReportWriter {
         public static void Write(AnalysisResult result, CliOptions options, PreparedScan scan,
             ReportOutputPaths outputs, ReportFormat format, ArchitectureDiff? diff) {
-            OutputFileWriter.Write(outputs.Report, Render(result, options, format, scan.RenderMode, scan.CqrsMapSplit));
+            if (!options.StreamsSlice) OutputFileWriter.Write(outputs.Report, Render(result, options, format, scan.RenderMode, scan.CqrsMapSplit));
             if (outputs.Sarif is not null) OutputFileWriter.Write(outputs.Sarif, SarifReportGenerator.Generate(result, scan.CiRoot));
             if (outputs.Summary is not null) OutputFileWriter.Write(outputs.Summary, SummaryGenerator.Generate(result, scan.CiRoot, diff));
         }
@@ -345,17 +345,11 @@ public static class CliRunner {
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
             };
             if (options.Profile) ProfileWriter.Write(result, stderr);
-            if (console.StreamsSlice) {
-                stdout.Write(AgentReportGenerator.Generate(result, options.SliceFilter));
-                if (options.ExportSvgDirectory is not null)
-                    SvgExporter.Export(result, options.ExportSvgDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
-                if (options.ExportMermaidDirectory is not null)
-                    MermaidExporter.Export(result, options.ExportMermaidDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
-                return ExitCodes.Success;
-            }
             console.ClearProgress();
             var format = ReportFormatResolver.Resolve(options);
             var outputs = ReportOutputPathsResolver.Resolve(options, format);
+            InputProtection.Validate(options, scan.Settings.ConfigPath,
+                [outputs.Report, outputs.Sarif, outputs.Summary, outputs.Diff, options.WriteBaselinePath]);
             BaselineProcessor.Apply(options, result);
             var diff = DiffProcessor.Run(options.DiffPath, outputs.Diff, scan.AnalysisMode, analysisOptions, result, scan.CiRoot, options.AnalysisModeSpecified,
                 options.BaselinePath);
@@ -365,8 +359,11 @@ public static class CliRunner {
             if (options.ExportMermaidDirectory is not null)
                 MermaidExporter.Export(result, options.ExportMermaidDirectory, scan.CqrsMapSplit, options.FocusService, options.ExcludeTests);
             if (options.GitHubAnnotations) GitHubAnnotations.Write(result, stdout, scan.CiRoot);
-            console.WriteSummaryCard(result, outputs.Report);
-            ScanReporter.Write(result, options, outputs, diff, stdout, stderr);
+            if (console.StreamsSlice) stdout.Write(AgentReportGenerator.Generate(result, options.SliceFilter));
+            else {
+                console.WriteSummaryCard(result, outputs.Report);
+                ScanReporter.Write(result, options, outputs, diff, stdout, stderr);
+            }
             return ScanReporter.StrictExitCode(result, options, stderr);
         }
     }
@@ -379,7 +376,7 @@ public static class CliRunner {
         public ScanConsole(CliOptions options, TextWriter stdout) {
             _options = options;
             _stdout = stdout;
-            StreamsSlice = options.SliceFilter is not null && options.Output is null && options.Format is null;
+            StreamsSlice = options.StreamsSlice;
             _useColor = ConsoleArtwork.ShouldUseColor(stdout, options.Color);
             _ascii = options.Ascii;
             _showBanner = !StreamsSlice && ConsoleArtwork.ShouldShowBanner(stdout, options.Banner, options.GitHubAnnotations);
@@ -395,7 +392,7 @@ public static class CliRunner {
                 }
                 return;
             }
-            if (!string.IsNullOrWhiteSpace(watermark) && _options.WatermarkSpecified && _options.Banner != false && !_options.GitHubAnnotations) {
+            if (!StreamsSlice && !string.IsNullOrWhiteSpace(watermark) && _options.WatermarkSpecified && _options.Banner != false && !_options.GitHubAnnotations) {
                 _stdout.WriteLine(ConsoleArtwork.RenderWatermarkStamp(watermark, _useColor, _ascii));
                 _stdout.WriteLine();
             }
@@ -543,6 +540,8 @@ public static class CliRunner {
             var designFiles = ModelingOutputWriter.DiscoverSliceDesignFiles(fullDesignDir, rootBase);
             if (designFiles.Count == 0)
                 throw new CliFailureException($"no '*.slice.json' files found under '{designDirectory}'.", ExitCodes.Usage);
+            if (options.Output is not null)
+                InputProtection.Validate(options, scan.Settings.ConfigPath, [options.Output], designFiles.Select(f => f.FullPath));
             var designs = designFiles.Select(entry => (entry.DisplayPath, Design: ModelingOutputWriter.ReadSliceDesign(entry.FullPath))).ToList();
             var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());
             var evaluations = new List<(string File, SliceDesignEvaluation Evaluation)>(designs.Count);
@@ -683,6 +682,8 @@ public static class CliRunner {
             var designFiles = ModelingOutputWriter.DiscoverSliceDesignFiles(fullDesignDir, rootBase);
             if (designFiles.Count == 0)
                 throw new CliFailureException($"no '*.slice.json' files found under '{designDirectory}'.", ExitCodes.Usage);
+            if (options.Output is not null)
+                InputProtection.Validate(options, scan.Settings.ConfigPath, [options.Output], designFiles.Select(f => f.FullPath));
             var designs = designFiles.Select(entry => (entry.DisplayPath, Design: ModelingOutputWriter.ReadSliceDesign(entry.FullPath))).ToList();
             var runtimeResults = ReadTestResults(options.TestResultsPath);
             var current = Analyzer.Analyze(scan.RootPath, scan.AnalysisMode, scan.CreateAnalysisOptions());

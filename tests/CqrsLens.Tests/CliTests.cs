@@ -412,6 +412,75 @@ public class CliTests : IDisposable
     }
 
     [Fact]
+    public void StreamedSliceHonorsStrictBaselineAndSideFiles()
+    {
+        WriteProject();
+        WriteFile("Ping.cs", "namespace App; public sealed record PingQuery : IRequest<int>;");
+        var baseline = Path.Combine(_root, "baseline.json");
+        var summary = Path.Combine(_root, "summary.md");
+        var sarif = Path.Combine(_root, "checks.sarif");
+        var stream = Run([_root, "--slice", "PingQuery", "--strict", "--summary", summary, "--sarif", sarif]);
+        Assert.Equal(ExitCodes.StrictFailure, stream.Code);
+        Assert.Contains("PingQuery", stream.Stdout);
+        Assert.DoesNotContain("Report written to", stream.Stdout);
+        Assert.Contains("MissingHandler", File.ReadAllText(sarif));
+        Assert.NotEmpty(File.ReadAllText(summary));
+        Assert.Equal(4, Run([_root, "--slice", "PingQuery", "--strict", "-o", Path.Combine(_root, "slice.md")]).Code);
+        Assert.Equal(0, Run([_root, "--slice", "PingQuery", "--write-baseline", baseline]).Code);
+        Assert.Equal(0, Run([_root, "--slice", "PingQuery", "--strict", "--baseline", baseline]).Code);
+        Assert.Equal(1, Run([_root, "--slice", "PingQuery", "--github-annotations"]).Code);
+    }
+
+    [Theory]
+    [InlineData("-o", "--strict")]
+    [InlineData("--slice", "--strict")]
+    [InlineData("--baseline", "-o")]
+    public void MissingValueCannotConsumeSwitch(string flag, string next)
+    {
+        var command = CliParser.Parse([_root, flag, next]);
+        Assert.Equal(CliCommandKind.Error, command.Kind);
+        Assert.Contains(flag, command.Error);
+        Assert.Equal("./--strict", CliParser.Parse([_root, "-o", "./--strict"]).Options!.Output);
+    }
+
+    [Theory]
+    [InlineData("--baseline", "-o")]
+    [InlineData("--baseline", "--summary")]
+    [InlineData("--diff", "--write-baseline")]
+    [InlineData("--config", "--sarif")]
+    public void RejectsInputOutputAliasesBeforeAnyWrites(string input, string output)
+    {
+        WriteValidFixture();
+        var path = Path.Combine(_root, "input.json");
+        var report = Path.Combine(_root, "report.md");
+        var content = input == "--baseline" ? """{"schemaVersion":1,"findings":[]}""" : "{}";
+        File.WriteAllText(path, content);
+        var run = Run([_root, "-o", report, input, path, output, Path.Combine(_root, ".", "input.json")]);
+        Assert.Equal(ExitCodes.Usage, run.Code);
+        Assert.Contains("overwrite input", run.Stderr);
+        Assert.Equal(content, File.ReadAllText(path));
+        Assert.False(File.Exists(report));
+    }
+
+    [Theory]
+    [InlineData("--slice-design", false)]
+    [InlineData("--slice-design", true)]
+    [InlineData("--tdd-check", false)]
+    [InlineData("--tdd-check", true)]
+    public void ModelingCannotOverwriteContract(string option, bool batch)
+    {
+        WriteValidFixture();
+        var path = Path.Combine(_root, "ping.slice.json");
+        using var draft = JsonDocument.Parse(Run([_root, "--draft-slice", "PingQuery"]).Stdout);
+        var original = draft.RootElement.GetProperty("design").GetRawText();
+        File.WriteAllText(path, original);
+        var run = Run([_root, option, batch ? _root : path, "-o", path]);
+        Assert.Equal(ExitCodes.Usage, run.Code);
+        Assert.Contains("overwrite input", run.Stderr);
+        Assert.Equal(original, File.ReadAllText(path));
+    }
+
+    [Fact]
     public void StrictFailure_ReturnsStrictExitCode()
     {
         WriteProject();

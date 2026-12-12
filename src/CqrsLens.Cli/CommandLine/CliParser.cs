@@ -184,6 +184,8 @@ public static class CliParser {
         if (options.Path is null) throw new CliParseException("error: pass a folder to scan.", showUsage: true);
         if (options.Format is not null && !SupportedFormats.Contains(options.Format))
             throw new CliParseException($"error: unknown format '{options.Format}' - use md, html, json or agent.");
+        if (options.StreamsSlice && options.GitHubAnnotations)
+            throw new CliParseException("error: --github-annotations requires -o when streaming a slice.");
         if (options.BaselinePath is not null && options.WriteBaselinePath is not null)
             throw new CliParseException("error: use either --baseline or --write-baseline, not both.");
         if (options.DiffOutputPath is not null && options.DiffPath is null) throw new CliParseException("error: --diff-output requires --diff <path-or-json>.");
@@ -224,7 +226,8 @@ public static class CliParser {
         public bool MoveNext() => ++_index < _args.Length;
         public string Current => _args[_index];
         public string ReadValue(string option, string expected) {
-            if (_index + 1 >= _args.Length)
+            if (_index + 1 >= _args.Length || _args[_index + 1].StartsWith("--", StringComparison.Ordinal)
+                || _args[_index + 1] is "-o" or "-h")
                 throw new CliParseException($"error: {option} needs {expected}");
             return _args[++_index];
         }

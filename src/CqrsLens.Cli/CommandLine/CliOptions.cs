@@ -3,6 +3,7 @@ namespace CqrsLens;
 /// <summary>Raw command-line values before configuration and defaults are merged.</summary>
 public sealed class CliOptions {
     public string? Path { get; set; } public string? Output { get; set; }
+    internal bool StreamsSlice => SliceFilter is not null && Output is null && Format is null;
     public string? Format { get; set; } public string? SliceFilter { get; set; }
     public string? ProposalPath { get; set; } public string? SliceDesignPath { get; set; }
     public string? DraftSliceRequest { get; set; } public string? ImpactTarget { get; set; }
