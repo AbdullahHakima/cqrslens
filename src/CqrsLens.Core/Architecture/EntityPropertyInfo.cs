@@ -21,6 +21,9 @@ public sealed class EntityPropertyInfo {
     public bool IsRequired { get; set; }
     public SourceLocation? Location { get; init; }
 
+    /// <summary><see langword="null"/> for a CLR property; <c>"field"</c> for a field mapped by name (<c>Property("_alias")</c>); <c>"shadow"</c> for a shadow property (<c>Property&lt;int&gt;("BuyerId")</c> with no member).</summary>
+    public string? MappedFrom { get; init; }
+
     /// <summary>Raw data-annotation payloads used during model construction.</summary>
     internal List<string> Attributes { get; } = new();
 }

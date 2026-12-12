@@ -204,7 +204,7 @@ internal static class FrozenQuestionSet
             "GetCustomersListQuery", "dispatched by", "CustomersController",
             ClaimVerdict.Supported, "dispatch site",
             "A resolved dispatch call site targets GetCustomersListQuery from CustomersController " +
-            "(CustomersController.cs:19). Northwind has 16 resolved and 4 unresolved dispatch sites."),
+            "(CustomersController.cs:19)."),
 
         // ---- coverage: out-of-vocabulary -> not determinable -------------------------------
         new FrozenClaim(
@@ -221,13 +221,15 @@ internal static class FrozenQuestionSet
             "CreateProductCommandHandler.cs:13 injects INorthwindDbContext. Persistence/DependencyInjection.cs:15 " +
             "maps that interface to NorthwindDbContext."),
 
-        // ---- coverage: unresolved dispatch -> not determinable -----------------------------
+        // Keep the historical case IDs. Member-scoped lookup resolves typed parameters even
+        // when another action also calls its parameter "command". Phase4FlowTests covers
+        // genuinely runtime-typed sends, for which the verdict must remain not determinable.
         new FrozenClaim(
             "NW-12-unresolved-dispatch", FrozenCorpus.Northwind,
             "CreateCustomerCommand", "dispatched by", "CustomersController",
-            ClaimVerdict.NotDeterminable, "unresolved dispatch",
-            "No resolved dispatch call site targets CreateCustomerCommand from CustomersController; CustomersController.cs:39 " +
-            "holds an unresolved Mediator.Send(command) (runtime-typed send). 4 unresolved dispatches in northwind."),
+            ClaimVerdict.Supported, "CustomersController.cs:39",
+            "CustomersController.cs:37 declares CreateCustomerCommand command, passed to Mediator.Send at :39. " +
+            "The UpdateCustomerCommand parameter at :47 belongs to a different action."),
 
         // ---- subject absent from a complete scan -> not supported --------------------------
         new FrozenClaim(
@@ -267,9 +269,9 @@ internal static class FrozenQuestionSet
         new FrozenClaim(
             "ES-05-unresolved-dispatch", FrozenCorpus.Eshop,
             "CreateOrderDraftCommand", "dispatched by", "OrdersApi",
-            ClaimVerdict.NotDeterminable, "unresolved dispatch",
-            "No resolved dispatch call site targets CreateOrderDraftCommand; OrdersApi.cs:107 holds an unresolved " +
-            "Mediator.Send(command) (runtime-typed send)."),
+            ClaimVerdict.Supported, "OrdersApi.cs:107",
+            "OrdersApi.cs:98 declares CreateOrderDraftCommand command in CreateOrderDraftAsync. " +
+            "The same parameter is passed to services.Mediator.Send at :107."),
 
         new FrozenClaim(
             "ES-06-supported-handled-notification", FrozenCorpus.Eshop,

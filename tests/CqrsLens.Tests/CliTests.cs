@@ -258,12 +258,12 @@ public class CliTests : IDisposable
     }
 
     [Fact]
-    public void MultiplePaths_AreRejected()
+    public void MultiplePaths_AreRejected_UnlessAllAreSolutions()
     {
         var result = Run(new[] { "one", "two" });
 
         Assert.Equal(ExitCodes.Usage, result.Code);
-        Assert.Contains("exactly one path", result.Stderr);
+        Assert.Contains("pass exactly one folder or project to scan", result.Stderr);
     }
 
     [Fact]

@@ -31,35 +31,28 @@ internal static class ProjectLayerChecks {
     }
     private static void ReportCircularDependencies(AnalysisResult result, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName, List<CheckFinding> findings)
     {
-        var uniqueProjects = projectsByName.Where(kv => kv.Value.Count == 1).ToDictionary(kv => kv.Key, kv => kv.Value[0], StringComparer.OrdinalIgnoreCase);
-        if (uniqueProjects.Count == 0) return;
-        var vertices = uniqueProjects.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ThenBy(k => k, StringComparer.Ordinal).ToArray();
-        var adjacency = new Dictionary<string, List<string>>(vertices.Length, StringComparer.OrdinalIgnoreCase);
-        var reportedCycles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var graph = new ProjectCycleGraph(result, projectsByName);
+        var vertices = graph.Projects.Keys.OrderBy(k => k, ProjectCycleGraph.Comparer).ToArray();
+        var adjacency = new Dictionary<string, List<string>>(vertices.Length, ProjectCycleGraph.Comparer);
+        var reportedCycles = new HashSet<string>(ProjectCycleGraph.Comparer);
         foreach (var v in vertices) {
-            var project = uniqueProjects[v];
-            List<string> neighbors = new();
-            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-            foreach (var dep in project.ReferenceNames.OrderBy(r => r, StringComparer.OrdinalIgnoreCase)) {
-                if (!uniqueProjects.TryGetValue(dep, out var target)) continue;
-                if (string.Equals(target.Name, project.Name, StringComparison.OrdinalIgnoreCase)) { EmitProjectCycle([project.Name], result, uniqueProjects, reportedCycles, findings); continue; }
-                if (seen.Add(target.Name)) neighbors.Add(target.Name);
-            }
-            adjacency[v] = neighbors;
+            var neighbors = graph.Targets(graph.Projects[v]);
+            if (neighbors.Remove(v)) EmitProjectCycle([v], result, graph.Projects, reportedCycles, findings);
+            adjacency[v] = neighbors.OrderBy(n => n, ProjectCycleGraph.Comparer).ToList();
         }
-        foreach (var scc in FindStronglyConnectedComponents(vertices, adjacency, StringComparer.OrdinalIgnoreCase)) {
+        foreach (var scc in FindStronglyConnectedComponents(vertices, adjacency, ProjectCycleGraph.Comparer)) {
             if (scc.Count < 2) continue;
-            scc.Sort(StringComparer.OrdinalIgnoreCase);
-            EnumerateElementaryCycles(scc, adjacency, StringComparer.OrdinalIgnoreCase, MaxCyclesPerScc, MaxCycleLength,
-                ring => EmitProjectCycle(ring, result, uniqueProjects, reportedCycles, findings));
+            scc.Sort(ProjectCycleGraph.Comparer);
+            EnumerateElementaryCycles(scc, adjacency, ProjectCycleGraph.Comparer, MaxCyclesPerScc, MaxCycleLength,
+                ring => EmitProjectCycle(ring, result, graph.Projects, reportedCycles, findings));
         }
     }
-    private static void EmitProjectCycle(IReadOnlyList<string> ring, AnalysisResult result, IReadOnlyDictionary<string, ProjectInfo> uniqueProjects,
+    private static void EmitProjectCycle(IReadOnlyList<string> ring, AnalysisResult result, IReadOnlyDictionary<string, ProjectInfo> projects,
         HashSet<string> reportedCycles, List<CheckFinding> findings) {
         if (ring.Count == 0) return;
-        var (canonical, cycleKey) = CanonicalizeCycle(ring, StringComparer.OrdinalIgnoreCase);
+        var (canonical, cycleKey) = CanonicalizeCycle(ring, ProjectCycleGraph.Comparer);
         if (!reportedCycles.Add(cycleKey)) return;
-        var owner = uniqueProjects[canonical[0]];
+        var owner = projects[canonical[0]];
         findings.Add(new CheckFinding(CheckSeverity.Error, ArchitectureChecker.CircularProjectDependencyCode,
             $"Circular project dependency detected: {cycleKey}.", Target: cycleKey,
             Location: SourceLocation.FromLine(owner.FilePath, result.RootPath, 1, 1), ProjectName: owner.Name));

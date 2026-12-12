@@ -34,17 +34,11 @@ internal static class McpToolInvoker {
             return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
         }
         var workspaceRoot = defaultOptions.Path ?? Directory.GetCurrentDirectory();
-        string targetPath;
-        if (!string.IsNullOrWhiteSpace(arguments.Path)) {
-            if (!McpPathGuard.TryValidateDirectory(arguments.Path, workspaceRoot, defaultOptions.AllowedRoots,
-                    defaultOptions.AllowExternalPaths, out targetPath, out var pathError)) {
-                return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
-            }
-        } else {
-            targetPath = workspaceRoot;
-            if (!Directory.Exists(targetPath))
-                return McpResponses.BuildToolResult(idNode, $"error: path not found: {targetPath}", isError: true);
+        if (!McpPathGuard.TryValidateScanTarget(arguments.Path, workspaceRoot, defaultOptions.AllowedRoots,
+                defaultOptions.AllowExternalPaths, out var scanTarget, out var pathError)) {
+            return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
         }
+        var targetPath = scanTarget.Root;
         string? validatedBasePath = null;
         if (toolName == "diff_architecture") {
             if (!McpPathGuard.TryValidatePath(arguments.Base!, workspaceRoot, defaultOptions.AllowedRoots,
@@ -71,17 +65,23 @@ internal static class McpToolInvoker {
         }
         AnalysisResult result;
         try {
-            result = McpScanProvider.GetOrRun(targetPath, arguments.Analysis, defaultOptions,
+            result = McpScanProvider.GetOrRun(scanTarget, arguments.Analysis, defaultOptions,
                 cache, refresh: toolName is McpModelingTools.VerifySliceDesign or McpModelingTools.VerifyTddCycle);
         } catch (Exception ex) {
             return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
         }
+        if (toolName == "diff_architecture" && scanTarget.ProjectScope is not null && Directory.Exists(validatedBasePath))
+            // A scoped head against an unscoped base folder would report every out-of-scope project as removed.
+            return McpResponses.BuildToolResult(idNode, "error: diff_architecture compares folders; pass a folder path (or a JSON snapshot as base) instead of a solution or project file.", isError: true);
         if (toolName == "diff_architecture") return RunDiffTool(idNode, arguments, validatedBasePath!, targetPath, result, defaultOptions);
         if (modelingTool is not null) return modelingTool(result);
         return toolName switch {
             "get_architecture_dna" => McpResponses.BuildToolResult(idNode,
                 AgentReportGenerator.GenerateDnaAndIndex(result, arguments.IncludeIndex), isError: false),
-            "trace_slice" => TraceSlice(idNode, result, arguments), "trace_entity_impact" => McpResponses.BuildToolResult(
+            "trace_slice" => TraceSlice(idNode, result, arguments), "get_data_model" => DataModel(idNode, result, arguments),
+            "get_workspace_topology" => IsJsonFormat(arguments.Format)
+                ? McpResponses.BuildStructuredToolResult(idNode, JsonNode.Parse(JsonReportGenerator.GenerateWorkspace(result))!.AsObject())
+                : McpResponses.BuildToolResult(idNode, WorkspaceTopologyRenderer.GenerateMarkdown(result), isError: false), "trace_entity_impact" => McpResponses.BuildToolResult(
                 idNode, AgentReportGenerator.GenerateEntityImpact(result, arguments.Entity!,
                     string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase), arguments.Limit),
                 isError: false), "check_architecture" => McpResponses.BuildToolResult(idNode, IsGrouped(arguments.GroupBy)
@@ -95,6 +95,12 @@ internal static class McpToolInvoker {
                 AgentReportGenerator.VerifyClaim(result, arguments.Subject, arguments.Relation, arguments.ClaimObject), isError: false),
             _ => McpResponses.BuildError(idNode, -32602, $"Unknown tool: {toolName}"),
         };
+    }
+    private static string DataModel(JsonNode? idNode, AnalysisResult result, McpToolArguments arguments) {
+        var contains = string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase);
+        return IsJsonFormat(arguments.Format)
+            ? McpResponses.BuildStructuredToolResult(idNode, AgentDataModelGenerator.GenerateJson(result, arguments.DbContext, arguments.Entity, contains, arguments.Limit))
+            : McpResponses.BuildToolResult(idNode, AgentDataModelGenerator.GenerateText(result, arguments.DbContext, arguments.Entity, contains, arguments.Limit), isError: false);
     }
     private static string TraceSlice(JsonNode? idNode, AnalysisResult result, McpToolArguments arguments) {
         if (IsJsonFormat(arguments.Format)) {
@@ -112,14 +118,14 @@ internal static class McpToolInvoker {
     private static string RunDiffTool(JsonNode? idNode, McpToolArguments arguments, string validatedBasePath,
         string headPath, AnalysisResult head, CliOptions defaultOptions) {
         var baseDisplay = arguments.Base!;
-        JsonReportDocument baseline;
+        ArchitectureDiff diff;
         try {
             var (mode, options) = McpScanProvider.ResolveScanInputs(Path.GetFullPath(headPath), arguments.Analysis, defaultOptions);
-            baseline = ArchitectureDiffer.LoadSnapshot(validatedBasePath, mode, options);
+            var baseline = ArchitectureDiffer.LoadSnapshot(validatedBasePath, mode, options);
+            diff = ArchitectureDiffer.Compare(baseline, JsonReportGenerator.CreateDocument(head));
         } catch (Exception ex) when (ex is DiffException or IOException or UnauthorizedAccessException or InvalidDataException) {
             return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
         }
-        var diff = ArchitectureDiffer.Compare(baseline, JsonReportGenerator.CreateDocument(head));
         var text = McpDiffAnswerGenerator.Generate(diff, baseDisplay, headPath, Directory.Exists(validatedBasePath), arguments.Limit);
         return McpResponses.BuildToolResult(idNode, text, isError: false);
     }
@@ -136,13 +142,13 @@ internal static class McpToolInvoker {
             !string.Equals(arguments.Analysis, "roslyn", StringComparison.OrdinalIgnoreCase)) { return "error: 'analysis' must be 'text' or 'roslyn'."; }
         var maxLimit = toolName switch {
             "check_architecture" => AgentReportGenerator.MaxCheckLimit, "diff_architecture" => AgentReportGenerator.MaxDiffLimit,
-            "trace_entity_impact" => 50, "trace_request_impact" => 50, _ => 25,
+            "trace_entity_impact" => 50, "trace_request_impact" => 50, "get_data_model" => AgentDataModelGenerator.MaxContextLimit, _ => 25,
         };
         if (arguments.RequestedLimit is { } limit && (limit < 1 || limit > maxLimit))
             return $"error: 'limit' must be between 1 and {maxLimit} (omit it for the default).";
         if (!string.IsNullOrWhiteSpace(arguments.Match) && !string.Equals(arguments.Match, "exact", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(arguments.Match, "contains", StringComparison.OrdinalIgnoreCase)) { return "error: 'match' must be 'exact' or 'contains'."; }
-        if (toolName == "trace_slice" && !string.IsNullOrWhiteSpace(arguments.Format) &&
+        if (toolName is "trace_slice" or "get_data_model" or "get_workspace_topology" && !string.IsNullOrWhiteSpace(arguments.Format) &&
             !string.Equals(arguments.Format, "text", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(arguments.Format, "json", StringComparison.OrdinalIgnoreCase)) { return "error: 'format' must be 'text' or 'json'."; }
         if (toolName == "check_architecture" && arguments.Rules is { Count: > 0 }) {
@@ -331,20 +337,13 @@ internal static class McpToolInvoker {
     internal static class McpSystemOverviewTool {
         public static string Execute(JsonNode? idNode, McpToolArguments arguments, CliOptions defaultOptions, McpScanCache cache) {
             var workspaceRoot = defaultOptions.Path ?? Directory.GetCurrentDirectory();
-            string targetPath;
-            if (!string.IsNullOrWhiteSpace(arguments.Path) || (arguments.Path is not null && arguments.Path.Any(char.IsControl))) {
-                if (!McpPathGuard.TryValidateDirectory(arguments.Path!, workspaceRoot, defaultOptions.AllowedRoots,
-                        defaultOptions.AllowExternalPaths, out targetPath, out var pathError)) {
-                    return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
-                }
-            } else {
-                targetPath = workspaceRoot;
-                if (!Directory.Exists(targetPath))
-                    return McpResponses.BuildToolResult(idNode, $"error: path not found: {targetPath}", isError: true);
+            if (!McpPathGuard.TryValidateScanTarget(arguments.Path, workspaceRoot, defaultOptions.AllowedRoots,
+                    defaultOptions.AllowExternalPaths, out var scanTarget, out var pathError)) {
+                return McpResponses.BuildToolResult(idNode, $"error: {pathError}", isError: true);
             }
             AnalysisResult result;
             try {
-                result = McpScanProvider.GetOrRun(targetPath, arguments.Analysis, defaultOptions, cache);
+                result = McpScanProvider.GetOrRun(scanTarget, arguments.Analysis, defaultOptions, cache);
             } catch (Exception ex) {
                 return McpResponses.BuildToolResult(idNode, $"error: {ex.Message}", isError: true);
             }
@@ -358,7 +357,7 @@ internal static class McpToolInvoker {
         string? Entity, string? Match, bool IncludeIndex, int? RequestedLimit,
         string? Subject, string? Relation, string? ClaimObject, IReadOnlyList<string>? Rules,
         string? Severity, string? CheckTarget, string? Format, string? Request, string? GroupBy, string? Base, string? TargetKind = null, int? MaxDepth = null,
-        string? TestResultsPath = null, string? Service = null, bool IncludeTests = false) {
+        string? TestResultsPath = null, string? Service = null, bool IncludeTests = false, string? DbContext = null) {
         public int Limit => RequestedLimit.GetValueOrDefault();
         public static bool TryRead(JsonObject? raw, out McpToolArguments arguments, out string? error) {
             try {
@@ -371,7 +370,8 @@ internal static class McpToolInvoker {
                     raw?["format"]?.GetValue<string>(), raw?["request"]?.GetValue<string>(),
                     raw?["groupBy"]?.GetValue<string>(), raw?["base"]?.GetValue<string>(),
                     raw?["targetKind"]?.GetValue<string>(), raw?["maxDepth"]?.GetValue<int>(),
-                    raw?["testResultsPath"]?.GetValue<string>(), raw?["service"]?.GetValue<string>(), raw?["includeTests"]?.GetValue<bool>() ?? false);
+                    raw?["testResultsPath"]?.GetValue<string>(), raw?["service"]?.GetValue<string>(), raw?["includeTests"]?.GetValue<bool>() ?? false,
+                    raw?["dbContext"]?.GetValue<string>());
                 error = null;
                 return true;
             } catch (Exception ex) when (ex is InvalidOperationException or FormatException) {

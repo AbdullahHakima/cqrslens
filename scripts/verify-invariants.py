@@ -351,39 +351,33 @@ def verify_cycle_enumeration() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Category 5: Diff Conservation & CE-5.1 Permutation Anomaly
+# Category 5: Diff Conservation & CE-5.1 Project Identity
 # ---------------------------------------------------------------------------
 
 def verify_diff_conservation() -> None:
     """INV-5.1 & CE-5.1."""
-    def greedy_pair(base: list[tuple[str, tuple[str, ...]]], head: list[tuple[str, tuple[str, ...]]]) -> int:
-        used = [False] * len(head)
-        modified = 0
-        matched = 0
-        for name_b, refs_b in base:
-            hit = -1
-            for j, (name_h, _) in enumerate(head):
-                if not used[j] and name_h == name_b:
-                    hit = j
-                    break
-            if hit >= 0:
-                used[hit] = True
-                matched += 1
-                if head[hit][1] != refs_b:
-                    modified += 1
-        removed = len(base) - matched
-        added = len(head) - matched
-        assert len(base) - removed + added == len(head)
-        return modified + removed + added
+    # Model the explicit-path case of ProjectDiffComparer. The old name-only
+    # match paired duplicates in input order and invented reference changes.
+    def project_changes(base, head) -> int:
+        left = {path: refs for path, refs in base}
+        right = {path: refs for path, refs in head}
+        assert len(left) == len(base) and len(right) == len(head)
+        added = right.keys() - left.keys()
+        removed = left.keys() - right.keys()
+        modified = {path for path in left.keys() & right.keys() if left[path] != right[path]}
+        assert len(base) - len(removed) + len(added) == len(head)
+        return len(added) + len(removed) + len(modified)
 
-    # Conservation across all small subsets (bounded check)
-    universe = [("P1", ("X",)), ("P1", ("Y",)), ("P2", ("Z",)), ("P3", ())]
-    for a in itertools.combinations(universe, 2):
-        for b in itertools.combinations(universe, 2):
-            _ = greedy_pair(list(a), list(b))
-    # CE-5.1 permutation counterexample:
-    base_perm = [("Dup", ("X",)), ("Dup", ("Y",))]
-    assert greedy_pair(base_perm, [("Dup", ("Y",)), ("Dup", ("X",))]) > 0
+    universe = [("A/Dup.csproj", ("X",)), ("B/Dup.csproj", ("Y",)), ("P2.csproj", ("Z",)), ("P3.csproj", ())]
+    for size in range(len(universe) + 1):
+        for base in itertools.combinations(universe, size):
+            for head in itertools.permutations(base):
+                assert project_changes(base, head) == 0
+            for other_size in range(len(universe) + 1):
+                for head in itertools.combinations(universe, other_size):
+                    assert project_changes(base, head) == len(set(base) ^ set(head))
+    # Both projects are named Dup, but only B changed its reference.
+    assert project_changes(universe[:2], [("B/Dup.csproj", ("X",)), universe[0]]) == 1
 
 
 # ---------------------------------------------------------------------------

@@ -47,7 +47,11 @@ internal static class McpScanFingerprintCalculator {
             }
         }
         var uniquePaths = new HashSet<string>(PathComparer.Ordinal);
-        foreach (var file in ProjectFileDiscovery.FindMatchingFiles(fullRoot, ScannedExtensions, ScannedFileNames)) uniquePaths.Add(Path.GetFullPath(file));
+        // Compose, .proto and Dockerfile inputs feed the workspace topology, so they invalidate a cached scan too.
+        var inputs = ProjectFileDiscovery.FindFiles(fullRoot, static name => ScannedExtensions.Contains(Path.GetExtension(name).ToString()) ||
+            ScannedFileNames.Contains(name.ToString()) || ScanFiles.IsWorkspaceInput(name));
+        inputs.Sort(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in inputs) uniquePaths.Add(Path.GetFullPath(file));
         try {
             var parent = Directory.GetParent(fullRoot);
             while (parent is not null) {

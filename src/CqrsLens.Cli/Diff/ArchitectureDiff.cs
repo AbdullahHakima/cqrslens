@@ -71,6 +71,7 @@ internal sealed class ArchitectureDiff {
     }
 
     internal sealed class ModifiedProjectDiff {
+        public string? Path { get; set; }
         public string Name { get; set; } = ""; public string? OldLayer { get; set; }
         public string? NewLayer { get; set; } public List<string> AddedReferences { get; set; } = new();
         public List<string> RemovedReferences { get; set; } = new(); public List<string> AddedPackages { get; set; } = new();
@@ -90,6 +91,7 @@ internal sealed class ArchitectureDiff {
     }
 
     internal sealed class ProjectDiffSection {
+        [JsonIgnore] internal HashSet<string> QualifiedNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<JsonProject> Added { get; set; } = new(); public List<JsonProject> Removed { get; set; } = new();
         public List<ModifiedProjectDiff> Modified { get; set; } = new();
 

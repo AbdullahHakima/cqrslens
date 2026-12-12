@@ -1,0 +1,143 @@
+{
+  "since": "12 months ago",
+  "churnSource": "git",
+  "commitsRead": 231,
+  "hotspots": [
+    {
+      "request": "GetTodosQuery",
+      "fullName": "CleanArchitecture.Application.TodoLists.Queries.GetTodos.GetTodosQuery",
+      "kind": "Query",
+      "handlerLines": 35,
+      "files": [
+        "src/Application/TodoLists/Queries/GetTodos/GetTodos.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 35
+    },
+    {
+      "request": "CreateTodoItemCommand",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.CreateTodoItem.CreateTodoItemCommand",
+      "kind": "Command",
+      "handlerLines": 20,
+      "files": [
+        "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs",
+        "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItemCommandValidator.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 20
+    },
+    {
+      "request": "UpdateTodoListCommand",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.UpdateTodoList.UpdateTodoListCommand",
+      "kind": "Command",
+      "handlerLines": 20,
+      "files": [
+        "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoList.cs",
+        "src/Application/TodoLists/Commands/UpdateTodoList/UpdateTodoListCommandValidator.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 20
+    },
+    {
+      "request": "CreateTodoListCommand",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.CreateTodoList.CreateTodoListCommand",
+      "kind": "Command",
+      "handlerLines": 19,
+      "files": [
+        "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoList.cs",
+        "src/Application/TodoLists/Commands/CreateTodoList/CreateTodoListCommandValidator.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 19
+    },
+    {
+      "request": "UpdateTodoItemDetailCommand",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItemDetail.UpdateTodoItemDetailCommand",
+      "kind": "Command",
+      "handlerLines": 18,
+      "files": [
+        "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 18
+    },
+    {
+      "request": "UpdateTodoItemCommand",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.UpdateTodoItem.UpdateTodoItemCommand",
+      "kind": "Command",
+      "handlerLines": 17,
+      "files": [
+        "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItem.cs",
+        "src/Application/TodoItems/Commands/UpdateTodoItem/UpdateTodoItemCommandValidator.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 17
+    },
+    {
+      "request": "DeleteTodoItemCommand",
+      "fullName": "CleanArchitecture.Application.TodoItems.Commands.DeleteTodoItem.DeleteTodoItemCommand",
+      "kind": "Command",
+      "handlerLines": 16,
+      "files": [
+        "src/Application/TodoItems/Commands/DeleteTodoItem/DeleteTodoItem.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 16
+    },
+    {
+      "request": "CleanArchitectureUseCaseCommand",
+      "fullName": "CleanArchitecture.Application.FeatureName.Commands.CleanArchitectureUseCase.CleanArchitectureUseCaseCommand",
+      "kind": "Command",
+      "handlerLines": 1,
+      "files": [
+        "templates/ca-use-case/FeatureName/Commands/CleanArchitectureUseCase/CleanArchitectureUseCase.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 1
+    },
+    {
+      "request": "CleanArchitectureUseCaseQuery",
+      "fullName": "CleanArchitecture.Application.FeatureName.Queries.CleanArchitectureUseCase.CleanArchitectureUseCaseQuery",
+      "kind": "Query",
+      "handlerLines": 1,
+      "files": [
+        "templates/ca-use-case/FeatureName/Queries/CleanArchitectureUseCase/CleanArchitectureUseCase.cs"
+      ],
+      "commits": 1,
+      "authors": 1,
+      "score": 1
+    },
+    {
+      "request": "DeleteTodoListCommand",
+      "fullName": "CleanArchitecture.Application.TodoLists.Commands.DeleteTodoList.DeleteTodoListCommand",
+      "kind": "Command",
+      "handlerLines": 17,
+      "files": [
+        "src/Application/TodoLists/Commands/DeleteTodoList/DeleteTodoList.cs"
+      ],
+      "commits": 0,
+      "authors": 0,
+      "score": 0
+    },
+    {
+      "request": "GetWeatherForecastsQuery",
+      "fullName": "CleanArchitecture.Application.WeatherForecasts.Queries.GetWeatherForecasts.GetWeatherForecastsQuery",
+      "kind": "Query",
+      "handlerLines": 17,
+      "files": [
+        "src/Application/WeatherForecasts/Queries/GetWeatherForecasts/GetWeatherForecastsQuery.cs"
+      ],
+      "commits": 0,
+      "authors": 0,
+      "score": 0
+    }
+  ]
+}

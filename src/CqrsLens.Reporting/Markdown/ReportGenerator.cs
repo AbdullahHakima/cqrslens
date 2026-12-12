@@ -357,11 +357,11 @@ public static class ReportGenerator {
             foreach (var context in view.Contexts.Where(c => c.EntityCount > 0)) {
                 md.AppendLine($"#### {MarkdownText(context.DisplayName)} — " + $"{context.EntityCount} entities, {context.RelationshipCount} relationships");
                 md.AppendLine();
-                md.AppendLine("| Entity | Key | Mapped DbSet |");
-                md.AppendLine("| --- | --- | --- |");
+                md.AppendLine("| Entity | Key | Mapped DbSet | Mapping |");
+                md.AppendLine("| --- | --- | --- | --- |");
                 foreach (var entity in context.Entities)
                     md.AppendLine($"| {TableCell(DataModelView.EntityLabel(context, entity))} | " + $"{TableCell(DataModelView.KeyLabel(entity))} | " +
-                                  $"{TableCell(DataModelView.DbSetLabel(context, entity))} |");
+                                  $"{TableCell(DataModelView.DbSetLabel(context, entity))} | {TableCell(DataModelView.MappingLabel(context, entity))} |");
                 if (context.Relationships.Count > 0) {
                     md.AppendLine();
                     md.AppendLine("| Principal | Dependent | Navigation | FK | Kind |");
@@ -675,6 +675,8 @@ public static class ReportGenerator {
             md.AppendLine($"| Projects | {result.Projects.Count} |");
             if (result.ArchitectureStyles.Count > 0)
                 md.AppendLine($"| Architecture styles | {TableCell(string.Join(", ", result.ArchitectureStyles))} |");
+            foreach (var solution in result.SolutionStyles)
+                md.AppendLine($"| Solution `{TableCell(solution.Path)}` | {TableCell($"{solution.Projects.Count} project(s), {solution.HostCount} service(s): {string.Join(", ", solution.Styles)}")} |");
             var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
                 result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
             if (isZeroCqrsSystem) {
@@ -710,6 +712,7 @@ public static class ReportGenerator {
             var checkWarnings = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Warning);
             md.AppendLine($"| Architecture checks | {checkErrors} error(s), {checkWarnings} warning(s) |");
             md.AppendLine();
+            WorkspaceTopologyRenderer.AppendMarkdown(md, result);
         }
     }
 
@@ -743,9 +746,13 @@ public static class ReportGenerator {
             if (isZeroCqrsSystem) {
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownDirectSequenceWriter.Write(md, result, focusService, excludeTests, "Operation Sequences");
+                MarkdownComponentMetricsWriter.Write(md, result);
             } else {
                 MarkdownCqrsWriter.Write(md, result, cqrsMapSplit);
                 MarkdownValidationCoverageWriter.Write(md, result);
+                MarkdownFailurePathsWriter.Write(md, result);
+                MarkdownHandlerMetricsWriter.Write(md, result);
+                MarkdownComponentMetricsWriter.Write(md, result);
                 MarkdownDiagramWriter.WriteFlow(md, result);
                 MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                 MarkdownSequenceWriter.Write(md, result);
@@ -815,6 +822,70 @@ public static class ReportGenerator {
             var solution = view.Solution;
             md.AppendLine($"| **{TableCell(solution.Project)}** | **{solution.Requests}** | " +
                           $"**{solution.Covered}** | **{TableCell(ValidationCoverageView.CoverageText(solution))}** | " + $"**{solution.Validators}** |");
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownFailurePathsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var requests = FailurePathText.RequestsWithFailures(result).ToList();
+            if (requests.Count == 0) return;
+            md.AppendLine("## Failure Paths");
+            md.AppendLine();
+            md.AppendLine("_How each slice can fail and the HTTP status the caller sees. Statuses come from mappings found in source " +
+                          "(mapped), library defaults when no mapping exists (convention), or ASP.NET Core's 500 for an exception nothing maps (unhandled)._");
+            md.AppendLine();
+            md.AppendLine("| Slice | Failure | Raised by | HTTP | Where |");
+            md.AppendLine("| --- | --- | --- | --- | --- |");
+            foreach (var request in requests)
+                foreach (var path in request.FailurePaths)
+                    md.AppendLine($"| {TableCell(request.Name)} | `{TableCell(path.Failure)}` | {TableCell(FailurePathText.Origin(path))} | " +
+                                  $"{TableCell(FailurePathText.Status(path))} | {TableCell(path.Location?.ToString() ?? "")} |");
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownHandlerMetricsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var rows = HandlerMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            md.AppendLine("## Handler Metrics");
+            md.AppendLine();
+            var limits = HandlerMetricsView.DescribeThresholds(result.MetricThresholds);
+            md.AppendLine($"_Measured from syntax, no build. Complexity is the highest McCabe count of any member. " +
+                          (limits is null ? "No limits are configured (`metrics` in .cqrslens.json)." : $"Limits: {MarkdownText(limits)}.") +
+                          (rows.Count > HandlerMetricsView.MaxRows ? $" The {HandlerMetricsView.MaxRows} most complex of {rows.Count} handlers are shown." : "") + "_");
+            md.AppendLine();
+            md.AppendLine("| Handler | Lines | Ctor deps | Fan-out | Complexity | Over limit | Where |");
+            md.AppendLine("| --- | ---: | ---: | ---: | ---: | --- | --- |");
+            foreach (var row in rows.Take(HandlerMetricsView.MaxRows)) {
+                var m = row.Metrics;
+                md.AppendLine($"| {TableCell(row.Name)} | {m.Lines} | {m.ConstructorDependencies} | {TableCell(HandlerMetricsView.FanOut(m))} | {TableCell(HandlerMetricsView.Complexity(m))} | " +
+                              $"{(row.Breaches.Count == 0 ? "" : "⚠ " + TableCell(string.Join(", ", row.Breaches)))} | {TableCell(row.Location?.ToString() ?? "")} |");
+            }
+            md.AppendLine();
+        }
+    }
+
+    internal static class MarkdownComponentMetricsWriter {
+        internal static void Write(StringBuilder md, AnalysisResult result) {
+            var rows = ComponentMetricsView.Rows(result);
+            if (rows.Count == 0) return;
+            md.AppendLine("## Component Metrics");
+            md.AppendLine();
+            var limits = ComponentMetricsView.DescribeThresholds(result.MetricThresholds);
+            md.AppendLine($"_Services, entities and aggregate roots, endpoint classes and controllers, and DbContexts, measured like handlers. " +
+                          (limits is null ? "No limits are configured (`metrics.components` in .cqrslens.json)." : $"Limits: {MarkdownText(limits)}.") +
+                          (rows.Count > ComponentMetricsView.MaxRows ? $" The {ComponentMetricsView.MaxRows} most complex of {rows.Count} types are shown." : "") + "_");
+            md.AppendLine();
+            md.AppendLine("| Type | Kind | Lines | Ctor deps | Fan-out | Complexity | Over limit | Where |");
+            md.AppendLine("| --- | --- | ---: | ---: | ---: | ---: | --- | --- |");
+            foreach (var row in rows.Take(ComponentMetricsView.MaxRows)) {
+                var m = row.Component.Metrics;
+                md.AppendLine($"| {TableCell(row.Component.Name)} | {TableCell(row.KindLabel)} | {m.Lines} | {m.ConstructorDependencies} | " +
+                              $"{TableCell(HandlerMetricsView.FanOut(m))} | {TableCell(HandlerMetricsView.Complexity(m))} | " +
+                              $"{(row.Breaches.Count == 0 ? "" : "⚠ " + TableCell(string.Join(", ", row.Breaches)))} | {TableCell(row.Component.Location?.ToString() ?? "")} |");
+            }
             md.AppendLine();
         }
     }

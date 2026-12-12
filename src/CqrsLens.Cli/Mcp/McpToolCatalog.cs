@@ -7,7 +7,7 @@ namespace CqrsLens;
 /// <summary>Declares the MCP tool catalog and its JSON input schemas.</summary>
 internal static class McpToolCatalog {
     public static readonly HashSet<string> KnownTools = new(StringComparer.Ordinal) {
-        "get_architecture_dna", "get_system_overview", "trace_slice", "trace_entity_impact",
+        "get_architecture_dna", "get_system_overview", "trace_slice", "trace_entity_impact", "get_data_model", "get_workspace_topology",
         "check_architecture", "trace_request_impact", "verify_claim", "diff_architecture",
         McpModelingTools.EvaluateArchitectureProposal, McpModelingTools.PlanSliceTests, McpModelingTools.VerifySliceDesign, McpModelingTools.DraftSliceDesign,
         McpModelingTools.AnalyzeChangeImpact, McpModelingTools.VerifyTddCycle,
@@ -17,13 +17,13 @@ internal static class McpToolCatalog {
             Tool("get_architecture_dna",
                 "Returns a compact, token-efficient Architectural DNA summary of any .NET solution: detected architecture styles (Layered / N-Tier, MVC + Service Layer, Minimal APIs, gRPC, Event-Driven / Microservices, Blazor / Razor, Workers, Clean Architecture, Modular Monolith, plus CQRS / MediatR / Wolverine when present), layer & project topology, direct entrypoint/flow counts, EF Core DbContexts, and CQRS conventions when used. Call this first to orient yourself. Set includeIndex=true only when you need the full one-line slice index.",
                 Obj(new JsonObject {
-                    ["path"] = PathProperty("Optional solution or repository folder path. Defaults to the path configured when launching the MCP server."),
+                    ["path"] = PathProperty("Optional repository folder, .sln/.slnx/.slnf solution or .csproj project path. Defaults to the path configured when launching the MCP server."),
                     ["analysis"] = AnalysisProperty("Optional scanner backend: 'text' (default, fast) or 'roslyn'."),
                     ["includeIndex"] = BoolProp("Include the full one-line index of every slice (default false; the compact summary is usually enough)."),
                 })), Tool("get_system_overview",
                 "Returns a compact, high-signal system overview across any .NET solution: detected architecture styles, runtime service roles (Api, Worker, Ui, Orchestrator, Library), detected technologies, cross-service integration flows (integration events, Aspire wiring, HTTP/gRPC clients, shared DbContexts), all HTTP/gRPC/Blazor/Razor/worker/consumer entrypoints (both direct non-MediatR and CQRS paths), and uncovered blind spots. Optionally pass 'service' to zoom into one project/service or set includeTests=true to include test projects.",
                 Obj(new JsonObject {
-                    ["path"] = PathProperty("Optional solution or repository folder path. Defaults to the path configured when launching the MCP server."),
+                    ["path"] = PathProperty("Optional repository folder, .sln/.slnx/.slnf solution or .csproj project path. Defaults to the path configured when launching the MCP server."),
                     ["analysis"] = AnalysisProperty("Optional scanner backend: 'text' (default, fast) or 'roslyn'."),
                     ["service"] = StrProp("Optional project or service name filter to zoom into one service/project."),
                     ["includeTests"] = BoolProp("Include test projects in the overview (default false)."),
@@ -41,7 +41,21 @@ internal static class McpToolCatalog {
                     ["match"] = StrProp("Entity-name matching mode (default 'exact'). Use 'contains' only when you intentionally want substrings.", "exact", "contains"),
                     ["limit"] = LimitProperty(50, "Maximum impacted slices to return (default 25)."), ["path"] = PathProperty(),
                     ["analysis"] = AnalysisProperty(),
-                }, "entity")), Tool("check_architecture",
+                }, "entity")), Tool("get_data_model",
+                "Returns the EF Core data model per DbContext: a Mermaid erDiagram (entities with scalar properties, PK/FK markers, navigation relationships, owned/complex types and inheritance) plus how each entity maps (key, table, owned/complex, keyless, base entity) with File:Line sources. Filter by 'dbContext' and/or 'entity'; an entity filter keeps the matching entities and their direct neighbours. Set format='json' for the same entities, properties and relationships as structured data. Entities come from DbSets, Entity<T>()/ApplyConfiguration registrations and navigations; text and Roslyn analysis report the same model.",
+                Obj(new JsonObject {
+                    ["dbContext"] = StrProp("Optional DbContext name or full name (case-insensitive). Omit for every DbContext."),
+                    ["entity"] = StrProp("Optional entity name or full name; keeps matching entities plus their direct neighbours."),
+                    ["match"] = StrProp("Entity-name matching mode (default 'exact'). 'contains' matches substrings of the full name.", "exact", "contains"),
+                    ["format"] = StrProp("Output form: 'text' (default, Mermaid diagram and mapping table) or 'json' (structured entities and relationships).", "text", "json"),
+                    ["limit"] = LimitProperty(AgentDataModelGenerator.MaxContextLimit, "Maximum DbContexts to return (default 10). Remaining matches are counted, not printed."),
+                    ["path"] = PathProperty(), ["analysis"] = AnalysisProperty(),
+                })), Tool("get_workspace_topology",
+                "Returns how the solutions under 'path' form deployable units and distributed systems: each solution's role (unit, duplicate, subset of another, or aggregate of others), the units (service, orchestration, library, tests) with their host projects, and the evidence links between units (integration events with the contract package or project the consumer references, HTTP/gRPC clients, .proto client/server stubs, Aspire references, docker-compose depends_on and service URLs) with File:Line sources. A system of two or more linked service units is distributed (Microservices). Ambiguous evidence is counted under refusedLinks instead of guessed. Set format='json' for structured data. Requires a folder holding two or more solutions.",
+                Obj(new JsonObject {
+                    ["format"] = StrProp("Output form: 'text' (default, Markdown tables and a Mermaid unit graph) or 'json'.", "text", "json"),
+                    ["path"] = PathProperty(), ["analysis"] = AnalysisProperty(),
+                })), Tool("check_architecture",
                 "Runs CqrsLens static architecture rules (LayerViolation, ApplicationLayerViolation, CircularProjectDependency, CircularServiceDependency, MissingHandler, MultipleHandlers, CommandWithoutValidator, OrphanValidator, OrphanNotification, etc.) and returns all active findings with File:Line locations. Optionally filter by rule code, severity and target scope; filters compose (AND). A filtered query states the filter and the total matching count, then a page of findings. With no filter the answer is the unfiltered finding list. Set groupBy='project' to return counts first, grouped by project (module) with the per-project rule breakdown, ordered by count descending.",
                 Obj(new JsonObject {
                     ["rules"] = new JsonObject
@@ -112,7 +126,7 @@ internal static class McpToolCatalog {
         prop["description"] = description;
         return prop;
     }
-    internal static JsonObject PathProperty(string description = "Optional solution or repository folder path.") => StrProp(description);
+    internal static JsonObject PathProperty(string description = "Optional repository folder, .sln/.slnx/.slnf solution or .csproj project path.") => StrProp(description);
     internal static JsonObject AnalysisProperty(string description = "Optional scanner backend: 'text' or 'roslyn'.") => StrProp(description, "text", "roslyn");
     private static JsonObject LimitProperty(int maximum, string description)
         => new() { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = maximum, ["description"] = description };

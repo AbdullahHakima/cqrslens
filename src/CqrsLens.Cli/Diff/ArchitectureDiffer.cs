@@ -112,6 +112,8 @@ public static class ArchitectureDiffer {
                         Exclude = baseSettings.Exclude.Count > 0 ? baseSettings.Exclude : options.Exclude,
                         LayerOverrides = baseSettings.LayerOverrides.Count > 0 ? baseSettings.LayerOverrides : options.LayerOverrides,
                         RuleSeverities = baseSettings.RuleSeverities.Count > 0 ? baseSettings.RuleSeverities : options.RuleSeverities,
+                        ArchitectureRules = baseSettings.ArchitectureRules.Count > 0 ? baseSettings.ArchitectureRules : options.ArchitectureRules,
+                        MetricThresholds = baseSettings.MetricThresholds.Any ? baseSettings.MetricThresholds : options.MetricThresholds,
                     });
                 if (!string.IsNullOrWhiteSpace(baselinePath)) {
                     var baseline = BaselineStore.Read(baselinePath);
@@ -226,37 +228,6 @@ public static class ArchitectureDiffer {
             }
             return counts;
         }
-    }
-
-    internal static class ProjectDiffComparer {
-        public static ProjectDiffSection Compare(IReadOnlyList<JsonProject> baseProjects, IReadOnlyList<JsonProject> headProjects) {
-            var section = new ProjectDiffSection();
-            var baseByName = baseProjects.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            var headByName = headProjects.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            foreach (var head in headProjects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)) {
-                if (!baseByName.TryGetValue(head.Name, out var baseline)) { section.Added.Add(head); continue; }
-                var layerChanged = !string.Equals(baseline.Layer, head.Layer, StringComparison.OrdinalIgnoreCase);
-                var addedReferences = Difference(head.References, baseline.References);
-                var removedReferences = Difference(baseline.References, head.References);
-                var addedPackages = Difference(head.Packages, baseline.Packages);
-                var removedPackages = Difference(baseline.Packages, head.Packages);
-                if (!layerChanged && addedReferences.Count == 0 && removedReferences.Count == 0 && addedPackages.Count == 0 &&
-                    removedPackages.Count == 0) { continue; }
-                section.Modified.Add(new ModifiedProjectDiff {
-                    Name = head.Name, OldLayer = layerChanged ? baseline.Layer : null,
-                    NewLayer = layerChanged ? head.Layer : null, AddedReferences = addedReferences,
-                    RemovedReferences = removedReferences, AddedPackages = addedPackages, RemovedPackages = removedPackages,
-                });
-            }
-            foreach (var baseline in baseProjects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)) {
-                if (!headByName.ContainsKey(baseline.Name)) section.Removed.Add(baseline);
-            }
-            return section;
-        }
-        private static List<string> Difference(IReadOnlyList<string> left, IReadOnlyList<string> right) => left.Except(right, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     internal static class RequestDiffComparer {
@@ -592,13 +563,15 @@ public static class ArchitectureDiffer {
             markdown.AppendLine();
         }
         internal static IEnumerable<string> Lines(ProjectDiffSection projects) {
+            string Label(string name, string? path) =>
+                ReportGenerator.InlineText(path is not null && projects.QualifiedNames.Contains(name) ? path : name);
             foreach (var project in projects.Added) {
                 var references = project.References.Count > 0 ? $" → references: {string.Join(", ", project.References)}" : "";
-                yield return $"- ➕ Added project **{ReportGenerator.InlineText(project.Name)}** " +
+                yield return $"- ➕ Added project **{Label(project.Name, project.Path)}** " +
                     $"(`{ReportGenerator.InlineText(project.Layer)}`){ReportGenerator.InlineText(references)}";
             }
             foreach (var project in projects.Removed) {
-                yield return $"- ➖ Removed project **{ReportGenerator.InlineText(project.Name)}** " + $"(`{ReportGenerator.InlineText(project.Layer)}`)";
+                yield return $"- ➖ Removed project **{Label(project.Name, project.Path)}** " + $"(`{ReportGenerator.InlineText(project.Layer)}`)";
             }
             foreach (var project in projects.Modified) {
                 var parts = new List<string>();
@@ -612,7 +585,7 @@ public static class ArchitectureDiffer {
                     parts.Add($"+packages: {string.Join(", ", project.AddedPackages)}");
                 if (project.RemovedPackages.Count > 0)
                     parts.Add($"-packages: {string.Join(", ", project.RemovedPackages)}");
-                yield return $"- 🔄 Modified project **{ReportGenerator.InlineText(project.Name)}**: " + ReportGenerator.InlineText(string.Join("; ", parts));
+                yield return $"- 🔄 Modified project **{Label(project.Name, project.Path)}**: " + ReportGenerator.InlineText(string.Join("; ", parts));
             }
         }
     }

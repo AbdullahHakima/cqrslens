@@ -1,9 +1,23 @@
+using static CqrsLens.CliRunner;
+
 namespace CqrsLens;
 
-/// <summary>Validate every destination before writing even the first output of a multi-file command.</summary>
+/// <summary>Reject input and output collisions before the first file of a command is written.</summary>
 internal static class InputProtection {
-    public static void Validate(CliOptions options, string? config, IEnumerable<string?> outputs,
-        IEnumerable<string>? designs = null) {
+    public static void ValidateScan(CliOptions options, PreparedScan scan, ReportOutputPaths report,
+        IReadOnlyList<(string Name, string Source)> diagrams) {
+        // A streamed slice has no report file, but its side files are still destinations.
+        var outputs = new List<string?> { report.Report, report.Sarif, report.Summary, report.Diff, options.WriteBaselinePath };
+        foreach (var (name, _) in diagrams) {
+            if (options.ExportSvgDirectory is not null)
+                outputs.Add(Path.Combine(options.ExportSvgDirectory, name));
+            if (options.ExportMermaidDirectory is not null)
+                outputs.Add(Path.Combine(options.ExportMermaidDirectory, Path.ChangeExtension(name, ".mmd")));
+        }
+        Validate(options, scan, outputs, [options.BaselinePath, options.DiffPath]);
+    }
+
+    public static void Validate(CliOptions options, PreparedScan scan, IEnumerable<string?> outputs, IEnumerable<string?>? otherInputs = null) {
         var destinations = new HashSet<string>(PathComparer.Ordinal);
         foreach (var output in outputs) {
             if (string.IsNullOrEmpty(output)) continue;
@@ -11,9 +25,15 @@ internal static class InputProtection {
                 throw new CliFailureException($"Output paths must be different files: {output}", ExitCodes.Usage);
         }
         if (destinations.Count == 0) return;
-        string?[] inputs = [config, options.BaselinePath, options.DiffPath, options.ProposalPath,
+
+        // A solution's scan root is a directory, not the positional file the user supplied.
+        string?[] inputs = [scan.ProjectScope is null ? null : options.Path, .. options.ExtraPaths, scan.Settings.ConfigPath,
+            options.SourceOverlays is null ? options.OverlaysPath : null, options.ProposalPath,
             options.SliceDesignPath, options.TddCheckPath, options.TestResultsPath];
-        foreach (var input in inputs.Concat(designs ?? Array.Empty<string>())) {
+        foreach (var input in inputs.Concat(otherInputs ?? [])) Check(input);
+        foreach (var path in scan.SourceOverlays.Keys) Check(SourceOverlays.ResolveInputPath(scan.RootPath, path));
+
+        void Check(string? input) {
             if (input is not null && destinations.Contains(Canonical(input)))
                 throw new CliFailureException($"Output would overwrite input file: {input}", ExitCodes.Usage);
         }

@@ -25,7 +25,23 @@ public sealed class CliOptions {
     public bool HandlerMarkersSpecified { get; set; } public HashSet<string> HandlerMarkers { get; } = new(StringComparer.Ordinal);
     public string? Watermark { get; set; } public bool WatermarkSpecified { get; set; }
     public bool? Banner { get; set; } public bool? Color { get; set; }
-    public bool? Ascii { get; set; } public bool Mcp { get; set; }
+    public bool? Ascii { get; set; } public bool Mcp { get; set; } public bool Serve { get; set; }
+
+    /// <summary>Set by <c>--serve</c> for each run; never parsed from the command line. Flows into every scan's analysis options.</summary>
+    public CancellationToken CancellationToken { get; set; }
+
+    /// <summary><c>--overlays FILE</c>: a JSON object of path → unsaved buffer text that replaces the file on disk for this scan.</summary>
+    public string? OverlaysPath { get; set; }
+
+    /// <summary>Unsaved buffers sent with a <c>--serve</c> run; never parsed from the command line. Takes precedence over <see cref="OverlaysPath"/>.</summary>
+    public IReadOnlyDictionary<string, string>? SourceOverlays { get; set; }
     public List<string> AllowedRoots { get; } = new(); public bool AllowExternalPaths { get; set; }
     public bool Profile { get; set; }
+    public bool Hotspots { get; set; } public string? HotspotsSince { get; set; }
+
+    /// <summary>Solution files after the first positional path: the solutions are scanned together as one workspace.</summary>
+    public List<string> ExtraPaths { get; } = new();
+
+    /// <summary><c>--workspace</c>: print only the workspace topology (solutions, units, links, systems) as Markdown or JSON.</summary>
+    public bool Workspace { get; set; }
 }

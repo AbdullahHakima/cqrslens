@@ -11,6 +11,14 @@ internal sealed class JsonReportDocument {
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? ArchitectureStyles { get; set; }
+
+    /// <summary>Additive section: styles per solution when a folder scan holds two or more solutions. Omitted otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SolutionStyleInfo>? Solutions { get; set; }
+
+    /// <summary>Additive section (R8): failure → HTTP status mappings declared in source. Omitted when empty.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<JsonExceptionMapping>? ExceptionMappings { get; set; }
     public bool BaselineApplied { get; set; } public bool CanRunStrictChecks { get; set; }
     public JsonSummary Summary { get; set; } = new(); public List<JsonProject> Projects { get; set; } = new();
     public List<JsonRequest> Requests { get; set; } = new(); public List<JsonHandler> Handlers { get; set; } = new();
@@ -39,6 +47,14 @@ internal sealed class JsonReportDocument {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<JsonDataStore>? DataStores { get; set; }
 
+    /// <summary>Additive section (P5.2): metrics for services, entities, aggregate roots, endpoint classes, controllers and DbContexts. Emitted only when non-empty.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<JsonComponentMetrics>? ComponentMetrics { get; set; }
+
+    /// <summary>Additive section: cross-solution topology (units, links, systems). Emitted only when the scan covers two or more solutions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonWorkspace? Workspace { get; set; }
+
     internal sealed class JsonDataStore {
         public string Name { get; set; } = ""; public string Kind { get; set; } = "";
         public string Technology { get; set; } = ""; public string? Provider { get; set; }
@@ -62,6 +78,7 @@ internal sealed class JsonReportDocument {
         public string Name { get; set; } = ""; public string? Namespace { get; set; }
         public string FullName { get; set; } = ""; public string? Project { get; set; }
         public JsonLocation? Location { get; set; } public List<JsonEntityProperty> Properties { get; set; } = new();
+        public string? Table { get; set; } public bool? Keyless { get; set; } public string? Ownership { get; set; } public string? BaseEntity { get; set; }
     }
 
     internal sealed class JsonEntityProperty {
@@ -69,7 +86,7 @@ internal sealed class JsonReportDocument {
         public bool IsKey { get; set; } public bool IsForeignKey { get; set; }
         public bool IsNavigation { get; set; } public bool IsCollection { get; set; }
         public string? TargetEntity { get; set; } public bool IsRequired { get; set; }
-        public JsonLocation? Location { get; set; }
+        public string? MappedFrom { get; set; } public JsonLocation? Location { get; set; }
     }
 
     internal sealed class JsonFlowEdge {
@@ -97,6 +114,7 @@ internal sealed class JsonReportDocument {
         public List<string>? Dependencies { get; set; } public List<string>? TouchedEntities { get; set; }
         public List<string>? PublishedNotifications { get; set; } public List<string>? DispatchedRequests { get; set; }
         public string? Project { get; set; } public JsonLocation? Location { get; set; }
+        public JsonHandlerMetrics? Metrics { get; set; }
     }
 
     internal sealed class JsonRequestProperty { public string Name { get; set; } = ""; public string Type { get; set; } = ""; }

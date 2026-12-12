@@ -5,10 +5,21 @@ namespace CqrsLens;
 /// <summary>Loads every project under a root and evaluates the .csproj plus ancestor Directory.Build.props/targets files into <see cref="ProjectInfo"/> values.</summary>
 internal static class MsBuildProjectLoader {
     private static readonly char[] ItemSeparators = [';'];
-    internal static List<ProjectInfo> Load(string root) {
+    private static readonly char[] ConstantSeparators = [';', ','];
+    internal static List<ProjectInfo> Load(string root) => Load(root, inputs: null);
+
+    /// <summary>What an evaluation read: every MSBuild file, and every build-file probe with its outcome.</summary>
+    internal sealed class EvaluationInputs {
+        public HashSet<string> Files { get; } = new(PathComparer.Ordinal);
+        public HashSet<(string Directory, string FileName, string? Found)> Probes { get; } = new();
+    }
+
+    /// <param name="inputs">When set, receives every file the evaluation reads and every build-file probe, so a later scan can tell
+    /// whether the evaluation is still current (<see cref="ProjectDiscoveryMemo"/>).</param>
+    internal static List<ProjectInfo> Load(string root, EvaluationInputs? inputs) {
         var files = ProjectFileDiscovery.FindProjectFiles(root);
         var fullRoot = Directory.Exists(root) ? Path.GetFullPath(root) : root;
-        var byFullPath = new Dictionary<string, ProjectInfo>(StringComparer.OrdinalIgnoreCase);
+        var byFullPath = new Dictionary<string, ProjectInfo>(PathComparer.Ordinal);
         var buildFileCache = new Dictionary<(string Dir, string FileName), string?>(BuildFileKeyComparer.Instance);
         var docCache = new Dictionary<string, XDocument?>(PathComparer.Ordinal);
         foreach (var file in files) {
@@ -16,16 +27,16 @@ internal static class MsBuildProjectLoader {
             var info = new ProjectInfo { Name = Path.GetFileNameWithoutExtension(file), FilePath = file, DirectoryPath = projectDir, };
             var hierarchyDirs = GetHierarchyDirectories(fullRoot, projectDir);
             foreach (var dir in hierarchyDirs) {
-                if (FindBuildFileCached(dir, "Directory.Build.props", buildFileCache) is { } propsPath)
-                    EvaluateMsBuildFile(propsPath, info, isCsproj: false, docCache);
+                if (FindBuildFileCached(dir, "Directory.Build.props", buildFileCache, inputs) is { } propsPath)
+                    EvaluateMsBuildFile(propsPath, info, isCsproj: false, docCache, inputs);
             }
-            EvaluateMsBuildFile(file, info, isCsproj: true, docCache);
+            EvaluateMsBuildFile(file, info, isCsproj: true, docCache, inputs);
             foreach (var dir in hierarchyDirs) {
-                if (FindBuildFileCached(dir, "Directory.Build.targets", buildFileCache) is { } targetsPath)
-                    EvaluateMsBuildFile(targetsPath, info, isCsproj: false, docCache);
+                if (FindBuildFileCached(dir, "Directory.Build.targets", buildFileCache, inputs) is { } targetsPath)
+                    EvaluateMsBuildFile(targetsPath, info, isCsproj: false, docCache, inputs);
             }
-            if (FindBuildFileCached(projectDir, "packages.config", buildFileCache) is { } packagesConfigPath)
-                EvaluatePackagesConfig(packagesConfigPath, info, docCache);
+            if (FindBuildFileCached(projectDir, "packages.config", buildFileCache, inputs) is { } packagesConfigPath)
+                EvaluatePackagesConfig(packagesConfigPath, info, docCache, inputs);
             info.PackageReferences.Sort(StringComparer.OrdinalIgnoreCase);
             byFullPath[Path.GetFullPath(file)] = info;
         }
@@ -50,21 +61,24 @@ internal static class MsBuildProjectLoader {
         dirs.Reverse();
         return dirs;
     }
-    private static string? FindBuildFileCached(string directory, string fileName, Dictionary<(string Dir, string FileName), string?> cache) {
+    private static string? FindBuildFileCached(string directory, string fileName, Dictionary<(string Dir, string FileName), string?> cache,
+        EvaluationInputs? inputs) {
         var key = (directory, fileName);
         if (cache.TryGetValue(key, out var cached)) return cached;
         var resolved = FindBuildFile(directory, fileName);
         cache[key] = resolved;
+        inputs?.Probes.Add((directory, fileName, resolved));
         return resolved;
     }
-    private static string? FindBuildFile(string directory, string fileName) {
+    internal static string? FindBuildFile(string directory, string fileName) {
         try {
             var candidate = Path.Combine(directory, fileName);
             if (File.Exists(candidate)) return candidate;
             return Directory.EnumerateFiles(directory).FirstOrDefault(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase));
         } catch { return null; }
     }
-    private static XDocument? LoadDocumentCached(string xmlPath, Dictionary<string, XDocument?>? docCache) {
+    private static XDocument? LoadDocumentCached(string xmlPath, Dictionary<string, XDocument?>? docCache, EvaluationInputs? inputs) {
+        inputs?.Files.Add(xmlPath);
         if (docCache is not null && docCache.TryGetValue(xmlPath, out var cached)) return cached;
         XDocument? loaded = null;
         try {
@@ -73,12 +87,17 @@ internal static class MsBuildProjectLoader {
         if (docCache is not null) docCache[xmlPath] = loaded;
         return loaded;
     }
-    private static void EvaluateMsBuildFile(string xmlPath, ProjectInfo info, bool isCsproj, Dictionary<string, XDocument?>? docCache = null) {
+    private static void EvaluateMsBuildFile(string xmlPath, ProjectInfo info, bool isCsproj, Dictionary<string, XDocument?>? docCache,
+        EvaluationInputs? inputs) {
         try {
-            var doc = LoadDocumentCached(xmlPath, docCache);
+            var doc = LoadDocumentCached(xmlPath, docCache, inputs);
             if (doc is null) return;
             var xmlDir = Path.GetDirectoryName(xmlPath) ?? info.DirectoryPath;
-            if (isCsproj && doc.Root is { } rootEl) AppendSdk(info, rootEl.Attribute("Sdk")?.Value?.Trim());
+            if (isCsproj && doc.Root is { } rootEl) {
+                AppendSdk(info, rootEl.Attribute("Sdk")?.Value?.Trim());
+                info.IsLegacyFormat = rootEl.Name.NamespaceName.EndsWith("/developer/msbuild/2003", StringComparison.OrdinalIgnoreCase) &&
+                                      rootEl.Attribute("Sdk") is null;
+            }
             foreach (var el in doc.Descendants()) {
                 switch (el.Name.LocalName) {
                     case "Sdk": {
@@ -129,6 +148,39 @@ internal static class MsBuildProjectLoader {
                                 if (!info.ConditionalReferences.Contains(conditional)) info.ConditionalReferences.Add(conditional);
                             } else { info.ReferenceIncludes.Add(effectiveInclude); }
                         }
+                        break;
+                    }
+                    case "DefineConstants": {
+                        // CqrsLens models the default Debug build, so Release-only groups do not contribute symbols.
+                        var condition = string.Join(" ", el.AncestorsAndSelf().Select(a => a.Attribute("Condition")?.Value ?? ""));
+                        if (condition.Contains("Release", StringComparison.OrdinalIgnoreCase)) break;
+                        foreach (var constant in el.Value.Split(ConstantSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+                            if (constant.Contains('$', StringComparison.Ordinal) || constant.Contains('(', StringComparison.Ordinal)) continue;
+                            if (!info.DefineConstants.Contains(constant, StringComparer.Ordinal)) info.DefineConstants.Add(constant);
+                        }
+                        break;
+                    }
+                    case "AssemblyName": {
+                        if (el.Parent?.Name.LocalName == "PropertyGroup" && SubstituteNameProperties(el.Value, info, xmlDir) is { } name) info.AssemblyName = name;
+                        break;
+                    }
+                    case "PackageId": {
+                        if (el.Parent?.Name.LocalName == "PropertyGroup" && SubstituteNameProperties(el.Value, info, xmlDir) is { } id) info.PackageId = id;
+                        break;
+                    }
+                    case "Protobuf": {
+                        AddProtobufItems(info, el, xmlDir);
+                        break;
+                    }
+                    case "EnableDefaultCompileItems": {
+                        if (string.Equals(el.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase)) info.EnableDefaultCompileItems = false;
+                        else if (string.Equals(el.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)) info.EnableDefaultCompileItems = true;
+                        break;
+                    }
+                    case "Compile": {
+                        // Relative item paths resolve against the project directory, also when written in Directory.Build.props.
+                        AddCompileItems(info, el.Attribute("Include")?.Value, info.CompileIncludes);
+                        AddCompileItems(info, el.Attribute("Remove")?.Value, info.CompileRemoves);
                         break;
                     }
                     case "PackageReference": {
@@ -183,9 +235,9 @@ internal static class MsBuildProjectLoader {
             // A malformed MSBuild file should not abort the scan.
         }
     }
-    private static void EvaluatePackagesConfig(string xmlPath, ProjectInfo info, Dictionary<string, XDocument?>? docCache = null) {
+    private static void EvaluatePackagesConfig(string xmlPath, ProjectInfo info, Dictionary<string, XDocument?>? docCache, EvaluationInputs? inputs) {
         try {
-            var doc = LoadDocumentCached(xmlPath, docCache);
+            var doc = LoadDocumentCached(xmlPath, docCache, inputs);
             if (doc is null) return;
             foreach (var el in doc.Descendants()) {
                 if (!string.Equals(el.Name.LocalName, "package", StringComparison.Ordinal)) continue;
@@ -210,6 +262,51 @@ internal static class MsBuildProjectLoader {
             if (valid) return "net" + numeric.Replace(".", string.Empty, StringComparison.Ordinal);
         }
         return trimmed;
+    }
+    private static void AddCompileItems(ProjectInfo info, string? rawItems, List<string> target) {
+        if (string.IsNullOrWhiteSpace(rawItems) || rawItems.Contains('$', StringComparison.Ordinal)) return;
+        foreach (var raw in rawItems.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+            if (!raw.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !raw.EndsWith('*')) continue;
+            var absolute = CompileItemOwnership.NormalizeAbsolute(info.DirectoryPath, raw);
+            if (absolute is not null && !target.Contains(absolute, StringComparer.OrdinalIgnoreCase)) target.Add(absolute);
+        }
+    }
+    /// <summary>
+    /// The literal value of a name-like property after substituting <c>$(MSBuildProjectName)</c>, <c>$(AssemblyName)</c> and
+    /// <c>$(MSBuildThisFileDirectory)</c>; null when anything else is still unevaluated, so a guess is never stored.
+    /// </summary>
+    internal static string? SubstituteNameProperties(string raw, ProjectInfo info, string xmlDir) {
+        var projectName = Path.GetFileNameWithoutExtension(info.FilePath);
+        var value = raw.Trim()
+            .Replace("$(MSBuildProjectName)", projectName, StringComparison.OrdinalIgnoreCase)
+            .Replace("$(AssemblyName)", info.AssemblyName ?? projectName, StringComparison.OrdinalIgnoreCase)
+            .Replace("$(MSBuildThisFileDirectory)", xmlDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return value.Length == 0 || value.Contains('$', StringComparison.Ordinal) ? null : value;
+    }
+    private static void AddProtobufItems(ProjectInfo info, XElement el, string xmlDir) {
+        var rawItems = el.Attribute("Include")?.Value;
+        if (string.IsNullOrWhiteSpace(rawItems)) return;
+        var services = (el.Attribute("GrpcServices")?.Value ?? el.Elements().FirstOrDefault(e => e.Name.LocalName == "GrpcServices")?.Value)?.Trim();
+        services = services switch {
+            null or "" => "Both",
+            _ when services.Equals("Server", StringComparison.OrdinalIgnoreCase) => "Server",
+            _ when services.Equals("Client", StringComparison.OrdinalIgnoreCase) => "Client",
+            _ when services.Equals("None", StringComparison.OrdinalIgnoreCase) => "None",
+            _ when services.Equals("Both", StringComparison.OrdinalIgnoreCase) => "Both",
+            _ => null, // an MSBuild expression: no claim either way
+        };
+        if (services is null) return;
+        foreach (var raw in rawItems.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+            // Item paths are relative to the project directory, also when the item is written in an imported file.
+            if (SubstituteNameProperties(raw, info, xmlDir) is not { } path || path.Contains('*', StringComparison.Ordinal) ||
+                !path.EndsWith(".proto", StringComparison.OrdinalIgnoreCase)) continue;
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(info.DirectoryPath, path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar))); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            var item = new ProtobufItem(full.Replace('\\', '/'), services);
+            info.ProtobufItems.RemoveAll(i => string.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+            info.ProtobufItems.Add(item);
+        }
     }
     private static string StripGlobalPrefix(string value) => value.StartsWith("global::", StringComparison.Ordinal) ? value[8..].Trim() : value;
     private static string ResolveRelativeInclude(string xmlDir, string rawInclude, string projectDir) {
