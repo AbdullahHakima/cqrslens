@@ -68,6 +68,68 @@ public sealed class CompileItemOwnershipTests
         Assert.DoesNotContain(result.Diagnostics, d => d.Code == AnalysisResult.SourceNotCompiledCode);
     }
 
+    [Theory]
+    [InlineData(@"Logs\**", "logs/a/B.cs")]
+    [InlineData(@"./Logs/**/**/Entry?.cs", "LOGS/Entry7.cs")]
+    [InlineData("Sub*/Part?.cs", "Submodule/PartA.cs")]
+    [InlineData("**/*.cs", "TopLevel.cs")]
+    [InlineData("Case.K/*", "Case.K/Entry.cs")]
+    [InlineData("Übersicht/*.cs", "übersicht/Main.cs")]
+    public void RemovalAfterAnUnrelatedFile_AgreesWithGlobPattern(string pattern, string relative)
+    {
+        var root = Path.GetFullPath("App");
+        var project = new ProjectInfo { Name = "App", FilePath = Path.Combine(root, "App.csproj"), DirectoryPath = root };
+        var absolutePattern = CompileItemOwnership.NormalizeAbsolute(root, pattern)!;
+        project.CompileRemoves.Add(absolutePattern);
+        var matcher = new GlobPattern(absolutePattern);
+        var ownership = new CompileItemOwnership([project]);
+
+        foreach (var name in new[] { "A.txt", "Unrelated/Other.txt", relative, "Another.cs", relative })
+        {
+            var path = Path.GetFullPath(Path.Combine(root, name));
+            Assert.Equal(!matcher.IsMatch(GlobPattern.Normalize(path)), ownership.TryResolve(path, out _));
+        }
+    }
+
+    [Fact]
+    public void LegacyProject_ListsOnlyMatchingFilesWhenWildcardsArePresent()
+    {
+        using var fx = new HardeningFixture("compile-glob-legacy");
+        fx.File("Legacy/Legacy.csproj", LegacyCsproj.Replace(@"Commands\Ping.cs", @"Commands\**\Ping?.cs"))
+          .File("Legacy/Commands/Deep/Ping1.cs", "public record PingQuery : MediatR.IRequest<int>;")
+          .File("Legacy/Commands/Deep/Ping12.cs", "public record OtherQuery : MediatR.IRequest<int>;");
+
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
+
+        Assert.Equal("PingQuery", Assert.Single(result.Requests).Name);
+        Assert.Contains(result.Diagnostics, d => d.Code == AnalysisResult.SourceNotCompiledCode);
+    }
+
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void LinkedGlobAfterAMiss_PreservesProjectOrderAndReinclusion(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture("compile-glob-order");
+        const string links = """<ItemGroup><Compile Include="..\Shared\**\Ping?.cs" /></ItemGroup>""";
+        fx.Project("B", links).Project("A", links + """
+              <ItemGroup>
+                <Compile Remove="generated\**" />
+                <Compile Include="Generated\Keep*.cs" />
+              </ItemGroup>
+              """)
+          .File("A/First.cs", "namespace Local; class First { }")
+          .File("A/Generated/KeepOne.cs", "namespace Local; public record KeptQuery : IRequest<int>;")
+          .File("A/Generated/Other.cs", "namespace Local; public record RemovedQuery : IRequest<int>;")
+          .File("Shared/Deep/Ping1.cs", "namespace Shared; public record PingQuery : MediatR.IRequest<int>;");
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+
+        Assert.Equal(["KeptQuery", "PingQuery"], result.Requests.Select(r => r.Name).Order(StringComparer.Ordinal));
+        Assert.All(result.Requests, r => Assert.Equal("A", r.ProjectName));
+        Assert.Equal("A", ProjectLocator.FindOwningProject(result.Projects, Path.Combine(fx.Root, "Shared", "Deep", "Ping1.cs"))?.Name);
+    }
+
     /// <summary>R12 (P7.4): later lookups (failure mappings, service profiles, reports) agree with the source scan on linked files.</summary>
     [Fact]
     public void ProjectLocator_OwnsLinkedFilesLikeTheSourceScan()
