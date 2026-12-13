@@ -174,17 +174,25 @@ internal static class ProjectLayerChecks {
     // The returned ring does not repeat the start vertex, matching the enumeration callback.
     private static List<string>? ShortestCycleThrough(string start, Dictionary<string, List<string>> adjacency,
         StringComparer comparer, Func<string, bool> inComponent) {
+        var path = ShortestPath(start, start, adjacency, comparer, inComponent);
+        path?.RemoveAt(path.Count - 1);
+        return path;
+    }
+
+    // Positive-length path, including both endpoints. The caller supplies ordered edges for stable ties.
+    internal static List<string>? ShortestPath(string start, string target, Dictionary<string, List<string>> adjacency,
+        StringComparer comparer, Func<string, bool> inComponent) {
         var parents = new Dictionary<string, string>(comparer) { [start] = start };
         var queue = new Queue<string>();
         queue.Enqueue(start);
         while (queue.TryDequeue(out var node)) {
             foreach (var next in adjacency[node]) {
                 if (!inComponent(next)) continue;
-                if (comparer.Equals(next, start)) {
-                    var ring = new List<string> { node };
-                    while (!comparer.Equals(ring[^1], start)) ring.Add(parents[ring[^1]]);
-                    ring.Reverse();
-                    return ring;
+                if (comparer.Equals(next, target)) {
+                    var path = new List<string> { target, node };
+                    while (!comparer.Equals(path[^1], start)) path.Add(parents[path[^1]]);
+                    path.Reverse();
+                    return path;
                 }
                 if (parents.TryAdd(next, node)) queue.Enqueue(next);
             }

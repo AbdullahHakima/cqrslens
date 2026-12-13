@@ -37,17 +37,22 @@ internal sealed class ProjectCycleGraph {
         }
     }
 
-    internal HashSet<string> Targets(ProjectInfo project) {
+    internal HashSet<string> Targets(ProjectInfo project) => Targets(project, out _);
+
+    internal HashSet<string> Targets(ProjectInfo project, out bool resolved) {
+        resolved = true;
         var targets = new HashSet<string>(Comparer);
         if (project.ReferenceIncludes.Count > 0) {
             // An excluded or missing target must not be redirected to an in-scope namesake.
             foreach (var include in project.ReferenceIncludes)
                 if (MsBuildProjectLoader.ResolvePath(project.DirectoryPath, include) is { } path &&
                     _byPath.TryGetValue(path, out var key)) targets.Add(key);
+                else resolved = false;
         } else {
             // Programmatically constructed models can contain names only. Never guess on ties.
             foreach (var name in project.ReferenceNames)
                 if (_uniqueNames.TryGetValue(name, out var key)) targets.Add(key);
+                else resolved = false;
         }
         return targets;
     }

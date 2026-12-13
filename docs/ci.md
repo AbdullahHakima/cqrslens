@@ -132,6 +132,32 @@ Scan diagnostics remain in the full report and the summary. Strict checks still
 skip when a scan is incomplete or ambiguous; new error annotations may still be
 useful, but `--strict` will not fail on low-confidence data.
 
+### Review project references that close loops
+
+Compare matching folders in two checkouts. For example:
+
+```bash
+cqrslens src --diff ../base/src --diff-output review.md --strict
+```
+
+Under **Added project references on cycles**, read the added edge and follow the
+return path. For example, an added `App → Orders` with a return path
+`Orders → Billing → App` forms a loop. The report prefers a route made entirely
+of unchanged edges, even over a shorter new one. **Uses other added references**
+means the return path needs at least one more addition. **Already cyclic** means
+the endpoints belonged to the same cyclic group in the base scan.
+
+The table covers groups with active (not baselined) project cycle findings and
+shows at most 20 added edges, sorted by relative project paths. It uses the
+resolved graph rather than counting check messages. When a new cycle finding
+lacks reliable edge evidence, the diff explains why instead of guessing.
+Use complete, unfiltered folder scans with matching roots: solution scopes,
+unresolved or conditional references, and snapshots without resolved target
+paths cannot establish the same comparison.
+
+This review aid changes only human-readable output. It does not change findings,
+`--strict` exit codes, baselines, either diff JSON schema, or JSON `hasChanges`.
+
 ### Projects with the same name
 
 Cycle checks follow explicit `ProjectReference` paths within the scan. Unique project
