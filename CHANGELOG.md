@@ -6,6 +6,10 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- [Read-only PR workflow](docs/ci.md#read-only-pull-request-workflow) and a
+  [sample review](docs/sample-output/pr-cycle.md) showing the new project
+  reference and the path that closes the loop.
+
 - CLI `--diff` now compares a selected solution, filter or project with its
   [counterpart in the base worktree](docs/ci.md#compare-the-same-solution-in-two-worktrees)
   instead of treating unrelated base projects as removals.

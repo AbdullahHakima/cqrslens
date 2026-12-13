@@ -7,41 +7,114 @@ debugged with the installed tool.
 
 ## GitHub Action
 
+### Read-only pull request workflow
+
+Save this as `.github/workflows/architecture.yml` in the repository you want to
+scan. Open a PR, then check the **Review project dependencies** run summary or
+download the `cqrslens-architecture-diff` artifact. No baseline, secrets or
+comment permissions are required. Findings are advisory by default.
+
 ```yaml
+name: Review project dependencies
+on:
+  pull_request:
+
 permissions:
   contents: read
-  pull-requests: write     # only needed for comment-pr
-  security-events: write   # only needed for upload-sarif
 
-steps:
-  - uses: actions/checkout@v4
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
 
-  - uses: AbdullahHakima/cqrslens@main  # Pin a reviewed commit SHA in production
-    with:
-      path: src
-      output: ARCHITECTURE.md
-      format: md
-      strict: 'true'
-      baseline: cqrslens-baseline.json
-      config: .cqrslens.json
-      comment-pr: 'true'
-      sarif-output: cqrslens-results.sarif
-      upload-sarif: 'true'
-      annotations: 'true'
+      - name: Check out the proposed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Compare the two folders
+        uses: AbdullahHakima/cqrslens@0404d3175259d623d114ed207fb3155aa945593c
+        with:
+          version: 'source'
+          path: head
+          diff-base: base
+          diff-output: cqrslens-diff.md
+          comment-pr: 'false'
+          annotations: 'false'
+          sarif-output: ''
 ```
 
-By default the Action builds its own CLI from the selected Action revision with locked dependencies.
-Only the tool is built. The scanned project is read as source.
-Set `version` to a published NuGet version to override that default. The v1.1.0
-package predates slice and TDD checks. The Action passes paths relative to
-the repository root. It uploads `cqrslens-architecture-report`,
-`cqrslens-architecture-diff` (when a diff is generated), and `cqrslens-sarif`
-artifacts even when the strict check fails.
+The two folders contain the event's exact base and head commits, not a moving
+branch or GitHub's test merge. Keep the folders separate and scan equivalent
+roots. To scan a subtree, keep the checkouts as shown and set `path: head/src`
+and `diff-base: base/src` in the final step. The `head/` prefix in the report
+is the checkout directory.
+
+The Action builds only its own CLI from the pinned revision with locked
+dependencies. It reads the PR as source. Keep `version: 'source'` here: the
+published v1.1.0 package predates cycle attribution, slice and TDD checks.
+The workflow uses `pull_request` with read-only access, including for forks.
+It does **not** post a comment. Do not switch to `pull_request_target` to
+obtain write access.
+
+The `cqrslens-architecture-report` and `cqrslens-architecture-diff` artifacts
+remain available even on a strict check failure. Review existing errors and
+consider a [baseline](baseline.md) before setting `strict: 'true'`. A diff
+alone does not limit strict checks to new errors.
+
+### Example PR comment
+
+[See the generated comment](sample-output/pr-cycle.md#added-project-references-on-cycles)
+for a three-project example. The PR adds **App → Orders**. The return path
+**Orders → Billing → App** was already present on the base branch. A reviewer
+can point to the one new reference instead of asking the author to untangle
+all three projects:
+
+> Adding Orders to App closes a loop through Billing. Can we move the contract
+> App needs into a project that doesn't depend on App?
+
+The read-only workflow shows the same [Markdown](sample-output/pr-cycle.md)
+that the optional comment step would post. See [how to read the paths](#review-project-references-that-close-loops)
+for cases involving multiple new references or incomplete scans.
+
+<details>
+<summary>Reproduce the example locally (Bash)</summary>
+
+Use the [source CLI](../README.md#quick-start) at the revision pinned above.
+These are static project manifests, not a buildable solution. A fixed timestamp
+makes the output reproducible. The source build still reports version 1.1.0.
+
+```bash
+review=$(mktemp -d)
+mkdir "$review/base"
+printf '%s\n' '<Project />' > "$review/base/App.csproj"
+printf '%s\n' '<Project><ItemGroup><ProjectReference Include="$(SolutionDir)Billing.csproj" /></ItemGroup></Project>' > "$review/base/Orders.csproj"
+printf '%s\n' '<Project><ItemGroup><ProjectReference Include="App.csproj" /></ItemGroup></Project>' > "$review/base/Billing.csproj"
+printf '%s\n' '<Solution><Project Path="App.csproj"/><Project Path="Orders.csproj"/><Project Path="Billing.csproj"/></Solution>' > "$review/base/Shop.slnx"
+cp -R "$review/base" "$review/head"
+printf '%s\n' '<Project><ItemGroup><ProjectReference Include="Orders.csproj" /></ItemGroup></Project>' > "$review/head/App.csproj"
+
+cqrslens "$review/head" --diff "$review/base" --ci-root "$review" \
+  --generated-at 2026-12-13T00:00:00Z --diff-output "$review/cqrslens-diff.md" \
+  -o "$review/ARCHITECTURE.md"
+cat "$review/cqrslens-diff.md"
+```
+
+</details>
 
 ### Pull request architecture diff comments
 
-Set `comment-pr: 'true'` (with `pull-requests: write` permission) to post or
-update a sticky pull request comment marked with
+In a trusted workflow only, set `comment-pr: 'true'` and grant
+`pull-requests: write` to post or update a sticky PR comment marked with
 `<!-- cqrslens-architecture-diff -->`:
 
 - When `diff-base` is omitted on a `pull_request` workflow, the Action fetches
@@ -87,8 +160,8 @@ Outputs: `report-path`, `sarif-path`, and `diff-path`.
 
 `upload-sarif: 'true'` uses `github/codeql-action/upload-sarif` and requires
 `security-events: write`. GitHub code scanning may require GitHub Advanced
-Security for private repositories. The SARIF artifact is still produced when
-upload is disabled, so another tool can consume it.
+Security for private repositories. A nonempty `sarif-output`
+also produces a `cqrslens-sarif` artifact even when code scanning upload is disabled.
 
 ## CLI
 
