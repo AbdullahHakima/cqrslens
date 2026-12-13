@@ -45,7 +45,7 @@ internal sealed class ProjectCycleGraph {
         if (project.ReferenceIncludes.Count > 0) {
             // An excluded or missing target must not be redirected to an in-scope namesake.
             foreach (var include in project.ReferenceIncludes)
-                if (MsBuildProjectLoader.ResolvePath(project.DirectoryPath, include) is { } path &&
+                if (MsBuildProjectLoader.ResolveProjectReference(project, include) is { } path &&
                     _byPath.TryGetValue(path, out var key)) targets.Add(key);
                 else resolved = false;
         } else {

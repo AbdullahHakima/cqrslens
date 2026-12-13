@@ -272,7 +272,7 @@ public static class ChangeImpactAnalyzer {
                 if (!TryGetProjectNode(p, out var from)) continue;
                 if (p.ReferenceIncludes.Count > 0) {
                     foreach (var inc in p.ReferenceIncludes)
-                        if (MsBuildProjectLoader.ResolvePath(p.DirectoryPath, inc) is { } path && byPath.TryGetValue(path, out var t) && TryGetProjectNode(t, out var to))
+                        if (MsBuildProjectLoader.ResolveProjectReference(p, inc) is { } path && byPath.TryGetValue(path, out var t) && TryGetProjectNode(t, out var to))
                             AddEdge(from, to, "references project");
                 }
                 else foreach (var r in p.ReferenceNames) if (_projectsByName.TryGetValue(r, out var t) && t.Count == 1) AddEdge(from, t[0], "references project");

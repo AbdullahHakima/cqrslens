@@ -142,7 +142,8 @@ internal static class MsBuildProjectLoader {
                         var condition = CombineConditions(el);
                         foreach (var raw in rawAttr.Split(ItemSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
                             if (string.IsNullOrWhiteSpace(raw)) continue;
-                            var effectiveInclude = isCsproj ? raw : ResolveRelativeInclude(xmlDir, raw, info.DirectoryPath);
+                            var effectiveInclude = isCsproj || SolutionDirectoryReferences.UsesProperty(raw)
+                                ? raw : ResolveRelativeInclude(xmlDir, raw, info.DirectoryPath);
                             if (condition is not null) {
                                 var conditional = new ConditionalProjectReference(effectiveInclude, condition);
                                 if (!info.ConditionalReferences.Contains(conditional)) info.ConditionalReferences.Add(conditional);
@@ -347,18 +348,22 @@ internal static class MsBuildProjectLoader {
     internal static void ResolveReferences(IReadOnlyDictionary<string, ProjectInfo> projectsByFullPath) {
         foreach (var info in projectsByFullPath.Values) {
             foreach (var include in info.ReferenceIncludes) {
-                if (ResolvePath(info.DirectoryPath, include) is { } targetPath && projectsByFullPath.TryGetValue(targetPath, out var target) &&
+                if (ResolveProjectReference(info, include) is { } targetPath && projectsByFullPath.TryGetValue(targetPath, out var target) &&
                     !info.ReferenceNames.Contains(target.Name)) { info.ReferenceNames.Add(target.Name); }
             }
             info.ReferenceNames.Sort(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < info.ConditionalReferences.Count; i++) {
                 var conditional = info.ConditionalReferences[i];
-                if (ResolvePath(info.DirectoryPath, conditional.Include) is { } targetPath && projectsByFullPath.TryGetValue(targetPath, out var target)) {
+                if (ResolveProjectReference(info, conditional.Include) is { } targetPath && projectsByFullPath.TryGetValue(targetPath, out var target)) {
                     info.ConditionalReferences[i] = conditional with { ResolvedProjectName = target.Name };
                 }
             }
         }
     }
+    internal static string? ResolveProjectReference(ProjectInfo project, string include) =>
+        SolutionDirectoryReferences.UsesProperty(include) ? project.SolutionReferencePaths?.GetValueOrDefault(include)
+            : ResolvePath(project.DirectoryPath, include);
+
     internal static string? ResolvePath(string projectDirectory, string include) {
         try {
             var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);

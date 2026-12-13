@@ -11,7 +11,7 @@ internal static class McpScanProvider {
     /// <summary>Scans a validated target. The cache key includes the project scope, so a solution and its folder never share an entry.</summary>
     public static AnalysisResult GetOrRun(ScanTarget target, string? analysisOverride, CliOptions defaultOptions, McpScanCache cache, bool refresh = false) {
         var fullRoot = Path.GetFullPath(target.Root);
-        var (mode, analysisOptions) = ResolveScanInputs(Path.GetFullPath(target.ConfigRoot), analysisOverride, defaultOptions, target.ProjectScope);
+        var (mode, analysisOptions) = ResolveScanInputs(Path.GetFullPath(target.ConfigRoot), analysisOverride, defaultOptions, target.ProjectScope, target.SelectedSolutionDirectory);
         var cacheKey = $"{fullRoot}|{mode}|{target.ScopeKey}";
         var fingerprint = McpScanFingerprintCalculator.Calculate(fullRoot, defaultOptions.ConfigPath, defaultOptions.BaselinePath);
         if (!refresh && cache.TryGet(cacheKey, fingerprint, out var cached)) return cached;
@@ -30,7 +30,7 @@ internal static class McpScanProvider {
     /// exactly as the CLI's <c>--diff</c> passes the head scan's options.
     /// </summary>
     internal static (AnalysisMode Mode, AnalysisOptions Options) ResolveScanInputs(string fullRoot, string? analysisOverride, CliOptions defaultOptions,
-        IReadOnlySet<string>? projectScope = null) {
+        IReadOnlySet<string>? projectScope = null, string? selectedSolutionDirectory = null) {
         var settings = ConfigurationLoader.Load(fullRoot, defaultOptions.ConfigPath);
         var mode = ResolveAnalysisMode(analysisOverride, defaultOptions, settings);
         var markers = defaultOptions.MarkersSpecified ? defaultOptions.Markers : settings.Markers;
@@ -39,7 +39,7 @@ internal static class McpScanProvider {
             Markers = markers, HandlerMarkers = handlerMarkers, Include = settings.Include, Exclude = settings.Exclude,
             LayerOverrides = settings.LayerOverrides, RuleSeverities = settings.RuleSeverities,
             ArchitectureRules = settings.ArchitectureRules, MetricThresholds = settings.MetricThresholds, ProjectScope = projectScope,
-            CancellationToken = McpRequestCancellation.Current,
+            SelectedSolutionDirectory = selectedSolutionDirectory, CancellationToken = McpRequestCancellation.Current,
         };
         return (mode, analysisOptions);
     }

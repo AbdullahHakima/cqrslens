@@ -42,6 +42,20 @@ public sealed class ProjectCycleDiffTests
     }
 
     [Fact]
+    public void A_solution_directory_edge_can_prove_the_unchanged_return_path()
+    {
+        using var before = new HardeningFixture("old");
+        using var head = new HardeningFixture("new");
+        foreach (var fx in new[] { before, head })
+            fx.Project("Plugin", """<ItemGroup><ProjectReference Include="$(SolutionDir)Web/Web.csproj"/></ItemGroup>""")
+                .File("Shop.slnx", """<Solution><Project Path="Plugin/Plugin.csproj"/><Project Path="Web/Web.csproj"/></Solution>""");
+        before.Project("Web");
+        head.Project("Web", Refs("Plugin"));
+        var report = Diff(head, before.Root).Text;
+        Assert.Contains("| Web/Web.csproj → Plugin/Plugin.csproj | Plugin/Plugin.csproj → Web/Web.csproj | Unchanged return path |", report);
+    }
+
+    [Fact]
     public void Two_additions_in_one_loop_are_joint_and_one_way_callers_are_excluded()
     {
         using var before = new HardeningFixture("old");

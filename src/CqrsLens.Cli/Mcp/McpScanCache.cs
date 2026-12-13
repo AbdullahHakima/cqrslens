@@ -6,7 +6,7 @@ internal sealed class McpScanCache {
     internal const int MaxEntries = 8;
 
     private sealed record CacheEntry(string Key, McpCachedScan Scan);
-    private readonly object _gate = new(); private readonly Dictionary<string, LinkedListNode<CacheEntry>> _scans = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new(); private readonly Dictionary<string, LinkedListNode<CacheEntry>> _scans = new(PathComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _lru = new();
     public bool TryGet(string key, McpScanFingerprint fingerprint, out AnalysisResult result) {
         lock (_gate) {

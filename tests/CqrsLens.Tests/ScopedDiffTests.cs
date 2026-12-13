@@ -51,6 +51,23 @@ public sealed class ScopedDiffTests
         Assert.True(JsonNode.DeepEquals(result, Diff(head, selector, At(before, selector), mode)));
     }
 
+    [Theory]
+    [InlineData("text")]
+    [InlineData("roslyn")]
+    public void Solution_directory_is_bound_to_each_worktree_not_their_common_scan_roots(string mode)
+    {
+        using var before = new HardeningFixture("base");
+        using var head = new HardeningFixture("head");
+        const string selector = "Store/Shop.slnx";
+        foreach (var fx in new[] { before, head })
+            fx.Project("Plugin", """<ItemGroup><ProjectReference Include="$(SolutionDir)Web/Web.csproj"/></ItemGroup>""")
+                .Project("Store/Web")
+                .File(selector, """<Solution><Project Path="../Plugin/Plugin.csproj"/><Project Path="Web/Web.csproj"/></Solution>""");
+        var result = Diff(head, selector, before.Root, mode);
+        Assert.False(result["hasChanges"]!.GetValue<bool>());
+        Assert.True(JsonNode.DeepEquals(result, Diff(head, selector, At(before, selector), mode)));
+    }
+
     [Fact]
     public void Reads_the_base_solution_membership_instead_of_replaying_the_current_project_list()
     {

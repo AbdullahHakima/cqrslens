@@ -12,6 +12,8 @@ public sealed class ProjectInfo {
 
     // Raw Include values as written in the .csproj.
     public List<string> ReferenceIncludes { get; } = new();
+    // Frozen per-scan bindings, never substituted into the raw includes or the reusable project evaluation.
+    internal IReadOnlyDictionary<string, string>? SolutionReferencePaths { get; set; }
     // ReferenceIncludes resolved to project names found in the same scan.
     public List<string> ReferenceNames { get; } = new();
     // PackageReference Include values evaluated from Directory.Build.props/targets and .csproj.

@@ -32,6 +32,9 @@ public sealed class AnalysisOptions {
     /// </summary>
     public IReadOnlyList<string>? WorkspaceSolutions { get; init; }
 
+    /// <summary>Directory of a selected .sln/.slnx, not the common scan root or a filter directory.</summary>
+    internal string? SelectedSolutionDirectory { get; init; }
+
     /// <summary>Project name to layer overrides; names are matched case-insensitively.</summary>
     public IReadOnlyDictionary<string, string> LayerOverrides { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
