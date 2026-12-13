@@ -117,6 +117,45 @@ public sealed class IncrementalRescanTests
         finally { try { Directory.Delete(root, recursive: true); } catch { /* best effort */ } }
     }
 
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void HandlerMetrics_RejoinUnchangedDeclarationsWithCurrentTypesAndPartialEdits(AnalysisMode mode)
+    {
+        const string other = "namespace App; public partial class SendHandler { public int Check(int x) => x; }";
+        using var fixture = new HardeningFixture("handler-metrics-edit")
+            .Project("App")
+            .File("App/Handlers.cs", """
+                namespace App;
+                public record Send : IRequest<int>;
+                public record Sent : INotification;
+                public partial class SendHandler(IClock clock) : IRequestHandler<Send, int> { }
+                public partial class SendHandler { public int Count => 1; }
+                public sealed class SentHandler(IClock clock) : INotificationHandler<Sent> { }
+                """)
+            .File("App/Other.cs", other)
+            .File("App/Clock.cs", "namespace App; public interface IClock { }");
+        Backdate(fixture.Root);
+
+        void Check(int fanOut, int complexity, string? overlay = null)
+        {
+            var options = Options(overlay is null ? null : new Dictionary<string, string> {
+                [Path.Combine(fixture.Root, "App", "Other.cs")] = overlay,
+            });
+            var scan = Analyzer.Analyze(fixture.Root, mode, options);
+            var handler = Assert.Single(scan.Handlers).Metrics!;
+            Assert.Equal((3, fanOut, complexity), (handler.Lines, handler.FanOut, handler.CyclomaticComplexity));
+            Assert.Equal(fanOut, Assert.Single(scan.NotificationHandlers).Metrics!.FanOut);
+            Assert.Equal(Cold(fixture.Root, mode, options), Render(scan));
+        }
+
+        Check(2, 1);
+        fixture.File("App/Clock.cs", "namespace App; public interface ITimer { }");
+        Check(1, 1);
+        Check(1, 2, other.Replace("=> x;", "=> x < 0 ? 0 : x;"));
+        Check(1, 1);
+    }
+
     [Fact]
     public void ProjectDiscovery_IsReusedWhenNothingChanged_AndReloadedForEachBuildInputChange()
     {
