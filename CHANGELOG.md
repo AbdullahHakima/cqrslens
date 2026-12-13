@@ -93,6 +93,9 @@ All notable changes to CqrsLens are documented here.
 
 ### Changed
 
+- [Incremental rescans](docs/design/incremental-rescans.md) reuse syntax measurements for unchanged
+  non-partial request and notification handlers, reducing allocations after edits.
+
 - JSON architecture diffs now use schema 2 and include endpoint changes.
   Pass `--legacy-diff-json` for schema 1. Scan snapshots retain schema 1.
 - The GitHub Action builds the CLI from its own revision by default.
