@@ -170,24 +170,14 @@ cqrslens . --write-baseline cqrslens-baseline.json
 cqrslens . --baseline cqrslens-baseline.json --strict
 ```
 
-Use the GitHub Action (`action.yml`) to gate PRs, upload SARIF, post sticky PR architecture diffs, and annotate files ([`docs/ci.md`](docs/ci.md)):
+[Copy the read-only GitHub Actions workflow](docs/ci.md#read-only-pull-request-workflow)
+to see which new reference closed a loop and how the dependencies lead back.
+In the [example PR, App adds a reference to Orders](docs/sample-output/pr-cycle.md#added-project-references-on-cycles)
+when Orders already reaches App through Billing.
 
-```yaml
-permissions:
-  contents: read
-  pull-requests: write     # needed when comment-pr is true
-  security-events: write   # needed when upload-sarif is true
-
-- uses: AbdullahHakima/cqrslens@main  # Pin a reviewed commit SHA in production
-  with:
-    path: src
-    strict: 'true'
-    baseline: cqrslens-baseline.json
-    comment-pr: 'true'
-    sarif-output: cqrslens-results.sarif
-    annotations: 'true'
-    version: 'source'
-```
+The workflow pins a reviewed commit rather than the moving `AbdullahHakima/cqrslens@main`.
+Keep `version: 'source'` for this feature: the published v1.1.0 package predates it.
+[CI options](docs/ci.md) include sticky comments, SARIF, annotations and strict checks.
 
 ---
 
