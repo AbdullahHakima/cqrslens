@@ -91,14 +91,15 @@ internal static class ServiceProfileBuilder {
         result.ArchitectureStyles.Clear();
         result.SolutionStyles.Clear();
         var groups = perSolution ? SolutionGroups(result) : [];
-        if (groups.Count < 2) { result.ArchitectureStyles.AddRange(ComputeStyles(result, context, null, out _)); return; }
+        HashSet<ProjectInfo>? controllerProjects = null;
+        if (groups.Count < 2) { result.ArchitectureStyles.AddRange(ComputeStyles(result, HasMvcControllerSignals(result), out _)); return; }
         // Independent solutions in one repository (template + sample, book chapters, modules) are separate systems. Each
         // is classified on its own, and the repository's styles are the union of its solutions' styles (plus the styles
         // of projects no solution lists), so a style only appears when one system actually has it.
         var listed = new HashSet<ProjectInfo>(); // ProjectInfo has reference equality
         var union = new List<string>();
         foreach (var (path, projects) in groups) {
-            var styles = ComputeStyles(CreateView(result, projects), context, projects, out var hosts);
+            var styles = StylesFor(projects, out var hosts);
             var info = new SolutionStyleInfo { Path = path, HostCount = hosts };
             info.Projects.AddRange(projects.Select(p => p.Name).Order(StringComparer.OrdinalIgnoreCase));
             info.Styles.AddRange(styles);
@@ -107,8 +108,28 @@ internal static class ServiceProfileBuilder {
             union.AddRange(styles);
         }
         var unlisted = result.Projects.Where(p => !listed.Contains(p)).ToHashSet();
-        if (unlisted.Count > 0) union.AddRange(ComputeStyles(CreateView(result, unlisted), context, unlisted, out _));
+        if (unlisted.Count > 0) union.AddRange(StylesFor(unlisted, out _));
         result.ArchitectureStyles.AddRange(StyleOrder.Where(union.Contains));
+
+        List<string> StylesFor(IReadOnlySet<ProjectInfo> projects, out int hosts) {
+            var view = CreateView(result, projects);
+            return ComputeStyles(view, HasMvcControllerSignals(view, projects), out hosts);
+        }
+
+        bool HasMvcControllerSignals(AnalysisResult view, IReadOnlySet<ProjectInfo>? projects = null) {
+            if (view.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Http &&
+                (e.Name.Contains("Controller.", StringComparison.Ordinal) || e.Name.Contains("ControllerBase.", StringComparison.Ordinal)))) return true;
+            if (context is null) return false;
+            // A single solution still short-circuits at the first signal, even in loose files. For multiple
+            // solutions, index the matching files once by owning project (names can repeat across solutions).
+            if (projects is null) return context.ParsedFiles.Any(HasSignal);
+            controllerProjects ??= context.ParsedFiles.Where(HasSignal)
+                .Select(f => ProjectLocator.FindOwningProject(result.Projects, f.File.Path)).OfType<ProjectInfo>().ToHashSet();
+            return controllerProjects.Overlaps(projects);
+
+            bool HasSignal((SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask) f) =>
+                !context.IsTestFile(f.File) && HasControllerSourceSignal(f.File, f.Scan, f.Mask);
+        }
     }
     private static readonly string[] StyleOrder = [
         MicroservicesStyle, "Modular Monolith", "Clean Architecture", "CQRS / Mediator", "Layered / N-Tier", "Event-Driven", "Minimal API",
@@ -160,8 +181,7 @@ internal static class ServiceProfileBuilder {
         return view;
     }
 
-    private static List<string> ComputeStyles(AnalysisResult result, SystemEntrypointDiscovery.Context? context, IReadOnlySet<ProjectInfo>? projectSet,
-        out int hostCount) {
+    private static List<string> ComputeStyles(AnalysisResult result, bool hasMvcControllers, out int hostCount) {
         var nonTestProfiles = result.ServiceProfiles.Where(p => p.RuntimeRole != ServiceRuntimeRole.Tests).ToList();
         var nonTestProjects = result.Projects.Where(p => !IsTestProject(p, result.ServiceProfiles)).ToList();
         hostCount = nonTestProfiles.Count > 0 ? nonTestProfiles.Count(p => p.RuntimeRole is ServiceRuntimeRole.Api or ServiceRuntimeRole.Worker)
@@ -185,7 +205,7 @@ internal static class ServiceProfileBuilder {
                                       HasTech(p, "RabbitMQ") || HasTech(p, "Kafka") || HasTech(p, "Azure Service Bus")), "Event-Driven"),
             (nonTestProfiles.Any(p => HasTech(p, "Minimal API")) || result.SystemEntrypoints.Any(e =>
                 e.Kind == SystemEntrypointKind.Http && (e.Name.StartsWith("Map", StringComparison.Ordinal) || e.Name.Contains(".Map", StringComparison.Ordinal))), "Minimal API"),
-            (HasMvcControllerSignals(result, context, projectSet), "MVC / Controllers"),
+            (hasMvcControllers, "MVC / Controllers"),
             (result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Grpc) || nonTestProfiles.Any(p => p.GrpcEndpointCount > 0), "gRPC Services"),
             (result.SystemEntrypoints.Any(e => e.Kind is SystemEntrypointKind.Blazor or SystemEntrypointKind.RazorPage) || nonTestProfiles.Any(p => HasTech(p, "Blazor") || HasTech(p, "Razor Pages")), "Blazor / Razor UI"),
             (result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Worker) || nonTestProfiles.Any(p => p.WorkerCount > 0 || p.RuntimeRole == ServiceRuntimeRole.Worker), "Background Workers"),
@@ -315,14 +335,11 @@ internal static class ServiceProfileBuilder {
            (nonTest.Any(p => HasAnyToken(p.Name, ServiceTierTokens)) && (nonTest.Any(p => HasAnyToken(p.Name, DataTierTokens)) || result.DbContexts.Count > 0)) ||
            (profiles.Any(p => p.RuntimeRole is ServiceRuntimeRole.Api or ServiceRuntimeRole.Ui or ServiceRuntimeRole.Worker) && profiles.Any(p => p.RuntimeRole == ServiceRuntimeRole.Library)) ||
            result.SystemEntrypoints.Any(e => e.CalledServices.Count > 0 && (e.TouchedDbContexts.Count > 0 || result.DbContexts.Count > 0));
-    private static bool HasMvcControllerSignals(AnalysisResult result, SystemEntrypointDiscovery.Context? context, IReadOnlySet<ProjectInfo>? projectSet)
-        => result.SystemEntrypoints.Any(e => e.Kind == SystemEntrypointKind.Http && (e.Name.Contains("Controller.", StringComparison.Ordinal) || e.Name.Contains("ControllerBase.", StringComparison.Ordinal))) ||
-           (context is not null && context.ParsedFiles.Any(f => !context.IsTestFile(f.File) &&
-               (projectSet is null || (ProjectLocator.FindOwningProject(context.Result.Projects, f.File.Path) is { } owner && projectSet.Contains(owner))) &&
-               (f.Scan.Classes.Any(d => !d.IsAbstract && d.BaseRawNames.Any(b => b is "ControllerBase" or "Controller" or "ApiController" or "BaseController")) ||
-                ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapControllers(") ||
-                ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapControllerRoute(") ||
-                ApiEndpointDiscovery.ContainsMaskedToken(f.File.Code, f.Mask, 0, f.File.Code.Length, ".MapDefaultControllerRoute("))));
+    private static bool HasControllerSourceSignal(SourceFile file, CSharpScanner.FileScan scan, SourceMask mask)
+        => scan.Classes.Any(d => !d.IsAbstract && d.BaseRawNames.Any(b => b is "ControllerBase" or "Controller" or "ApiController" or "BaseController")) ||
+           ApiEndpointDiscovery.ContainsMaskedToken(file.Code, mask, 0, file.Code.Length, ".MapControllers(") ||
+           ApiEndpointDiscovery.ContainsMaskedToken(file.Code, mask, 0, file.Code.Length, ".MapControllerRoute(") ||
+           ApiEndpointDiscovery.ContainsMaskedToken(file.Code, mask, 0, file.Code.Length, ".MapDefaultControllerRoute(");
     /// <summary>
     /// A project that can run on its own. Class libraries often contain <c>BackgroundService</c> or consumer classes that
     /// a separate host registers (Infrastructure projects, modular-monolith modules); those are not deployable workers.

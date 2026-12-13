@@ -99,6 +99,51 @@ public sealed class ArchitectureStyleSolutionTests
         Assert.Contains("\"solutions\"", report);
     }
 
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void ControllerSourceSignals_StayWithTheirOwningProjects(AnalysisMode mode)
+    {
+        const string mvc = "MVC / Controllers";
+        using var fx = new HardeningFixture("style-controllers");
+        fx.Project("one/Web")
+          .File("one/Web/Ignore.cs", """
+              // app.MapControllers();
+              public abstract class Shared : ControllerBase { }
+              """)
+          .Project("one/Web.Tests")
+          .File("one/Web.Tests/Fake.cs", "public class Fake : ControllerBase { }")
+          .File("one.slnx", """<Solution><Project Path="one/Web/Web.csproj" /><Project Path="one/Web.Tests/Web.Tests.csproj" /></Solution>""")
+          .Project("two/Web")
+          .File("two/Web/Catalog.cs", "public class Catalog : ControllerBase { }")
+          .File("two.slnx", """<Solution><Project Path="two/Web/Web.csproj" /></Solution>""")
+          .Project("three/Api")
+          .File("three/Api/Program.cs", "app.MapDefaultControllerRoute();")
+          .File("three.slnx", """<Solution><Project Path="three/Api/Api.csproj" /></Solution>""");
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+        var styles = result.SolutionStyles.ToDictionary(s => s.Path, s => s.Styles);
+        Assert.DoesNotContain(mvc, styles["one.slnx"]);
+        Assert.Contains(mvc, styles["two.slnx"]);
+        Assert.Contains(mvc, styles["three.slnx"]);
+        Assert.Contains(mvc, result.ArchitectureStyles);
+    }
+
+    [Fact]
+    public void ControllerInUnlistedProject_OnlyContributesToRepositoryStyles()
+    {
+        const string mvc = "MVC / Controllers";
+        using var fx = new HardeningFixture("style-unlisted");
+        fx.Project("One").File("One.slnx", """<Solution><Project Path="One/One.csproj" /></Solution>""")
+          .Project("Two").File("Two.slnx", """<Solution><Project Path="Two/Two.csproj" /></Solution>""")
+          .Project("Unlisted").File("Unlisted/Program.cs", "app.MapControllers();");
+
+        var result = Analyzer.Analyze(fx.Root, AnalysisMode.Text);
+        Assert.Equal(2, result.SolutionStyles.Count);
+        Assert.All(result.SolutionStyles, s => Assert.DoesNotContain(mvc, s.Styles));
+        Assert.Contains(mvc, result.ArchitectureStyles);
+    }
+
     [Fact]
     public void IndependentSingleApiSolutions_DoNotAddUpToMicroservices()
     {
