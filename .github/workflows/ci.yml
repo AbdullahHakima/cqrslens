@@ -355,7 +355,16 @@ jobs:
           if grep -q '^Microsoft.NETCore.App 8\.' "$RUNNER_TEMP/runtimes.txt"; then echo "a .NET 8 runtime is present"; exit 1; fi
           dotnet restore CqrsLens.sln --locked-mode
           dotnet build CqrsLens.sln -c Release --no-restore --nologo -warnaserror
-          dotnet test CqrsLens.sln -c Release --no-build --nologo
+          # Run the full suite without competing test collections on this runner.
+          # Both .NET 8 jobs keep parallel coverage. Verify the adapter honored the setting.
+          dotnet test CqrsLens.sln -c Release --no-build --nologo \
+            --logger "console;verbosity=normal" \
+            -- xUnit.ParallelizeTestCollections=false xUnit.DiagnosticMessages=true xUnit.NoAutoReporters=true \
+            | tee "$RUNNER_TEMP/dotnet10-tests.log"
+          if ! grep -Eq 'Starting:.*CqrsLens\.Tests.*parallel mode = none' "$RUNNER_TEMP/dotnet10-tests.log"; then
+            echo "::error::xUnit did not confirm serial test collection execution."
+            exit 1
+          fi
 
   vscode-extension:
     # R10: the VS Code extension. Unit tests, integration tests in a real VS Code under xvfb, then a .vsix that is installed
