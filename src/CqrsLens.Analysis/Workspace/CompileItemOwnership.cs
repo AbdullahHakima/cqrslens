@@ -11,12 +11,35 @@ internal sealed class CompileItemOwnership {
     private readonly IReadOnlyList<ProjectInfo> _projects;
     private readonly List<(ProjectInfo Project, ItemSet Includes, ItemSet Removes)> _withItems;
 
-    private sealed record ItemSet(string[] Exact, GlobPattern[] Globs) {
+    // Absolute globs can be expensive to compile even if no source lives under their fixed prefix
+    // (for example, <Compile Remove="Logs/**/*.cs" /> in every project). Defer the regular expression
+    // until a file can match. Non-ASCII casing is left to the original culture-invariant matcher.
+    private sealed class ItemGlob {
+        private readonly string _prefix;
+        private readonly Lazy<GlobPattern?> _glob;
+
+        public ItemGlob(string pattern) {
+            var normalized = GlobPattern.Normalize(pattern);
+            var prefix = normalized.AsSpan(0, normalized.IndexOfAny(['*', '?']));
+            _prefix = System.Text.Ascii.IsValid(prefix) ? prefix.ToString() : "";
+            _glob = new(() => TryGlob(pattern));
+        }
+
+        public bool Matches(string path) {
+            var normalized = GlobPattern.Normalize(path);
+            if (normalized.Length < _prefix.Length) return false;
+            var start = normalized.AsSpan(0, _prefix.Length);
+            if (System.Text.Ascii.IsValid(start) && !start.Equals(_prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            return _glob.Value?.IsMatchNormalized(normalized) == true;
+        }
+    }
+
+    private sealed record ItemSet(string[] Exact, ItemGlob[] Globs) {
         public static ItemSet From(IEnumerable<string> items) {
             var list = items.ToList();
-            return new ItemSet(list.Where(i => !IsGlob(i)).ToArray(), list.Where(IsGlob).Select(TryGlob).OfType<GlobPattern>().ToArray());
+            return new ItemSet(list.Where(i => !IsGlob(i)).ToArray(), list.Where(IsGlob).Select(i => new ItemGlob(i)).ToArray());
         }
-        public bool Matches(string normalized) => Exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || Globs.Any(g => g.IsMatch(normalized));
+        public bool Matches(string normalized) => Exact.Contains(normalized, StringComparer.OrdinalIgnoreCase) || Globs.Any(g => g.Matches(normalized));
     }
 
     public CompileItemOwnership(IReadOnlyList<ProjectInfo> projects) {
