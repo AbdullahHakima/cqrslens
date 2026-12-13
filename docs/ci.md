@@ -46,9 +46,10 @@ update a sticky pull request comment marked with
 
 - When `diff-base` is omitted on a `pull_request` workflow, the Action fetches
   `origin/$GITHUB_BASE_REF` into a temporary worktree and runs `--diff` against
-  the base branch automatically.
+  the base branch automatically for folder inputs. For a solution or project
+  file, supply `diff-base` explicitly (see [matching worktrees](#compare-the-same-solution-in-two-worktrees)).
 - You can also pass an explicit `diff-base` path (either a base `ARCHITECTURE.json`
-  file or a base checkout folder) and `diff-output` path (defaults to
+  file, a matching solution/project file or a base checkout folder) and `diff-output` path (defaults to
   `cqrslens-diff.md`).
 - Subsequent pushes to the same pull request update the existing CqrsLens comment
   in place rather than creating duplicate comments.
@@ -110,7 +111,7 @@ cqrslens src \
 ```
 
 - `--diff PATH_OR_JSON` compares the current scan against a base
-  `ARCHITECTURE.json` report or a base solution folder.
+  `ARCHITECTURE.json` report, corresponding checkout folder or matching solution/project file.
 - `--diff-output FILE` writes the architecture diff report as PR-comment-ready
   Markdown (with `<!-- cqrslens-architecture-diff -->` and a Mermaid CQRS delta
   diagram) or as structured JSON when `FILE` ends with `.json`.
@@ -131,6 +132,35 @@ cqrslens src \
 Scan diagnostics remain in the full report and the summary. Strict checks still
 skip when a scan is incomplete or ambiguous; new error annotations may still be
 useful, but `--strict` will not fail on low-confidence data.
+
+### Compare the same solution in two worktrees
+
+For a solution or project scan, compare the same input on each branch. For
+example, with `Shop.slnx` at the root of both checkouts:
+
+```bash
+git worktree add --detach ../shop-base origin/main
+cqrslens Shop.slnx --diff ../shop-base --diff-output changes.md --strict
+# Equivalently, name the corresponding file for a single selection:
+cqrslens Shop.slnx --diff ../shop-base/Shop.slnx --diff-output changes.md --strict
+```
+
+For `.sln`, `.slnx` or `.slnf`, the CLI reads **each checkout's membership**.
+An unrelated project elsewhere in the base folder is not a removal. A project
+that the base solution lists but the head solution omits still appears as removed,
+even when its files remain on disk.
+
+- Point `--diff` at the base equivalent of the scan root (the common folder of
+  the selected file and its projects). The relative path of the selected file
+  must match. For example, use `cqrslens src/Shop/Shop.csproj --diff ../shop-base/src/Shop`.
+- For multiple solutions, use a base folder containing **all** matching files.
+  A missing file, missing listed project or mismatched scope stops the CLI with
+  exit code `1` before it writes reports or a baseline. If a renamed solution
+  or changed layout moves the common scan root, the CLI won't guess how to
+  remap project paths. Compare equivalent full folders on both sides instead.
+- Folder-to-folder comparisons are unchanged. Saved JSON snapshots do not record
+  which solution selected the projects. Generate the base snapshot from the same
+  selection; the CLI cannot verify that match.
 
 ### Review project references that close loops
 

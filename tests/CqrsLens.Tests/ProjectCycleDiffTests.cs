@@ -97,7 +97,8 @@ public sealed class ProjectCycleDiffTests
         foreach (var flags in new[] { Array.Empty<string>(), new[] { "--legacy-diff-json" } })
             Assert.Equal(Diff(head, snapshot, extension: "json", extra: flags).Text,
                 Diff(head, before.Root, extension: "json", extra: flags).Text);
-        head.File("Subset.slnx", """<Solution><Project Path="A/A.csproj" /><Project Path="B/B.csproj" /></Solution>""");
+        foreach (var fx in new[] { before, head })
+            fx.File("Subset.slnx", """<Solution><Project Path="A/A.csproj" /><Project Path="B/B.csproj" /></Solution>""");
         var scoped = Diff(head, before.Root, scope: Path.Combine(head.Root, "Subset.slnx")).Text;
         Assert.DoesNotContain(Heading, scoped);
         Assert.Contains("matching folders", scoped);

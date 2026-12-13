@@ -338,7 +338,7 @@ public static class CliParser {
                     ("--baseline FILE", "Compare checks with a baseline; --strict then fails only on new errors."),
                     ("--write-baseline FILE", "Record current checks as the baseline, then continue."),
                     ("--sarif FILE", "Also write SARIF 2.1.0 for code scanning."),
-                    ("--diff PATH_OR_JSON", "Compare against a base ARCHITECTURE.json or solution folder."),
+                    ("--diff PATH_OR_JSON", "Compare against base JSON, a matching checkout folder, or the same solution/project file."),
                     ("--legacy-diff-json", "Use schema 1 JSON without endpoint changes. Requires --diff-output FILE.json."),
                     ("--diff-output FILE", "Write the architecture diff report (.md for PR comments, or .json)."),
                     ("--github-annotations", "Emit file/line GitHub Actions annotations."),

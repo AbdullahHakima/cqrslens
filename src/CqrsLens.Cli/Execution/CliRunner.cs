@@ -189,11 +189,12 @@ public static class CliRunner {
 
     internal static class DiffProcessor {
         public static ArchitectureDiff? Run(string? diffPath, string? diffOutputPath, AnalysisMode analysisMode,
-            AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null, bool legacyJson = false) {
+            AnalysisOptions analysisOptions, AnalysisResult result, string? ciRoot, bool analysisModeSpecified = false, string? baselinePath = null,
+            bool legacyJson = false, ScanTarget? baseTarget = null) {
             if (diffPath is null) return null;
             // Keep the folder scan for path-level evidence: snapshot references contain only project names.
             var (baseline, scan) = ArchitectureDiffer.ArchitectureSnapshotLoader.LoadSnapshot(
-                diffPath, analysisMode, analysisOptions, analysisModeSpecified, baselinePath);
+                diffPath, analysisMode, analysisOptions, analysisModeSpecified, baselinePath, baseTarget);
             var diff = ArchitectureDiffer.Compare(baseline, JsonReportGenerator.CreateDocument(result));
             diff.CycleEvidence = ProjectCycleDiff.Compare(scan, result, analysisOptions.ProjectScope is not null,
                 diff.Checks.NewFindings.Any(c => c.Code == ArchitectureChecker.CircularProjectDependencyCode));
@@ -403,6 +404,7 @@ public static class CliRunner {
         }
         public static int Run(CliOptions options, TextWriter stdout, TextWriter stderr) {
             var scan = ScanPreparer.Prepare(options);
+            var diffScope = DiffScope.Resolve(options, scan);
             var console = new ScanConsole(options, stdout);
             console.WriteBanner(scan.Watermark);
             var analysisOptions = scan.CreateAnalysisOptions(console.CreateProgressCallback());
@@ -426,10 +428,10 @@ public static class CliRunner {
             console.ClearProgress();
             var format = ReportFormatResolver.Resolve(options);
             var outputs = ReportOutputPathsResolver.Resolve(options, format);
-            InputProtection.ValidateScan(options, scan, outputs, diagrams);
+            InputProtection.ValidateScan(options, scan, outputs, diagrams, diffScope);
             BaselineProcessor.Apply(options, result);
             var diff = DiffProcessor.Run(options.DiffPath, outputs.Diff, scan.AnalysisMode, analysisOptions, result, scan.CiRoot, options.AnalysisModeSpecified,
-                options.BaselinePath, options.LegacyDiffJson);
+                options.BaselinePath, options.LegacyDiffJson, diffScope?.Target);
             ReportWriter.Write(result, options, scan, outputs, format, diff);
             if (options.ExportSvgDirectory is not null)
                 SvgExporter.Export(diagrams, options.ExportSvgDirectory);
