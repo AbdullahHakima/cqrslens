@@ -139,6 +139,16 @@ Every scan runs static architecture rules (configurable in `.cqrslens.json`) and
 | `UnpublishedNotification` | warning | A notification / domain event has handlers but no production publisher |
 | `AmbiguousProjectName` | warning | Duplicate project names make reference resolution ambiguous |
 
+**How job reachability works:** in both modes, a simple Quartz `IJob.Execute` can count as
+a production call site when it constructs a request and invokes a same-project static helper.
+The helper must open an Autofac `BeginLifetimeScope()`, resolve a MediatR `IMediator` or
+`ISender` from that scope, and pass its parameter unchanged to `Send`. This is a narrow
+source pattern, not proof of registration or execution. The JSON `dispatchCallSites` entry
+points to the job invocation. The helper's open-ended
+`Send(parameter)` can still appear in `unresolvedDispatches` because other callers are unknown.
+A mention, mixed forwarding/non-forwarding overloads, test-only calls, or a cross-project
+request without a resolved direct reference will not clear the warning.
+
 **Triage overlapping cycles:** run `cqrslens . --view overview -o overview.md` and look for
 **Cyclic project groups** under Architecture Checks. For example, if Billing and Orders
 reference each other, and Orders and Stock also reference each other, you get one row:
