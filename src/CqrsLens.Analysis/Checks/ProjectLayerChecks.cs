@@ -32,21 +32,43 @@ internal static class ProjectLayerChecks {
     private static void ReportCircularDependencies(AnalysisResult result, IReadOnlyDictionary<string, List<ProjectInfo>> projectsByName, List<CheckFinding> findings)
     {
         var graph = new ProjectCycleGraph(result, projectsByName);
-        var vertices = graph.Projects.Keys.OrderBy(k => k, ProjectCycleGraph.Comparer).ToArray();
-        var adjacency = new Dictionary<string, List<string>>(vertices.Length, ProjectCycleGraph.Comparer);
         var reportedCycles = new HashSet<string>(ProjectCycleGraph.Comparer);
+        void Emit(IReadOnlyList<string> ring) => EmitProjectCycle(ring, result, graph.Projects, reportedCycles, findings);
+        var components = ProjectComponents(graph, v => Emit([v]), out var adjacency);
+        foreach (var scc in components)
+            if (scc.Count > 1)
+                EnumerateElementaryCycles(scc, adjacency, ProjectCycleGraph.Comparer, MaxCyclesPerScc, MaxCycleLength, Emit);
+    }
+
+    private static List<List<string>> ProjectComponents(ProjectCycleGraph graph, Action<string> onSelfReference,
+        out Dictionary<string, List<string>> adjacency) {
+        var vertices = graph.Projects.Keys.OrderBy(k => k, ProjectCycleGraph.Comparer).ToArray();
+        adjacency = new Dictionary<string, List<string>>(vertices.Length, ProjectCycleGraph.Comparer);
         foreach (var v in vertices) {
             var neighbors = graph.Targets(graph.Projects[v]);
-            if (neighbors.Remove(v)) EmitProjectCycle([v], result, graph.Projects, reportedCycles, findings);
+            if (neighbors.Remove(v)) onSelfReference(v);
             adjacency[v] = neighbors.OrderBy(n => n, ProjectCycleGraph.Comparer).ToList();
         }
-        foreach (var scc in FindStronglyConnectedComponents(vertices, adjacency, ProjectCycleGraph.Comparer)) {
-            if (scc.Count < 2) continue;
-            scc.Sort(ProjectCycleGraph.Comparer);
-            EnumerateElementaryCycles(scc, adjacency, ProjectCycleGraph.Comparer, MaxCyclesPerScc, MaxCycleLength,
-                ring => EmitProjectCycle(ring, result, graph.Projects, reportedCycles, findings));
+        var components = FindStronglyConnectedComponents(vertices, adjacency, ProjectCycleGraph.Comparer);
+        foreach (var scc in components)
+            if (scc.Count > 1) scc.Sort(ProjectCycleGraph.Comparer);
+        return components;
+    }
+
+    // Use the entire resolved graph, not the bounded set of reported cycles. A member may
+    // participate only in loops beyond the cap. A self-reference is its own group only in isolation.
+    internal static IEnumerable<(IReadOnlyList<string> Members, string[] Example)> CyclicProjectGroups(AnalysisResult result) {
+        var graph = new ProjectCycleGraph(result, ArchitectureChecker.BuildProjectNameIndex(result));
+        var self = new HashSet<string>(ProjectCycleGraph.Comparer);
+        var components = ProjectComponents(graph, v => self.Add(v), out var adjacency);
+        foreach (var scc in components.Where(c => c.Count > 1 || self.Contains(c[0])).OrderBy(c => c[0], ProjectCycleGraph.Comparer)) {
+            var ring = scc.Count == 1 ? scc :
+                ShortestCycleThrough(scc[0], adjacency, ProjectCycleGraph.Comparer, scc.ToHashSet(ProjectCycleGraph.Comparer).Contains);
+            if (ring is null) continue;
+            yield return (scc, ring.Append(ring[0]).Select(key => graph.Projects[key].RelativePath(result.RootPath) ?? key).ToArray());
         }
     }
+
     private static void EmitProjectCycle(IReadOnlyList<string> ring, AnalysisResult result, IReadOnlyDictionary<string, ProjectInfo> projects,
         HashSet<string> reportedCycles, List<CheckFinding> findings) {
         if (ring.Count == 0) return;
@@ -144,24 +166,29 @@ internal static class ProjectLayerChecks {
         }
         // Every nontrivial SCC is cyclic. Bound enumeration, but never discard the only
         // evidence. One breadth-first traversal recovers a real cycle through the first vertex.
-        if (sccCycles == 0 && scc.Count > 1 && maxCyclesPerScc > 0) {
-            var start = scc[0];
-            var parents = new Dictionary<string, string>(comparer) { [start] = start };
-            var queue = new Queue<string>();
-            queue.Enqueue(start);
-            while (queue.TryDequeue(out var node)) {
-                foreach (var next in adjacency[node]) {
-                    if (!rank.ContainsKey(next)) continue;
-                    if (comparer.Equals(next, start)) {
-                        var ring = new List<string> { node };
-                        while (!comparer.Equals(ring[^1], start)) ring.Add(parents[ring[^1]]);
-                        ring.Reverse();
-                        onCycle(ring);
-                        return;
-                    }
-                    if (parents.TryAdd(next, node)) queue.Enqueue(next);
+        if (sccCycles == 0 && scc.Count > 1 && maxCyclesPerScc > 0 &&
+            ShortestCycleThrough(scc[0], adjacency, comparer, rank.ContainsKey) is { } ring)
+            onCycle(ring);
+    }
+
+    // The returned ring does not repeat the start vertex, matching the enumeration callback.
+    private static List<string>? ShortestCycleThrough(string start, Dictionary<string, List<string>> adjacency,
+        StringComparer comparer, Func<string, bool> inComponent) {
+        var parents = new Dictionary<string, string>(comparer) { [start] = start };
+        var queue = new Queue<string>();
+        queue.Enqueue(start);
+        while (queue.TryDequeue(out var node)) {
+            foreach (var next in adjacency[node]) {
+                if (!inComponent(next)) continue;
+                if (comparer.Equals(next, start)) {
+                    var ring = new List<string> { node };
+                    while (!comparer.Equals(ring[^1], start)) ring.Add(parents[ring[^1]]);
+                    ring.Reverse();
+                    return ring;
                 }
+                if (parents.TryAdd(next, node)) queue.Enqueue(next);
             }
         }
+        return null;
     }
 }

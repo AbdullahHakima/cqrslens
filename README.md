@@ -139,6 +139,20 @@ Every scan runs static architecture rules (configurable in `.cqrslens.json`) and
 | `UnpublishedNotification` | warning | A notification / domain event has handlers but no production publisher |
 | `AmbiguousProjectName` | warning | Duplicate project names make reference resolution ambiguous |
 
+**Triage overlapping cycles:** run `cqrslens . --view overview -o overview.md` and look for
+**Cyclic project groups** under Architecture Checks. For example, if Billing and Orders
+reference each other, and Orders and Stock also reference each other, you get one row:
+
+| Size | Projects | Example reference loop |
+| ---: | --- | --- |
+| 3 | Billing, Orders, Stock | Billing/Billing.csproj → Orders/Orders.csproj → Billing/Billing.csproj |
+
+Inspect the `ProjectReference` entries on that path, then rescan: breaking one loop may
+leave another. Both full and overview Markdown group the whole scan by mutual reachability,
+including known cycles and projects beyond the per-group finding cap. The example is a
+shortest loop through the first sorted member, not a suggested edge to remove. Groups do
+not add findings or change baseline keys or exit codes.
+
 Adopt `--strict` incrementally on legacy codebases with a baseline ([`docs/baseline.md`](docs/baseline.md)):
 
 ```bash

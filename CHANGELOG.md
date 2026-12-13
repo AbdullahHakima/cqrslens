@@ -6,6 +6,11 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- **Cyclic project groups** in full and overview Markdown reports: one row per mutually
+  reachable set of projects, with a sample reference loop using scan-relative project
+  files. Membership is independent of the cycle finding cap. Checks, baselines and
+  `--strict` behavior are unchanged.
+
 - **Cross-solution microservices** ([design](docs/design/cross-solution-microservices.md)), identical in text and Roslyn mode:
   - Workspace topology for a folder with several solutions: solution roles (unit, duplicate, subset, aggregate), deployable
     units formed by shared host projects (service, orchestration, library, tests), evidence links and systems.
