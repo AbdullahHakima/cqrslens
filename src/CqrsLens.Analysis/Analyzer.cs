@@ -89,7 +89,7 @@ public static class Analyzer {
         phases.Record("Failure paths");
         HandlerMetricsAnalyzer.Analyze(parsedFiles, result);
         phases.Record("Handler metrics");
-        FlowAnalyzer.Analyze(parsedFiles, result);
+        FlowAnalyzer.Analyze(parsedFiles, result, serviceHierarchy);
         phases.Record("Flow graph");
         var systemContext = SystemEntrypointDiscovery.CreateContext(parsedFiles, result, serviceHierarchy, pathFilter);
         DataStoreDiscovery.Discover(systemContext);
