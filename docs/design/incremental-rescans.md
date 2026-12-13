@@ -23,6 +23,11 @@ declarations, members, constructor parameters, referenced names, failure mapping
 those parts with the current global indexes. That completion always runs, so a change in file A that affects the meaning of file
 B (a renamed base type, a new handler) is seen through the join, not through a stale cached answer.
 
+Handler metrics keep a weak cache per `SourceFile` with a second key: the handler name and line used to select a
+declaration. This lets a scan measure only the handlers it finds, even when another scan of the same file uses different
+markers. The cache retains syntax measurements, not syntax trees. Each scan counts fan-out against the current set of
+source types and recomputes partial handlers across their files. `CQRSLENS_DISABLE_CACHE=1` bypasses this cache too.
+
 ## Inputs that are not source files
 
 | Input | Reuse rule |

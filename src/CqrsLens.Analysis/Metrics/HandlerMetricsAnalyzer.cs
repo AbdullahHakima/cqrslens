@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,6 +12,11 @@ namespace CqrsLens;
 /// </summary>
 internal static class HandlerMetricsAnalyzer {
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview, DocumentationMode.None);
+
+    // The same source file may expose different handlers across scans (e.g. a new marker). Cache only
+    // the requested declarations, never a syntax tree, unrelated types, or the current scan's fan-out.
+    private static readonly ConditionalWeakTable<SourceFile, ConcurrentDictionary<(string Name, int Line),
+        HandlerMetricsCalculator.SyntaxMeasure>> Measures = new();
 
     public static void Analyze(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
         var targets = result.Handlers.Select(h => (h.Name, h.Location, Set: (Action<HandlerMetrics>)(m => h.Metrics = m)))
@@ -26,13 +33,25 @@ internal static class HandlerMetricsAnalyzer {
         foreach (var (file, _, _) in parsedFiles)
             if (SourceLocation.Create(file.Path, result.RootPath, file.Code, 0)?.File is { } relative) filesByRelativePath.TryAdd(relative, file);
 
+        var cache = !Analyzer.AnalysisWorkspaceCache.IsDisabled;
         foreach (var group in targets.GroupBy(t => t.Location!.File, StringComparer.Ordinal)) {
             if (!filesByRelativePath.TryGetValue(group.Key, out var file)) continue;
-            var declarations = Declarations(file);
-            foreach (var (name, location, set) in group)
-                if (FindDeclaration(declarations, name, location!.Line) is { } declaration)
-                    set(HandlerMetricsCalculator.Complete(HandlerMetricsCalculator.IsPartial(declaration)
-                        ? PartialMeasure(declaration, file) : HandlerMetricsCalculator.MeasureSyntax(declaration), sourceTypeNames));
+            var measures = cache ? Measures.GetValue(file, static _ => new(concurrencyLevel: 1, capacity: 1)) : null;
+            List<TypeDeclarationSyntax>? declarations = null;
+            foreach (var (name, location, set) in group) {
+                var key = (name, location!.Line);
+                if (measures is null || !measures.TryGetValue(key, out var measure)) {
+                    var declaration = FindDeclaration(declarations ??= Declarations(file), name, location.Line);
+                    if (declaration is null) continue;
+                    // Partial results depend on other files and must be recomputed for this scan.
+                    if (HandlerMetricsCalculator.IsPartial(declaration)) measure = PartialMeasure(declaration, file);
+                    else {
+                        measure = HandlerMetricsCalculator.MeasureSyntax(declaration);
+                        measures?.TryAdd(key, measure);
+                    }
+                }
+                set(HandlerMetricsCalculator.Complete(measure, sourceTypeNames));
+            }
         }
 
         // A partial handler is measured over all its declarations in the project, the located one first (see ComponentMetricsAnalyzer).
