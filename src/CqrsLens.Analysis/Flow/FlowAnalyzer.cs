@@ -22,7 +22,7 @@ internal static partial class FlowAnalyzer {
     private static readonly Dictionary<string, string> EmptyStrings = new(StringComparer.Ordinal);
     private static readonly HashSet<string> EmptySet = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, List<string>> EmptyLists = new(StringComparer.Ordinal);
-    public static void Analyze(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
+    public static void Analyze(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result, TypeHierarchy hierarchy) {
         if (result.Requests.Count == 0 && result.Notifications.Count == 0) return;
         result.FlowAnalyzed = true;
         var testProjects = result.Projects.Where(p => string.Equals(p.Layer, "Tests", StringComparison.OrdinalIgnoreCase))
@@ -35,6 +35,7 @@ internal static partial class FlowAnalyzer {
             result.Handlers.Select(h => h.FullName).ToHashSet(StringComparer.Ordinal),
             result.NotificationHandlers.Select(h => h.FullName).ToHashSet(StringComparer.Ordinal), testProjects);
         foreach (var (file, scan, mask) in parsedFiles) { if (ContainsDispatchName(file.Code, mask)) ScanFile(ctx, file, scan, mask); }
+        JobDispatchResolver.AddSites(parsedFiles, result, hierarchy, testProjects);
         AddEndpointToRequestEdges(result);
         AddRequestToHandlerEdges(result);
         AddHandlerToDbContextEdges(result, parsedFiles);

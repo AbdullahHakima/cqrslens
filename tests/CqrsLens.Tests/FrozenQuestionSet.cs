@@ -122,7 +122,7 @@ internal static class FrozenQuestionSet
     /// <summary>Pinned corpus counts, cited by the derivations below.</summary>
     internal const string FrozenCountsNote =
         "northwind 19/19/4/2/2 (requests/handlers/validators/behaviors/DbContexts) 0E/8W; " +
-        "eshop 8/8/4/3/4 0/5; modular 105/105/5/0/4 0/204; ABP 0/0/13/0/80 0/4. " +
+        "eshop 8/8/4/3/4 0/5; modular 105/105/5/0/4 0/189; ABP 0/0/13/0/80 0/4. " +
         "Direct handlerToDbContext edges and DI-resolved handlerToDbContextResolved edges are distinct.";
 
     internal static string Root(FrozenCorpus corpus) => corpus switch
@@ -357,8 +357,8 @@ internal static class FrozenQuestionSet
     /// <summary>
     /// Frozen filtered-check queries. The expected totals are the measured rule census of the frozen
     /// scans: northwind 8W = CommandWithoutValidator 8; eshop 5W = CommandWithoutValidator 5;
-    /// modular 204W = CommandWithoutValidator 71 +
-    /// OrphanNotification 62 + UnpublishedNotification 17 + UnreachableRequest 54; ABP 4W =
+    /// modular 189W = CommandWithoutValidator 71 +
+    /// OrphanNotification 62 + UnpublishedNotification 17 + UnreachableRequest 39; ABP 4W =
     /// AmbiguousProjectName 3 + ApplicationLayerViolation 1 (0E; ABP's additional diagnostics are not
     /// findings).
     /// </summary>
@@ -369,15 +369,15 @@ internal static class FrozenQuestionSet
             Rules: ["CommandWithoutValidator"], Severity: null, Target: null, Limit: 0,
             ExpectedTotal: 71, ExpectedShown: 71,
             ExpectedMarkers: ["rules=`CommandWithoutValidator`", "AcceptMeetingGroupProposalCommand"],
-            Derivation: "modular's 204 warnings are CommandWithoutValidator 71 + OrphanNotification 62 + " +
-                        "UnpublishedNotification 17 + UnreachableRequest 54 (measured rule census of the scan)."),
+            Derivation: "modular's 189 warnings are CommandWithoutValidator 71 + OrphanNotification 62 + " +
+                        "UnpublishedNotification 17 + UnreachableRequest 39 (measured rule census of the scan)."),
 
         new FrozenCheckQuery(
             "A2-CHK-02-severity-alone", FrozenCorpus.Modular,
             Rules: [], Severity: "warning", Target: null, Limit: 0,
-            ExpectedTotal: 204, ExpectedShown: 204,
+            ExpectedTotal: 189, ExpectedShown: 189,
             ExpectedMarkers: ["severity=`warning`", "[WARN]"],
-            Derivation: "modular's frozen count is 0E/204W; filtering to warnings keeps every finding."),
+            Derivation: "modular's frozen count is 0E/189W; filtering to warnings keeps every finding."),
 
         new FrozenCheckQuery(
             "A2-CHK-03-paged-rule", FrozenCorpus.Modular,
@@ -431,10 +431,10 @@ internal static class FrozenQuestionSet
         new FrozenCheckQuery(
             "A2-CHK-10-corpus-scale-paging", FrozenCorpus.Modular,
             Rules: [], Severity: "warning", Target: null, Limit: 50,
-            ExpectedTotal: 204, ExpectedShown: 50,
-            ExpectedMarkers: ["**Showing**: 50 (limit 50)", "_+154 more matching finding(s)"],
-            Derivation: "modular's frozen warning set is 204 findings; a page size of 50 prints 50 and " +
-                        "counts the remaining 154 without printing them."),
+            ExpectedTotal: 189, ExpectedShown: 50,
+            ExpectedMarkers: ["**Showing**: 50 (limit 50)", "_+139 more matching finding(s)"],
+            Derivation: "modular's frozen warning set is 189 findings; a page size of 50 prints 50 and " +
+                        "counts the remaining 139 without printing them."),
     };
 
     // ------------------------------------------------------------ A2: structured trace_slice
@@ -693,17 +693,17 @@ internal static class FrozenQuestionSet
         new FrozenGroupingQuery(
             "A3-GRP-01-modular-all", FrozenCorpus.Modular,
             Rules: [], Severity: null, Target: null, Limit: 0,
-            ExpectedMatching: 204, ExpectedGroups: 18, ExpectedShownGroups: 18,
+            ExpectedMatching: 189, ExpectedGroups: 18, ExpectedShownGroups: 18,
             ExpectedMarkers:
             [
                 "- **Grouped by**: project",
-                "- **Matching findings**: 204",
+                "- **Matching findings**: 189",
                 "- **Projects**: 18",
-                "- **Errors**: 0 · **Warnings**: 204",
+                "- **Errors**: 0 · **Warnings**: 189",
                 "**`CompanyName.MyMeetings.Modules.Meetings.Application`** — **47** finding(s): 0 error(s), 47 warning(s)",
                 "  - `CommandWithoutValidator` × 27",
             ],
-            Derivation: "modular's frozen 0E/204W set spans 18 projects; the largest is Meetings.Application with 47, " +
+            Derivation: "modular's frozen 0E/189W set spans 18 projects; the largest is Meetings.Application with 47, " +
                         "27 of which are CommandWithoutValidator."),
 
         new FrozenGroupingQuery(
@@ -761,7 +761,7 @@ internal static class FrozenQuestionSet
         new FrozenGroupingQuery(
             "A3-GRP-06-modular-paged", FrozenCorpus.Modular,
             Rules: [], Severity: null, Target: null, Limit: 3,
-            ExpectedMatching: 204, ExpectedGroups: 18, ExpectedShownGroups: 3,
+            ExpectedMatching: 189, ExpectedGroups: 18, ExpectedShownGroups: 3,
             ExpectedMarkers:
             [
                 "- **Projects**: 18 (showing 3, limit 3)",
@@ -780,8 +780,8 @@ internal static class FrozenQuestionSet
             "northwind frozen count 0E/8W"),
         new FrozenGroupingReconciliation(FrozenCorpus.Eshop, 5,
             "eshop frozen count 0E/5W"),
-        new FrozenGroupingReconciliation(FrozenCorpus.Modular, 204,
-            "modular frozen count 0E/204W"),
+        new FrozenGroupingReconciliation(FrozenCorpus.Modular, 189,
+            "modular frozen count 0E/189W"),
         new FrozenGroupingReconciliation(FrozenCorpus.Abp, 4,
             "ABP frozen count 0E/4W"),
     };
