@@ -116,6 +116,19 @@ A streamed `--slice` honors strict checks, baselines and side files. Use `-o` wi
 
 ## Output Formats
 
+### Reading the first page
+
+Start with **Review first** in a [Markdown report](sample-output/ARCHITECTURE.md#review-first)
+or the HTML portal. It appears in both full and overview reports when there are active findings.
+With a baseline, the preview covers only new findings. It shows up to three groups by severity
+and rule. Errors come first, then larger groups, with rule codes breaking ties.
+
+Each row suggests a check and points to an example file, line and column when available.
+For example, `UnreachableRequest` means the scanner found a handler but could not locate a
+production caller. Check the dispatch site and any custom wrappers before removing the request.
+Follow **See architecture checks** for the full list or, in overview mode, the breakdown by rule and module.
+If the report says **Scan incomplete**, review the diagnostics in the full report before trusting a zero count.
+
 ### HTML Portal (`--format html`)
 
 Generates a single portable `ARCHITECTURE.html` portal featuring:
