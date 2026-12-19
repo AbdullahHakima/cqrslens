@@ -35,22 +35,10 @@ internal static class ComponentMetricsAnalyzer {
             }).ToList();
     }
 
-    public static void Analyze(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
-        var filesByRelativePath = new Dictionary<string, SourceFile>(StringComparer.Ordinal);
-        var sourceTypeNames = new HashSet<string>(StringComparer.Ordinal);
-        var classesBySimpleName = new Dictionary<string, List<CSharpScanner.ClassDecl>>(StringComparer.Ordinal);
-        var classFiles = new Dictionary<CSharpScanner.ClassDecl, SourceFile>(ReferenceEqualityComparer.Instance);
-        foreach (var (file, scan, _) in parsedFiles) {
-            if (SourceLocation.Create(file.Path, result.RootPath, file.Code, 0)?.File is { } relative) filesByRelativePath.TryAdd(relative, file);
-            foreach (var c in scan.Classes) {
-                sourceTypeNames.Add(c.Name);
-                if (!classesBySimpleName.TryGetValue(c.Name, out var list)) classesBySimpleName[c.Name] = list = new();
-                list.Add(c);
-                classFiles[c] = file;
-            }
-            foreach (var i in scan.InterfaceDecls) sourceTypeNames.Add(i.Name);
-        }
-
+    public static void Analyze(SystemEntrypointDiscovery.Context scan) {
+        var result = scan.Result;
+        var filesByRelativePath = scan.FilesByRelativePath;
+        var classesBySimpleName = scan.ClassesBySimpleName;
         var excluded = result.Handlers.Select(h => (h.Location, (string?)h.Name))
             .Concat(result.NotificationHandlers.Select(h => (h.Location, (string?)h.Name)))
             .Concat(result.Validators.Select(v => (v.Location, (string?)v.Name)))
@@ -65,7 +53,8 @@ internal static class ComponentMetricsAnalyzer {
             if (at is not null) candidates.Add(new Candidate(ComponentKind.Endpoint, at.File, at.Line, null));
         var efEntities = result.DbContexts.SelectMany(c => c.Entities).Where(e => e.Location is not null).ToList();
         foreach (var entity in efEntities) candidates.Add(new Candidate(ComponentKind.Entity, entity.Location!.File, entity.Location.Line, entity.Name));
-        foreach (var (decl, file) in classFiles) {
+        foreach (var (decl, entry) in scan.FileByClass) {
+            var file = entry.File;
             if (decl.IsAbstract || !IsDomainType(decl, classesBySimpleName)) continue;
             if (SourceLocation.Create(file.Path, result.RootPath, file.Code, decl.NameIndex) is { } at)
                 candidates.Add(new Candidate(ComponentKind.Entity, at.File, at.Line, decl.Name));
@@ -111,7 +100,7 @@ internal static class ComponentMetricsAnalyzer {
             result.ComponentMetrics.Add(new ComponentMetricsInfo {
                 Name = declaration.Identifier, FullName = declaration.FullName, Kind = kind, ProjectName = file.ProjectName,
                 Location = SourceLocation.FromLine(file.Path, result.RootPath, declaration.IdentifierLine, declaration.IdentifierColumn),
-                Metrics = HandlerMetricsCalculator.Complete(declaration.IsPartial ? PartialMeasure(declaration, file) : declaration.Measure, sourceTypeNames),
+                Metrics = HandlerMetricsCalculator.Complete(declaration.IsPartial ? PartialMeasure(declaration, file) : declaration.Measure, scan.SourceTypeNames),
             });
         }
         result.ComponentMetrics.Sort((a, b) => {
@@ -125,7 +114,7 @@ internal static class ComponentMetricsAnalyzer {
         HandlerMetricsCalculator.SyntaxMeasure PartialMeasure(Declaration listed, SourceFile listedFile) {
             var parts = new List<HandlerMetricsCalculator.SyntaxMeasure> { listed.Measure };
             if (!classesBySimpleName.TryGetValue(listed.Identifier, out var sameName)) return listed.Measure;
-            var files = sameName.Select(c => classFiles[c]).Append(listedFile)
+            var files = sameName.Select(c => scan.FileByClass[c].File).Append(listedFile)
                 .Where(f => HandlerMetricsCalculator.SameProject(result.Projects, f, listedFile) &&
                     (PathComparer.Ordinal.Equals(f.Path, listedFile.Path) || !HandlerMetricsCalculator.IsGeneratedFileName(f.Path)))
                 .DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);

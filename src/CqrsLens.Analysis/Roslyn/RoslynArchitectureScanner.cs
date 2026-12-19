@@ -13,7 +13,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
         "IPipelineBehavior", "AbstractValidator", "IValidator", "Validator", "DbContext", "DbContextOptions", "DbSet", "IdentityDbContext",
     };
     public void Scan(SourceWorkspace workspace, IReadOnlySet<string> markers, IReadOnlySet<string> handlerMarkers, AnalysisResult result) {
-        var allFiles = workspace.Files.ToList();
+        var allFiles = workspace.Files;
         var ordered = workspace.SuccessfullyParsed.OrderBy(f => f.File.Path, StringComparer.OrdinalIgnoreCase)
             .Select(f => (File: f.File, Scan: f.Scan!)).ToList();
         var injectedByPath = TextArchitectureScanner.ApplyGlobalUsings(ordered, result.Projects);
@@ -29,6 +29,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
         Compilation? compilation = null;
         FactSession? facts = null;
         Dictionary<SyntaxTree, ComputedFacts>? computed = null;
+        var seen = new FactIndex(result);
         foreach (var project in allFiles.GroupBy(f => f.ProjectName ?? "", StringComparer.OrdinalIgnoreCase)) {
             var ownFiles = project.ToList();
             var projectLabel = string.IsNullOrEmpty(project.Key) ? "(no project)" : project.Key;
@@ -51,7 +52,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                 }
                 var projectParsed = parsedByProject is not null && parsedByProject.TryGetValue(project.Key, out var list) ? list
                     : new List<(SourceFile File, SyntaxTree Tree)>();
-                ScanProject(projectParsed, computed, scansByPath, hierarchy, markers, handlerRoots, result, projectLabel);
+                ScanProject(projectParsed, computed, scansByPath, hierarchy, markers, handlerRoots, result, seen, projectLabel);
             } catch (Exception ex) {
                 foreach (var file in ownFiles) result.RecordSkippedFile(file.Path);
                 result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.RoslynScanFailureCode,
@@ -78,7 +79,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
     /// </summary>
     private static void ScanProject(IReadOnlyList<(SourceFile File, SyntaxTree Tree)> projectParsed,
         IReadOnlyDictionary<SyntaxTree, ComputedFacts> computed, IReadOnlyDictionary<string, CSharpScanner.FileScan> scansByPath, TypeHierarchy hierarchy,
-        IReadOnlySet<string> markers, IReadOnlySet<string> handlerRoots, AnalysisResult result, string projectLabel) {
+        IReadOnlySet<string> markers, IReadOnlySet<string> handlerRoots, AnalysisResult result, FactIndex seen, string projectLabel) {
         var unresolved = new SortedSet<string>(StringComparer.Ordinal);
         SourceLocation? firstUnresolvedLoc = null;
         var fileFacts = new FileFacts[projectParsed.Count];
@@ -100,7 +101,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
             var file = projectParsed[i].File;
             scansByPath.TryGetValue(file.Path, out var fileScan);
             var current = fileFacts[i];
-            foreach (var fact in current.Facts) ApplyFact(fact, file, fileScan, hierarchy, markers, handlerRoots, result);
+            foreach (var fact in current.Facts) ApplyFact(fact, file, fileScan, hierarchy, markers, handlerRoots, result, seen);
             if (current.Error is not null) {
                 result.RecordSkippedFile(file.Path);
                 result.RecordDiagnostic(new AnalysisDiagnostic(AnalysisResult.RoslynScanFailureCode,
@@ -332,16 +333,44 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
             LocationOf(declaration.Identifier.GetLocation(), rootPath), dbSets.ToArray()));
     }
 
-    /// <summary>Adds one fact to the result, skipping shapes the result already has, exactly as the scan always did when it found them.</summary>
+    // Facts are applied serially, across projects, in source order. Keep the declaration parts separate:
+    // a nested type and a namespace can have the same dotted name. Targets also need the semantic hint.
+    private readonly record struct TypeKey(string? Project, string Namespace, string Name, IReadOnlyList<string> Containers) {
+        public bool Equals(TypeKey other) => Project == other.Project && Namespace == other.Namespace &&
+            Name == other.Name && Containers.SequenceEqual(other.Containers);
+        public override int GetHashCode() {
+            var hash = new HashCode();
+            hash.Add(Project);
+            hash.Add(Namespace);
+            hash.Add(Name);
+            foreach (var container in Containers) hash.Add(container);
+            return hash.ToHashCode();
+        }
+    }
+    private readonly record struct TargetKey(string Owner, string? Project, string Name, string? Namespace, string? Hint);
+
+    private sealed class FactIndex(AnalysisResult result) {
+        public readonly HashSet<TypeKey> Requests = result.Requests.Select(r => new TypeKey(r.ProjectName, r.Namespace, r.Name, r.ContainingTypes)).ToHashSet();
+        public readonly HashSet<TypeKey> Notifications = result.Notifications.Select(n => new TypeKey(n.ProjectName, n.Namespace, n.Name, n.ContainingTypes)).ToHashSet();
+        public readonly HashSet<TypeKey> Contexts = result.DbContexts.Select(c => new TypeKey(c.ProjectName, c.Namespace, c.Name, c.ContainingTypes)).ToHashSet();
+        public readonly HashSet<TargetKey> Handlers = result.Handlers.Select(h =>
+            new TargetKey(h.FullName, h.ProjectName, h.RequestName, h.RequestNamespace, h.RequestFullNameHint)).ToHashSet();
+        public readonly HashSet<TargetKey> NotificationHandlers = result.NotificationHandlers.Select(h =>
+            new TargetKey(h.FullName, h.ProjectName, h.NotificationName, h.NotificationNamespace, h.NotificationFullNameHint)).ToHashSet();
+        public readonly HashSet<TargetKey> Validators = result.Validators.Select(v =>
+            new TargetKey(v.FullName, v.ProjectName, v.TargetType, v.TargetNamespace, v.TargetFullNameHint)).ToHashSet();
+        public readonly HashSet<(string Name, string? Project, string? File)> Behaviors =
+            result.Behaviors.Select(b => (b.Name, b.ProjectName, b.Location?.File)).ToHashSet();
+    }
+
     private static void ApplyFact(ShapeFact fact, SourceFile file, CSharpScanner.FileScan? fileScan, TypeHierarchy hierarchy,
-        IReadOnlySet<string> markers, IReadOnlySet<string> handlerRoots, AnalysisResult result) {
+        IReadOnlySet<string> markers, IReadOnlySet<string> handlerRoots, AnalysisResult result, FactIndex seen) {
         switch (fact) {
             case NonConcreteRequestFact f:
                 result.NonConcreteRequestNames.Add(f.Name);
                 break;
             case RequestFact f: {
-                if (result.Requests.Any(r => r.Name == f.Name && r.ProjectName == f.ProjectName && r.Namespace == f.Namespace && r.ContainingTypes.SequenceEqual(f.ContainingTypes)))
-                    break;
+                if (!seen.Requests.Add(new TypeKey(f.ProjectName, f.Namespace, f.Name, f.ContainingTypes))) break;
                 var request = new CqrsRequest {
                     Name = f.Name, Namespace = f.Namespace, ResponseType = f.ResponseType, ProjectName = f.ProjectName, ViaMarker = f.ViaMarker, Location = f.Location,
                 };
@@ -351,8 +380,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                 break;
             }
             case NotificationFact f: {
-                if (result.Notifications.Any(n => n.Name == f.Name && n.ProjectName == f.ProjectName && n.Namespace == f.Namespace && n.ContainingTypes.SequenceEqual(f.ContainingTypes)))
-                    break;
+                if (!seen.Notifications.Add(new TypeKey(f.ProjectName, f.Namespace, f.Name, f.ContainingTypes))) break;
                 var notification = new CqrsNotification { Name = f.Name, Namespace = f.Namespace, ProjectName = f.ProjectName, ViaMarker = f.ViaMarker, Location = f.Location };
                 notification.ContainingTypes.AddRange(f.ContainingTypes);
                 result.Notifications.Add(notification);
@@ -360,8 +388,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
             }
             case HandlerFact f: {
                 var o = f.Owner;
-                if (result.Handlers.Any(h => h.FullName == o.FullName && h.ProjectName == o.ProjectName && h.RequestName == f.TargetName && h.RequestNamespace == f.TargetNamespace && h.RequestFullNameHint == f.TargetHint))
-                    break;
+                if (!seen.Handlers.Add(new TargetKey(o.FullName, o.ProjectName, f.TargetName, f.TargetNamespace, f.TargetHint))) break;
                 var handler = new HandlerInfo {
                     Name = o.Name, Namespace = o.Namespace, RequestName = f.TargetName, RequestNamespace = f.TargetNamespace,
                     RequestFullNameHint = f.TargetHint, ProjectName = o.ProjectName, Location = o.Location,
@@ -373,8 +400,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
             }
             case NotificationHandlerFact f: {
                 var o = f.Owner;
-                if (result.NotificationHandlers.Any(h => h.FullName == o.FullName && h.ProjectName == o.ProjectName && h.NotificationName == f.TargetName && h.NotificationNamespace == f.TargetNamespace && h.NotificationFullNameHint == f.TargetHint))
-                    break;
+                if (!seen.NotificationHandlers.Add(new TargetKey(o.FullName, o.ProjectName, f.TargetName, f.TargetNamespace, f.TargetHint))) break;
                 var handler = new NotificationHandlerInfo {
                     Name = o.Name, Namespace = o.Namespace, NotificationName = f.TargetName, NotificationNamespace = f.TargetNamespace,
                     NotificationFullNameHint = f.TargetHint, ProjectName = o.ProjectName, Location = o.Location,
@@ -386,8 +412,7 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
             }
             case ValidatorFact f: {
                 var o = f.Owner;
-                if (result.Validators.Any(v => v.FullName == o.FullName && v.ProjectName == o.ProjectName && v.TargetType == f.TargetName && v.TargetNamespace == f.TargetNamespace && v.TargetFullNameHint == f.TargetHint))
-                    break;
+                if (!seen.Validators.Add(new TargetKey(o.FullName, o.ProjectName, f.TargetName, f.TargetNamespace, f.TargetHint))) break;
                 var validator = new ValidatorInfo {
                     Name = o.Name, Namespace = o.Namespace, TargetType = f.TargetName, TargetNamespace = f.TargetNamespace,
                     TargetFullNameHint = f.TargetHint, ProjectName = o.ProjectName, Location = o.Location,
@@ -398,15 +423,12 @@ internal sealed partial class RoslynArchitectureScanner : IArchitectureScanner {
                 break;
             }
             case BehaviorFact f: {
-                var seen = SeenBehaviors.GetOrCreateValue(result);
-                if (!seen.Add(f.Key)) break;
-                if (result.Behaviors.Any(b => b.Name == f.Name && b.ProjectName == f.ProjectName && b.Location?.File == f.Location?.File)) break;
+                if (!SeenBehaviors.GetOrCreateValue(result).Add(f.Key) || !seen.Behaviors.Add((f.Name, f.ProjectName, f.Location?.File))) break;
                 result.Behaviors.Add(new BehaviorInfo { Name = f.Name, ProjectName = f.ProjectName, Location = f.Location });
                 break;
             }
             case DbContextFact f: {
-                if (result.DbContexts.Any(c => c.Name == f.Name && c.ProjectName == f.ProjectName && c.Namespace == f.Namespace && c.ContainingTypes.SequenceEqual(f.ContainingTypes)))
-                    break;
+                if (!seen.Contexts.Add(new TypeKey(f.ProjectName, f.Namespace, f.Name, f.ContainingTypes))) break;
                 var context = new DbContextInfo { Name = f.Name, Namespace = f.Namespace, ProjectName = f.ProjectName, Location = f.Location };
                 context.ContainingTypes.AddRange(f.ContainingTypes);
                 // Copies: the EF model builder fills EntityFullName in place, and a reused fact must not carry the previous scan's value.

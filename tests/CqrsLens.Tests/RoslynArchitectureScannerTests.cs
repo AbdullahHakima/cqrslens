@@ -297,6 +297,28 @@ public class RoslynArchitectureScannerTests
         Assert.Equal("Orders", set.Property);
     }
 
+    [Fact]
+    public void PartialHandlersKeepEachDistinctQualifiedTargetExactlyOnce()
+    {
+        var result = Scan([
+            Source("Contracts.cs", Contracts),
+            Source("Orders.cs", """
+                namespace Orders { public record Save : MediatR.IRequest; }
+                namespace Payments { public record Save : MediatR.IRequest; }
+                namespace App {
+                    public partial class Handler : MediatR.IRequestHandler<Orders.Save> { }
+                }
+                """),
+            Source("Payments.cs", """
+                namespace App;
+                public partial class Handler : MediatR.IRequestHandler<Orders.Save>, MediatR.IRequestHandler<Payments.Save> { }
+                """)
+        ]);
+
+        Assert.Equal(["Orders", "Payments"], result.Handlers.Select(h => h.RequestNamespace).Order(StringComparer.Ordinal));
+        Assert.All(result.Handlers, h => Assert.Equal("App.Handler", h.FullName));
+    }
+
     private static SourceFile Source(string path, string code)
         => new(path, code, "Shop.Application");
 

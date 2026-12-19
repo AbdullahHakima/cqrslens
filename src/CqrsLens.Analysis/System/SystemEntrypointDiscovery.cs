@@ -145,9 +145,18 @@ internal static partial class SystemEntrypointDiscovery {
         public Dictionary<string, List<HandlerInfo>> HandlersByFullName { get; private init; } = null!;
         public Dictionary<string, ServiceResolution> ResolutionBySignature { get; private init; } = null!;
         public Dictionary<string, ServiceResolution> OpenResolutionByIdentity { get; private init; } = null!;
-        public Dictionary<string, List<FlowEdge>> FlowEdgesByFrom { get; private init; } = null!;
-        public Dictionary<string, List<ResolvedEdge>> ResolvedEdgesByFrom { get; private init; } = null!;
-        public Dictionary<string, List<ServiceCallEdge>> ServiceCallEdgesByFrom { get; private init; } = null!;
+        // These edges are populated after service resolution. Index them only when tracing the finished graph.
+        private Dictionary<string, List<FlowEdge>>? _flows;
+        private Dictionary<string, List<ResolvedEdge>>? _resolved;
+        private Dictionary<string, List<ServiceCallEdge>>? _calls;
+        public Dictionary<string, List<FlowEdge>> FlowEdgesByFrom => _flows ??= GroupByKey(Result.FlowEdges, e => e.From);
+        public Dictionary<string, List<ResolvedEdge>> ResolvedEdgesByFrom => _resolved ??= GroupByKey(Result.ResolvedEdges, e => e.From);
+        public Dictionary<string, List<ServiceCallEdge>> ServiceCallEdgesByFrom => _calls ??= GroupByKey(Result.ServiceCallEdges, e => e.From);
+        public HashSet<string> SourceTypeNames { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, SourceFile> FilesByRelativePath { get; } = new(StringComparer.Ordinal);
+        public IReadOnlyList<string> Dependencies(CSharpScanner.ClassDecl decl) =>
+            FileByClass.TryGetValue(decl, out var entry)
+                ? GetClassDependencies(decl, entry.File.Code, entry.Mask, entry.Scan.Classes) : [];
         /// <summary>Every Aspire <c>AddProject</c> call that resolved to a scanned project (filled by <see cref="IntegrationFlowDiscovery"/>);
         /// the workspace topology reads it to see which solutions one AppHost deploys together.</summary>
         public List<(string ProjectName, string ResourceName, SourceLocation? Location)> AspireProjectCalls { get; } = new();
@@ -184,7 +193,7 @@ internal static partial class SystemEntrypointDiscovery {
         public bool IsTestFile(SourceFile file) => IsTestProject(file.ProjectName);
         public static void AddUniqueOrdinal(List<string> target, string value) => DeepSliceSyntax.AddUnique(target, value);
         public static Context Create(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
-            AnalysisResult result, TypeHierarchy? hierarchy = null, SourcePathFilter? pathFilter = null) {
+            AnalysisResult result, TypeHierarchy? hierarchy = null, SourcePathFilter? pathFilter = null, HandlerSliceAnalyzer.DbSetMappings? mappings = null) {
             hierarchy ??= new TypeHierarchy(parsedFiles.SelectMany(p => p.Scan.Classes), parsedFiles.SelectMany(p => p.Scan.InterfaceDecls));
             var testProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var projectsByName = new Dictionary<string, ProjectInfo>(StringComparer.OrdinalIgnoreCase);
@@ -218,7 +227,7 @@ internal static partial class SystemEntrypointDiscovery {
                 }
                 dbSetsByContext[ctx.FullName] = sets;
             }
-            var (byProp, byEntity, ctxNames) = HandlerSliceAnalyzer.BuildDbSetMappings(result, parsedFiles);
+            var (byProp, byEntity, ctxNames) = mappings ?? HandlerSliceAnalyzer.BuildDbSetMappings(result, parsedFiles);
             var reqByFull = new Dictionary<string, CqrsRequest>(StringComparer.Ordinal);
             var reqBySimple = new Dictionary<string, List<CqrsRequest>>(StringComparer.Ordinal);
             foreach (var r in result.Requests) {
@@ -226,16 +235,22 @@ internal static partial class SystemEntrypointDiscovery {
                 (reqBySimple.TryGetValue(r.Name, out var l) ? l : (reqBySimple[r.Name] = new())).Add(r);
             }
             var (resBySig, openById) = HandlerDbContextResolver.IndexResolutions(result.ServiceResolutions);
-            return new Context {
+            var context = new Context {
                 ParsedFiles = parsedFiles, Result = result, Hierarchy = hierarchy, PathFilter = pathFilter,
                 TestProjects = testProjects, ProjectsByName = projectsByName, Classes = classes, ClassByFullName = classByFull,
                 ClassesBySimpleName = classesBySimple, FileByClass = fileByClass,
                 DbContextsByFullName = dbContextsByFull, DbContextBySimpleCandidate = dbContextBySimple, DbSetsByProperty = byProp, DbSetsByEntity = byEntity,
                 DbContextTypeNames = ctxNames, DbSetsByContextFullName = dbSetsByContext, RequestsByFullName = reqByFull, RequestsBySimple = reqBySimple,
                 HandlersByFullName = GroupByKey(result.Handlers, h => h.FullName), ResolutionBySignature = resBySig,
-                OpenResolutionByIdentity = openById, FlowEdgesByFrom = GroupByKey(result.FlowEdges, e => e.From),
-                ResolvedEdgesByFrom = GroupByKey(result.ResolvedEdges, e => e.From), ServiceCallEdgesByFrom = GroupByKey(result.ServiceCallEdges, e => e.From),
+                OpenResolutionByIdentity = openById,
             };
+            foreach (var (file, scan, _) in parsedFiles) {
+                if (SourceLocation.Create(file.Path, result.RootPath, file.Code, 0)?.File is { } relative)
+                    context.FilesByRelativePath.TryAdd(relative, file);
+                foreach (var c in scan.Classes) context.SourceTypeNames.Add(c.Name);
+                foreach (var i in scan.InterfaceDecls) context.SourceTypeNames.Add(i.Name);
+            }
+            return context;
         }
         private static Dictionary<string, List<T>> GroupByKey<T>(IReadOnlyList<T> items, Func<T, string> selector)
             => items.GroupBy(selector, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);

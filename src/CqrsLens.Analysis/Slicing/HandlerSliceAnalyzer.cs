@@ -35,9 +35,11 @@ internal static partial class HandlerSliceAnalyzer {
         private static List<TVal> GetOrAdd<TKey, TVal>(Dictionary<TKey, List<TVal>> map, TKey key) where TKey : notnull
             => map.TryGetValue(key, out var list) ? list : (map[key] = new List<TVal>());
     }
-    internal static (Dictionary<string, string> DbSetsByProperty,
-        Dictionary<string, string> DbSetsByEntity, HashSet<string> DbContextTypeNames) BuildDbSetMappings(
-        AnalysisResult result, IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)>? parsedFiles = null) {
+    internal sealed record DbSetMappings(Dictionary<string, string> DbSetsByProperty, Dictionary<string, string> DbSetsByEntity,
+        HashSet<string> DbContextTypeNames);
+
+    internal static DbSetMappings BuildDbSetMappings(AnalysisResult result,
+        IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles) {
         var byProp = new Dictionary<string, string>(StringComparer.Ordinal);
         var byEntity = new Dictionary<string, string>(StringComparer.Ordinal);
         var strongEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -53,25 +55,23 @@ internal static partial class HandlerSliceAnalyzer {
             contextNames.Add(ctx.Name);
             foreach (var set in ctx.DbSets) RecordStrong(CSharpScanner.SimpleName(set.Entity), set.Property);
         }
-        if (parsedFiles is not null) {
-            foreach (var (file, scan, mask) in parsedFiles) {
-                if (!file.Code.Contains("DbSet<", StringComparison.Ordinal)) continue;
-                foreach (var m in DeepSliceSyntax.SafeMatches(DbSetMemberRegex(), file.Code)) {
-                    if (!mask.IsCode(m.Index)) continue;
-                    var entity = CSharpScanner.SimpleName(m.Groups["entity"].Value.Trim());
-                    var prop = m.Groups["prop"].Value.Trim();
-                    if (entity.Length == 0 || prop.Length == 0) continue;
-                    var iface = scan.InterfaceDecls.FirstOrDefault(i => m.Index >= i.BodySpan.Start && m.Index < i.BodySpan.End);
-                    if (iface is not null) contextNames.Add(iface.Name);
-                    else if (DeepSliceSyntax.InnermostClass(scan.Classes, m.Index) is { } cls) contextNames.Add(cls.Name);
-                    RecordStrong(entity, prop);
-                }
+        foreach (var (file, scan, mask) in parsedFiles) {
+            if (!file.Code.Contains("DbSet<", StringComparison.Ordinal)) continue;
+            foreach (var m in DeepSliceSyntax.SafeMatches(DbSetMemberRegex(), file.Code)) {
+                if (!mask.IsCode(m.Index)) continue;
+                var entity = CSharpScanner.SimpleName(m.Groups["entity"].Value.Trim());
+                var prop = m.Groups["prop"].Value.Trim();
+                if (entity.Length == 0 || prop.Length == 0) continue;
+                var iface = scan.InterfaceDecls.FirstOrDefault(i => m.Index >= i.BodySpan.Start && m.Index < i.BodySpan.End);
+                if (iface is not null) contextNames.Add(iface.Name);
+                else if (DeepSliceSyntax.InnermostClass(scan.Classes, m.Index) is { } cls) contextNames.Add(cls.Name);
+                RecordStrong(entity, prop);
             }
         }
         foreach (var ctx in result.DbContexts)
             foreach (var ent in ctx.Entities)
                 if (!string.IsNullOrEmpty(ent.Name)) byEntity.TryAdd(ent.Name, ent.Name);
-        return (byProp, byEntity, contextNames);
+        return new DbSetMappings(byProp, byEntity, contextNames);
     }
     internal static void RollupEffects(AnalysisResult result, Dictionary<string, List<HandlerInfo>>? handlersByFull = null) {
         handlersByFull ??= result.Handlers.GroupBy(h => h.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
@@ -86,15 +86,9 @@ internal static partial class HandlerSliceAnalyzer {
             }
         }
     }
-    internal static bool MightTouchDbSetInSpan(ReadOnlySpan<char> bodySpan,
-        Dictionary<string, string> dbSetsByProperty, Dictionary<string, string> dbSetsByEntity) {
-        if (dbSetsByEntity.Count > 0 && bodySpan.Contains(".Set<", StringComparison.Ordinal)) return true;
-        foreach (var prop in dbSetsByProperty.Keys)
-            if (bodySpan.Contains(prop, StringComparison.Ordinal)) return true;
-        return false;
-    }
-    internal static void Run(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
-        var (dbSetsByProperty, dbSetsByEntity, dbContextTypeNames) = BuildDbSetMappings(result, parsedFiles);
+    internal static void Run(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
+        DbSetMappings mappings, AnalysisResult result) {
+        var (dbSetsByProperty, dbSetsByEntity, dbContextTypeNames) = mappings;
         var notificationsBySimple = result.Notifications.GroupBy(n => n.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var requestsBySimple = result.Requests.GroupBy(r => r.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var handlersByFull = result.Handlers.GroupBy(h => h.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
@@ -108,7 +102,7 @@ internal static partial class HandlerSliceAnalyzer {
         }
         var collector = new Collector(seenTypes.Where(kv => kv.Value.Count > 1).Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal));
         IndexWrappers(parsedFiles, notificationsBySimple, collector);
-        IndexRepositories(parsedFiles, dbSetsByProperty, dbSetsByEntity, dbContextTypeNames, handlersByFull, notifHandlersByFull, collector);
+        IndexRepositories(parsedFiles, mappings, handlersByFull, notifHandlersByFull, collector);
         IndexMemberEvents(parsedFiles, notificationsBySimple, handlersByFull, notifHandlersByFull, collector);
         var index = new SliceIndex(dbSetsByProperty, dbSetsByEntity, dbContextTypeNames, collector.RepoEntitiesByType,
             notificationsBySimple, collector.WrapperNotificationsByInnerSimple, collector.MemberEvents, requestsBySimple);
@@ -147,16 +141,13 @@ internal static partial class HandlerSliceAnalyzer {
         }
     }
     private static void IndexRepositories(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
-        Dictionary<string, string> dbSetsByProperty, Dictionary<string, string> dbSetsByEntity,
-        HashSet<string> dbContextTypeNames, Dictionary<string, List<HandlerInfo>> handlersByFull,
+        DbSetMappings mappings, Dictionary<string, List<HandlerInfo>> handlersByFull,
         Dictionary<string, List<NotificationHandlerInfo>> notifHandlersByFull, Collector collector) {
+        var dbSetsByEntity = mappings.DbSetsByEntity;
         foreach (var (file, scan, mask) in parsedFiles) {
-            var hasDot = file.Code.Contains('.', StringComparison.Ordinal);
             foreach (var decl in scan.Classes) {
                 if (handlersByFull.ContainsKey(decl.FullName) || notifHandlersByFull.ContainsKey(decl.FullName) || decl.BodySpan.End <= decl.BodySpan.Start)
                     continue;
-                var bodyStart = decl.BodySpan.Start;
-                var bodyEnd = Math.Min(file.Code.Length, decl.BodySpan.End);
                 var classDeps = new List<string>();
                 ReceiverTypeMapBuilder.Extract(decl, file.Code, mask, scan.Classes, classDeps);
                 var touched = new List<string>();
@@ -170,14 +161,7 @@ internal static partial class HandlerSliceAnalyzer {
                 if (DeepSliceSyntax.SafeMatch(NamedRepositoryRegex(), decl.Name) is { Success: true } namedRepo &&
                     dbSetsByEntity.TryGetValue(namedRepo.Groups["entity"].Value, out var stemLabel))
                     DeepSliceSyntax.AddUnique(touched, stemLabel);
-                var bodySpan = file.Code.AsSpan(bodyStart, bodyEnd - bodyStart);
-                if (hasDot && (dbSetsByProperty.Count > 0 || dbSetsByEntity.Count > 0) && MightTouchDbSetInSpan(bodySpan, dbSetsByProperty, dbSetsByEntity)) {
-                    var bodyText = mask.CodeOnly(bodyStart, bodyEnd - bodyStart);
-                    Dictionary<string, string>? receiverTypes = null;
-                    ScanDbSetTouchesInBody(file.Code, bodyText, bodyStart, scan.Classes, decl, dbSetsByProperty, dbSetsByEntity, dbContextTypeNames,
-                        () => receiverTypes ??= ReceiverTypeMapBuilder.Build(decl, file.Code, mask, scan.Classes, dbSetsByProperty, dbContextTypeNames, collector.RepoEntitiesByType),
-                        touched);
-                }
+                ScanRepositoryTouches(file, scan, mask, decl, mappings, collector.RepoEntitiesByType, touched);
                 if (touched.Count == 0) continue;
                 var nonGeneric = ReceiverTypeMapBuilder.NonGenericInterfaceNames(decl);
                 foreach (var label in touched) {
@@ -187,13 +171,33 @@ internal static partial class HandlerSliceAnalyzer {
             }
         }
     }
-    private static void ScanDbSetTouchesInBody(string fullCode, string bodyText, int bodyStart, List<CSharpScanner.ClassDecl> classes,
+    internal static void ScanRepositoryTouches(SourceFile file, CSharpScanner.FileScan scan, SourceMask mask,
+        CSharpScanner.ClassDecl decl, DbSetMappings mappings, Dictionary<string, List<string>> repositories, List<string> touched, bool mappedOnly = false) {
+        var (properties, entities, contexts) = mappings;
+        var (start, end) = decl.BodySpan;
+        end = Math.Min(file.Code.Length, end);
+        if (end <= start || (properties.Count == 0 && entities.Count == 0)) return;
+        var body = file.Code.AsSpan(start, end - start);
+        if (!body.Contains('.')) return;
+        // Ordinary member access already checks the property dictionary. Preserve the narrower
+        // Set<T> gate for spaced calls that used to qualify only alongside a known property.
+        if (body.Contains("Set<", StringComparison.Ordinal) && !(entities.Count > 0 && body.Contains(".Set<", StringComparison.Ordinal))) {
+            var found = false;
+            foreach (var prop in properties.Keys)
+                if (body.Contains(prop, StringComparison.Ordinal)) { found = true; break; }
+            if (!found) return;
+        }
+        Dictionary<string, string>? receivers = null;
+        ScanDbSetTouchesInBody(file.Code, mask.CodeOnly(start, end - start), start, end, scan.Classes, decl, properties, entities, contexts,
+            () => receivers ??= ReceiverTypeMapBuilder.Build(decl, file.Code, mask, scan.Classes, properties, contexts, repositories), touched, mappedOnly: mappedOnly);
+    }
+
+    private static void ScanDbSetTouchesInBody(string fullCode, string input, int bodyStart, int bodyEnd, List<CSharpScanner.ClassDecl> classes,
         CSharpScanner.ClassDecl decl, Dictionary<string, string> dbSetsByProperty,
         Dictionary<string, string> dbSetsByEntity, HashSet<string> dbContextTypeNames,
-        Func<Dictionary<string, string>> getReceiverTypes, List<string> touched, SourceMask? mask = null) {
-        var input = mask is null ? bodyText : fullCode;
+        Func<Dictionary<string, string>> getReceiverTypes, List<string> touched, SourceMask? mask = null, bool mappedOnly = false) {
         var start = mask is null ? 0 : bodyStart;
-        var end = mask is null ? bodyText.Length : bodyStart + bodyText.Length;
+        var end = mask is null ? input.Length : bodyEnd;
         foreach (var match in DeepSliceSyntax.SafeMatches(MemberAccessRegex(), input, start)) {
             if (match.Index >= end) break;
             if (mask is not null && !mask.IsCode(match.Index)) continue;
@@ -203,7 +207,7 @@ internal static partial class HandlerSliceAnalyzer {
             if (ReceiverTypeMapBuilder.IsDbContextReceiver(ReceiverTypeMapBuilder.GetReceiverIdentifier(fullCode, abs), getReceiverTypes(), dbContextTypeNames))
                 DeepSliceSyntax.AddUnique(touched, label);
         }
-        if (fullCode.AsSpan(bodyStart, bodyText.Length).Contains("Set<", StringComparison.Ordinal)) {
+        if (fullCode.AsSpan(bodyStart, bodyEnd - bodyStart).Contains("Set<", StringComparison.Ordinal)) {
             foreach (var match in DeepSliceSyntax.SafeMatches(DbContextSetMethodRegex(), input, start)) {
                 if (match.Index >= end) break;
                 if (mask is not null && !mask.IsCode(match.Index)) continue;
@@ -211,8 +215,10 @@ internal static partial class HandlerSliceAnalyzer {
                 if (!ReferenceEquals(DeepSliceSyntax.InnermostClass(classes, abs), decl)) continue;
                 if (!ReceiverTypeMapBuilder.IsDbContextReceiver(ReceiverTypeMapBuilder.GetReceiverIdentifier(fullCode, abs), getReceiverTypes(), dbContextTypeNames)) continue;
                 var entitySimple = CSharpScanner.SimpleName(match.Groups["entity"].Value.Trim());
-                if (ReceiverTypeMapBuilder.IsEntityCandidate(entitySimple, decl, dbSetsByEntity))
-                    DeepSliceSyntax.AddUnique(touched, dbSetsByEntity.TryGetValue(entitySimple, out var label) ? label : entitySimple);
+                if (!ReceiverTypeMapBuilder.IsEntityCandidate(entitySimple, decl, dbSetsByEntity)) continue;
+                // Indirect calls only propagate mapped entities. Direct calls can name an external type.
+                if (dbSetsByEntity.TryGetValue(entitySimple, out var label)) DeepSliceSyntax.AddUnique(touched, label);
+                else if (!mappedOnly) DeepSliceSyntax.AddUnique(touched, entitySimple);
             }
         }
     }
@@ -221,8 +227,8 @@ internal static partial class HandlerSliceAnalyzer {
         Dictionary<string, List<NotificationHandlerInfo>> notifHandlersByFull, Collector collector) {
         if (notificationsBySimple.Count == 0) return;
         foreach (var (file, scan, mask) in parsedFiles) {
-            if (!file.Code.Contains("new", StringComparison.Ordinal) || !notificationsBySimple.Keys.Any(n => file.Code.Contains(n, StringComparison.Ordinal)))
-                continue;
+            // Each creation below already looks up its type. Searching the whole file for every event is quadratic.
+            if (!file.Code.Contains("new", StringComparison.Ordinal)) continue;
             foreach (var decl in scan.Classes) {
                 if (decl.BodySpan.End <= decl.BodySpan.Start || handlersByFull.ContainsKey(decl.FullName) || notifHandlersByFull.ContainsKey(decl.FullName))
                     continue;
@@ -303,7 +309,7 @@ internal static partial class HandlerSliceAnalyzer {
         var receiverTypes = ReceiverTypeMapBuilder.Build(
             decl, file.Code, mask, scan.Classes, index.DbSetsByProperty, index.DbContextTypeNames, index.RepoEntitiesByType);
         if (index.DbSetsByProperty.Count > 0 || index.DbSetsByEntity.Count > 0)
-            ScanDbSetTouchesInBody(file.Code, file.Code[bodyStart..bodyEnd], bodyStart, scan.Classes, decl,
+            ScanDbSetTouchesInBody(file.Code, file.Code, bodyStart, bodyEnd, scan.Classes, decl,
                 index.DbSetsByProperty, index.DbSetsByEntity, index.DbContextTypeNames, () => receiverTypes, touchedEntities, mask);
         void RecordTypeRef(string rawTypeRef) {
             var simple = CSharpScanner.UnqualifiedTypeName(rawTypeRef);

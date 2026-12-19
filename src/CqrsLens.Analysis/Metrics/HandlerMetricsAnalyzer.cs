@@ -18,24 +18,16 @@ internal static class HandlerMetricsAnalyzer {
     private static readonly ConditionalWeakTable<SourceFile, ConcurrentDictionary<(string Name, int Line),
         HandlerMetricsCalculator.SyntaxMeasure>> Measures = new();
 
-    public static void Analyze(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result) {
+    public static void Analyze(SystemEntrypointDiscovery.Context scan) {
+        var result = scan.Result;
         var targets = result.Handlers.Select(h => (h.Name, h.Location, Set: (Action<HandlerMetrics>)(m => h.Metrics = m)))
             .Concat(result.NotificationHandlers.Select(h => (h.Name, h.Location, Set: (Action<HandlerMetrics>)(m => h.Metrics = m))))
             .Where(t => t.Location is not null).ToList();
         if (targets.Count == 0) return;
 
-        var sourceTypeNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (_, scan, _) in parsedFiles) {
-            foreach (var c in scan.Classes) sourceTypeNames.Add(c.Name);
-            foreach (var i in scan.InterfaceDecls) sourceTypeNames.Add(i.Name);
-        }
-        var filesByRelativePath = new Dictionary<string, SourceFile>(StringComparer.Ordinal);
-        foreach (var (file, _, _) in parsedFiles)
-            if (SourceLocation.Create(file.Path, result.RootPath, file.Code, 0)?.File is { } relative) filesByRelativePath.TryAdd(relative, file);
-
         var cache = !Analyzer.AnalysisWorkspaceCache.IsDisabled;
         foreach (var group in targets.GroupBy(t => t.Location!.File, StringComparer.Ordinal)) {
-            if (!filesByRelativePath.TryGetValue(group.Key, out var file)) continue;
+            if (!scan.FilesByRelativePath.TryGetValue(group.Key, out var file)) continue;
             var measures = cache ? Measures.GetValue(file, static _ => new(concurrencyLevel: 1, capacity: 1)) : null;
             List<TypeDeclarationSyntax>? declarations = null;
             foreach (var (name, location, set) in group) {
@@ -50,7 +42,7 @@ internal static class HandlerMetricsAnalyzer {
                         measures?.TryAdd(key, measure);
                     }
                 }
-                set(HandlerMetricsCalculator.Complete(measure, sourceTypeNames));
+                set(HandlerMetricsCalculator.Complete(measure, scan.SourceTypeNames));
             }
         }
 
@@ -58,10 +50,11 @@ internal static class HandlerMetricsAnalyzer {
         HandlerMetricsCalculator.SyntaxMeasure PartialMeasure(TypeDeclarationSyntax located, SourceFile locatedFile) {
             var fullName = ComponentMetricsAnalyzer.FullName(located);
             var parts = new List<HandlerMetricsCalculator.SyntaxMeasure> { HandlerMetricsCalculator.MeasureSyntax(located) };
-            var files = parsedFiles.Where(p => HandlerMetricsCalculator.SameProject(result.Projects, p.File, locatedFile) &&
-                    (PathComparer.Ordinal.Equals(p.File.Path, locatedFile.Path) || !HandlerMetricsCalculator.IsGeneratedFileName(p.File.Path)) &&
-                    p.Scan.Classes.Any(c => c.Name == located.Identifier.Text))
-                .Select(p => p.File).DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);
+            if (!scan.ClassesBySimpleName.TryGetValue(located.Identifier.Text, out var sameName)) return parts[0];
+            var files = sameName.Select(c => scan.FileByClass[c].File)
+                .Where(f => HandlerMetricsCalculator.SameProject(result.Projects, f, locatedFile) &&
+                    (PathComparer.Ordinal.Equals(f.Path, locatedFile.Path) || !HandlerMetricsCalculator.IsGeneratedFileName(f.Path)))
+                .DistinctBy(f => f.Path, PathComparer.Ordinal).OrderBy(f => f.Path, StringComparer.Ordinal);
             foreach (var other in files) {
                 var otherDeclarations = PathComparer.Ordinal.Equals(other.Path, locatedFile.Path) ? [.. located.SyntaxTree.GetRoot().DescendantNodes()
                     .OfType<TypeDeclarationSyntax>()] : Declarations(other);
