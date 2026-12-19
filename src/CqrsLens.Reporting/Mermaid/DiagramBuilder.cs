@@ -81,14 +81,27 @@ public static class DiagramBuilder {
             _ids[key] = id;
             return id;
         }
+
+        internal Dictionary<string, string> WriteNodes(StringBuilder sb, List<string> names, string role, string prefix,
+            Func<string, string, string> render, bool preserveShallowNames = false) {
+            var labels = BuildShortNameMap(names, preserveShallowNames);
+            var ids = new Dictionary<string, string>(names.Count, StringComparer.Ordinal);
+            foreach (var name in names) {
+                var label = labels.GetValueOrDefault(name.Trim()) ?? ShortTypeName(name);
+                var id = Allocate(role + ":" + name, prefix, label);
+                ids.Add(name, id);
+                sb.AppendLine(render(id, MermaidLabel(label)));
+            }
+            return ids;
+        }
     }
 
     internal readonly record struct CqrsStats(int Handlers, int Validators, int MissingHandlers, int MissingValidators) {
         internal static CqrsStats Create(IReadOnlyList<CqrsRequest> requests, HashSet<string> missingHandlers, HashSet<string> missingValidators) {
             var requestNames = requests.Select(r => r.FullName).ToHashSet(StringComparer.Ordinal);
             return new CqrsStats(requests.SelectMany(r => r.Handlers).Distinct(StringComparer.Ordinal).Count(),
-                requests.SelectMany(r => r.Validators).Distinct(StringComparer.Ordinal).Count(), missingHandlers.Count(requestNames.Contains),
-                missingValidators.Count(requestNames.Contains));
+                requests.SelectMany(r => r.Validators).Distinct(StringComparer.Ordinal).Count(), requestNames.Count(missingHandlers.Contains),
+                requestNames.Count(missingValidators.Contains));
         }
     }
 
@@ -144,8 +157,10 @@ public static class DiagramBuilder {
             while (pending.Count > 0) {
                 var chunk = pending.Pop();
                 var stats = CqrsStats.Create(chunk, missingHandlers, missingValidators);
-                var source = CqrsDiagramWriter.BuildSource(chunk, missingHandlers, missingValidators, stats);
-                if (chunk.Count <= 1 || DiagramBuilder.IsWithinMermaidLimits(source)) { result.Add((chunk, source, stats)); continue; }
+                if (chunk.Count <= 1 || stats.Handlers + stats.Validators <= MaxMermaidEdges) {
+                    var source = CqrsDiagramWriter.BuildSource(chunk, missingHandlers, missingValidators, stats);
+                    if (chunk.Count <= 1 || IsWithinMermaidLimits(source)) { result.Add((chunk, source, stats)); continue; }
+                }
                 var middle = (chunk.Count + 1) / 2;
                 pending.Push(chunk.Skip(middle).ToList());
                 pending.Push(chunk.Take(middle).ToList());
@@ -209,9 +224,11 @@ public static class DiagramBuilder {
             sb.AppendLine($"    accDescr: {description}");
             WriteProjectGroups(sb, groups, requestNameCounts, missingHandlers, missingValidators, ids, projectIds);
             var handlerFqns = orderedRequests.SelectMany(r => r.Handlers).Distinct(StringComparer.Ordinal).OrderBy(h => h, StringComparer.Ordinal).ToList();
-            var handlerIds = WriteHandlers(sb, handlerFqns, ids);
+            var handlerIds = ids.WriteNodes(sb, handlerFqns, "handler", "hdl",
+                static (id, label) => $"    {id}([\"{label}\"]):::clsHandler", preserveShallowNames: true);
             var validatorFqns = orderedRequests.SelectMany(r => r.Validators).Distinct(StringComparer.Ordinal).OrderBy(v => v, StringComparer.Ordinal).ToList();
-            var validatorIds = WriteValidators(sb, validatorFqns, ids);
+            var validatorIds = ids.WriteNodes(sb, validatorFqns, "validator", "val",
+                static (id, label) => $"    {id}[\"{label}\"]:::clsValidator", preserveShallowNames: true);
             WriteRequestEdges(sb, orderedRequests, requestNameCounts, handlerIds, validatorIds, ids);
             foreach (var projectId in projectIds.Values)
                 sb.AppendLine($"    style {projectId} fill:none,stroke:#94a3b8,stroke-dasharray:4 3");
@@ -233,24 +250,6 @@ public static class DiagramBuilder {
                 }
                 sb.AppendLine("    end");
             }
-        }
-        private static Dictionary<string, string> WriteHandlers(StringBuilder sb, List<string> handlerFqns, MermaidIdAllocator ids) {
-            var handlerIds = handlerFqns.ToDictionary(h => h, h => ids.Allocate("handler:" + h,
-                    "hdl", CqrsDiagramBuilder.ShortNodeLabel(h, handlerFqns)), StringComparer.Ordinal);
-            foreach (var handler in handlerFqns) {
-                var handlerLabel = CqrsDiagramBuilder.ShortNodeLabel(handler, handlerFqns);
-                sb.AppendLine($"    {handlerIds[handler]}([\"{MermaidDiagramText.MermaidLabel(handlerLabel)}\"])" + ":::clsHandler");
-            }
-            return handlerIds;
-        }
-        private static Dictionary<string, string> WriteValidators(StringBuilder sb, List<string> validatorFqns, MermaidIdAllocator ids) {
-            var validatorIds = validatorFqns.ToDictionary(v => v, v => ids.Allocate("validator:" + v,
-                    "val", CqrsDiagramBuilder.ShortNodeLabel(v, validatorFqns)), StringComparer.Ordinal);
-            foreach (var validator in validatorFqns) {
-                var validatorLabel = CqrsDiagramBuilder.ShortNodeLabel(validator, validatorFqns);
-                sb.AppendLine($"    {validatorIds[validator]}[\"{MermaidDiagramText.MermaidLabel(validatorLabel)}\"]" + ":::clsValidator");
-            }
-            return validatorIds;
         }
         private static void WriteRequestEdges(StringBuilder sb, List<CqrsRequest> orderedRequests, Dictionary<string, int> requestNameCounts,
             Dictionary<string, string> handlerIds, Dictionary<string, string> validatorIds, MermaidIdAllocator ids) {
@@ -291,12 +290,6 @@ public static class DiagramBuilder {
         internal static IReadOnlyList<DiagramSection> CqrsMapSections(AnalysisResult result) => CqrsDiagramPlanner.Sections(result);
         internal static IReadOnlyList<DiagramSection> CqrsMapSections(AnalysisResult result, CqrsMapSplitMode split)
             => CqrsDiagramPlanner.Sections(result, split);
-        internal static string ShortNodeLabel(string fullName, IReadOnlyCollection<string> peerFullNames) {
-            var shortName = MermaidDiagramText.ShortTypeName(fullName);
-            var sameShortCount = peerFullNames.Count(p => string.Equals(MermaidDiagramText.ShortTypeName(p), shortName, StringComparison.Ordinal));
-            if (sameShortCount <= 1) return shortName;
-            return fullName.Count(c => c == '.') <= 2 ? fullName : MermaidDiagramText.ShortTypeName(fullName, peerFullNames);
-        }
     }
 
     internal static class BehaviorChainDiagramBuilder {
@@ -429,19 +422,14 @@ public static class DiagramBuilder {
     }
 
     internal static class FlowDiagramBuilder {
-        internal static string BuildSource(IReadOnlyList<FlowEdge> edges, IReadOnlyList<ResolvedEdge> resolvedEdges, string? subgraphLabel) {
-            var ordered = edges.GroupBy(e => (e.Kind, e.From, e.To)).Select(g => g.First()).OrderBy(e => e.Kind)
-                .ThenBy(e => e.From, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal).ToList();
-            var orderedResolved = resolvedEdges.GroupBy(e => (e.Kind, e.From, e.Via, e.To)).Select(g => g.First()).OrderBy(e => e.From, StringComparer.Ordinal)
-                .ThenBy(e => e.Via, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal).ToList();
+        // The planner has already deduplicated and ordered each block.
+        internal static string BuildSource(IReadOnlyList<FlowEdge> ordered, IReadOnlyList<ResolvedEdge> orderedResolved, string? subgraphLabel) {
             var ids = new MermaidIdAllocator();
-            var nodeIds = new Dictionary<string, string>(StringComparer.Ordinal);
+            var nodeIds = new Dictionary<(string Role, string Name), string>();
             var nodeOrder = new List<(string Role, string Name)>();
             var roleNames = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             void Register(string role, string name) {
-                var key = role + "|" + name;
-                if (nodeIds.ContainsKey(key)) return;
-                nodeIds[key] = "";
+                if (!nodeIds.TryAdd((role, name), "")) return;
                 nodeOrder.Add((role, name));
                 if (!roleNames.TryGetValue(role, out var names)) roleNames[role] = names = new List<string>();
                 names.Add(name);
@@ -450,15 +438,7 @@ public static class DiagramBuilder {
             foreach (var edge in orderedResolved) { var (fromRole, toRole) = Roles(edge.Kind); Register(fromRole, edge.From); Register(toRole, edge.To); }
             var roleShortNames = roleNames.ToDictionary(kv => kv.Key,
                 kv => (IReadOnlyDictionary<string, string>)BuildShortNameMap(kv.Value), StringComparer.Ordinal);
-            foreach (var (role, name) in nodeOrder) {
-                var label = NodeLabel(role, name, roleShortNames[role]);
-                nodeIds[role + "|" + name] = ids.Allocate(role + "|" + name, Prefix(role), label);
-            }
-            var description = new StringBuilder();
-            description.Append(CountText(ordered.Count + orderedResolved.Count, "edge"));
-            description.Append(", ");
-            description.Append(CountText(nodeOrder.Count, "node"));
-            description.Append('.');
+            var description = $"{CountText(ordered.Count + orderedResolved.Count, "edge")}, {CountText(nodeOrder.Count, "node")}.";
             var sb = new StringBuilder();
             sb.AppendLine("flowchart LR");
             sb.AppendLine("    accTitle: Flow map");
@@ -466,24 +446,25 @@ public static class DiagramBuilder {
             if (subgraphLabel is not null)
                 sb.AppendLine($"    subgraph flow[\"{MermaidLabel(subgraphLabel)}\"]");
             foreach (var (role, name) in nodeOrder) {
-                var id = nodeIds[role + "|" + name];
                 var label = NodeLabel(role, name, roleShortNames[role]);
+                var id = ids.Allocate(role + "|" + name, Prefix(role), label);
+                nodeIds[(role, name)] = id;
                 var shape = role == "endpoint" ? $"([\"{MermaidLabel(label)}\"])" : $"[\"{MermaidLabel(label)}\"]";
                 sb.AppendLine($"        {id}{shape}:::{ClassName(role)}");
             }
             if (subgraphLabel is not null) sb.AppendLine("    end");
             foreach (var edge in ordered) {
                 var (fromRole, toRole) = Roles(edge.Kind);
-                var fromId = nodeIds[fromRole + "|" + edge.From];
-                var toId = nodeIds[toRole + "|" + edge.To];
+                var fromId = nodeIds[(fromRole, edge.From)];
+                var toId = nodeIds[(toRole, edge.To)];
                 sb.AppendLine($"    {fromId} -->|{EdgeLabel(edge.Kind)}| {toId}");
             }
             // DI-resolved hops are dotted and name the interface they resolve through, so
             // they are visibly distinct from a direct edge.
             foreach (var edge in orderedResolved) {
                 var (fromRole, toRole) = Roles(edge.Kind);
-                var fromId = nodeIds[fromRole + "|" + edge.From];
-                var toId = nodeIds[toRole + "|" + edge.To];
+                var fromId = nodeIds[(fromRole, edge.From)];
+                var toId = nodeIds[(toRole, edge.To)];
                 sb.AppendLine($"    {fromId} -.->|{MermaidLabel(ResolvedEdgeLabel(edge))}| {toId}");
             }
             sb.AppendLine("    classDef clsFlowEndpoint fill:#e0f2fe,stroke:#0284c7,stroke-width:2px,color:#0c4a6e");

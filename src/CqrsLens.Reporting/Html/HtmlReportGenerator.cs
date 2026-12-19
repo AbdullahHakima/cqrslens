@@ -31,7 +31,8 @@ public static class HtmlReportGenerator {
         var rootName = new DirectoryInfo(result.RootPath).Name;
         var hasSystemData = SystemViewFilter.HasVisibleSystemOverview(result, focusService, excludeTests);
         var visibleEntrypoints = hasSystemData ? SystemViewFilter.VisibleEntrypoints(result, focusService, excludeTests) : new List<SystemEntrypointInfo>();
-        var isZeroCqrsSystem = result.Requests.Count == 0 && result.Handlers.Count == 0 && result.Behaviors.Count == 0 && result.SystemEntrypoints.Count > 0;
+        var overview = new ReportOverview(result);
+        var isZeroCqrsSystem = ReportOverview.DirectOnly(result);
         var directFlows = DirectFlowDiagramBuilder.Build(result, focusService, excludeTests);
         var directSequences = DirectSequenceBuilder.Build(result, focusService, excludeTests);
         var hasNotifications = result.Notifications.Count > 0 || result.NotificationHandlers.Count > 0;
@@ -77,44 +78,12 @@ public static class HtmlReportGenerator {
             html.AppendLine($"<pre class=\"ascii-watermark\" aria-label=\"Watermark\">{Encode(stamp)}</pre>");
         }
         // ---- Stat cards ------------------------------------------------------
-        var checkErrors = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Error);
-        var checkWarnings = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Warning);
-        var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
-            result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
         html.AppendLine("<section id=\"overview\" class=\"cards\">");
         AppendCard(html, "Projects", result.Projects.Count);
-        if (isZeroCqrsSystem) {
-            AppendCard(html, "System entrypoints", result.SystemEntrypoints.Count);
-            AppendCard(html, "Integration flows", result.IntegrationFlows.Count);
-            if (result.Validators.Count > 0) AppendCard(html, "Validators", result.Validators.Count);
-            if (result.DbContexts.Count == 0 && result.DataStores.Count > 0) {
-                AppendCard(html, "Data stores", result.DataStores.Count);
-            } else {
-                AppendCard(html, "DbContexts", result.DbContexts.Count);
-                if (hasNonEfStores) AppendCard(html, "Data stores", result.DataStores.Count);
-            }
-            if (hasNotifications) {
-                AppendCard(html, "Notifications (domain events)", result.Notifications.Count);
-                AppendCard(html, "Notification handlers", result.NotificationHandlers.Count);
-            }
-        } else {
-            AppendCard(html, "Requests (commands + queries)", result.Requests.Count);
-            AppendCard(html, "Handlers", result.Handlers.Count);
-            AppendCard(html, "Validators", result.Validators.Count);
-            AppendCard(html, "Pipeline behaviors", result.Behaviors.Count);
-            AppendCard(html, "DbContexts", result.DbContexts.Count);
-            if (hasNonEfStores) AppendCard(html, "Data stores", result.DataStores.Count);
-            if (hasNotifications) {
-                AppendCard(html, "Notifications (domain events)", result.Notifications.Count);
-                AppendCard(html, "Notification handlers", result.NotificationHandlers.Count);
-            }
-            if (result.SystemEntrypoints.Count > 0 || result.IntegrationFlows.Count > 0) {
-                AppendCard(html, "System entrypoints", result.SystemEntrypoints.Count);
-                AppendCard(html, "Integration flows", result.IntegrationFlows.Count);
-            }
-        }
-        AppendCard(html, "Architecture checks", $"{checkErrors} error(s), {checkWarnings} warning(s)");
+        foreach (var (label, count) in ReportOverview.Metrics(result)) AppendCard(html, label, count);
+        AppendCard(html, "Architecture checks", overview.Counts);
         html.AppendLine("</section>");
+        AppendPriorities(html, overview);
         WorkspaceTopologyRenderer.AppendHtml(html, result, renderMode);
         if (viewMode == ReportViewMode.Overview) {
             SystemOverviewHtmlRenderer.Append(html, result, renderMode, focusService, excludeTests, entrypointsAnchorId: "entrypoints");
@@ -124,9 +93,9 @@ public static class HtmlReportGenerator {
             }
             html.AppendLine("<section id=\"checks\">");
             html.AppendLine("<details class=\"portal-section\" open>");
-            html.AppendLine($"<summary class=\"portal-summary\">Architecture Checks Summary ({checkErrors} error(s), {checkWarnings} warning(s))</summary>");
+            html.AppendLine($"<summary class=\"portal-summary\">Architecture Checks Summary ({overview.Counts})</summary>");
             html.AppendLine("<div class=\"portal-body\">");
-            HtmlDiagnosticsSectionRenderer.AppendChecksSummary(html, result);
+            HtmlDiagnosticsSectionRenderer.AppendChecks(html, result, overview, summaryOnly: true);
             html.AppendLine("</div>");
             html.AppendLine("</details>");
             html.AppendLine("</section>");
@@ -221,11 +190,11 @@ public static class HtmlReportGenerator {
             // ---- Diagnostics & Checks -----------------------------------------
             html.AppendLine("<section id=\"checks\">");
             html.AppendLine("<details class=\"portal-section\">");
-            html.AppendLine($"<summary class=\"portal-summary\">Diagnostics &amp; Architecture Checks ({checkErrors} error(s), {checkWarnings} warning(s))</summary>");
+            html.AppendLine($"<summary class=\"portal-summary\">Diagnostics &amp; Architecture Checks ({overview.Counts})</summary>");
             html.AppendLine("<div class=\"portal-body\">");
             HtmlDiagnosticsSectionRenderer.AppendScan(html, result);
             HtmlDiagnosticsSectionRenderer.AppendAnalysis(html, result);
-            HtmlDiagnosticsSectionRenderer.AppendChecks(html, result);
+            HtmlDiagnosticsSectionRenderer.AppendChecks(html, result, overview);
             html.AppendLine("</div>");
             html.AppendLine("</details>");
             html.AppendLine("</section>");
@@ -283,6 +252,17 @@ public static class HtmlReportGenerator {
         html.AppendLine("</ul>");
         html.AppendLine("</nav>");
     }
+    private static void AppendPriorities(StringBuilder html, ReportOverview overview) {
+        if (!overview.Complete) html.AppendLine($"<p role=\"alert\"><strong>{ReportOverview.Incomplete}</strong></p>");
+        if (overview.Active.Count == 0) return;
+        html.AppendLine("<section id=\"review\"><h2>Review first</h2>");
+        html.AppendLine("<table><thead><tr><th>Severity</th><th>Count</th><th>Rule</th><th>What to check</th><th>Example</th></tr></thead><tbody>");
+        foreach (var row in overview.Priorities())
+            html.AppendLine($"<tr><td>{row.Severity}</td><td>{row.Count}</td><td><code>{Encode(row.Code)}</code></td>" +
+                $"<td>{Encode(row.Action)}</td><td><code>{Encode(row.Example)}</code></td></tr>");
+        html.AppendLine("</tbody></table><a href=\"#architecture-checks\">See architecture checks</a></section>");
+    }
+
     private static void AppendCard(StringBuilder html, string label, int value) {
         html.AppendLine($"<div class=\"card\"><div class=\"card-value\">{value}</div><div class=\"card-label\">{Encode(label)}</div></div>");
     }
@@ -501,38 +481,17 @@ public static class HtmlReportGenerator {
                 html.AppendLine("</ul>");
             }
         }
-        internal static void AppendChecks(StringBuilder html, AnalysisResult result) {
-            // ---- Checks -----------------------------------------------------------------------
-            html.AppendLine("<h2>Architecture Checks</h2>");
-            if (result.Checks.Count == 0) {
-                html.AppendLine("<p>All checks passed.</p>");
-            } else {
-                var newChecks = result.BaselineApplied ? result.Checks.Where(c => !c.IsKnown).ToList() : result.Checks;
-                var knownChecks = result.BaselineApplied ? result.Checks.Where(c => c.IsKnown).ToList() : new List<CheckFinding>();
-                var errors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
-                var warnings = newChecks.Count - errors;
-                if (result.BaselineApplied) {
-                    html.AppendLine($"<p>{errors} new error(s), {warnings} new warning(s); " + $"{knownChecks.Count} known finding(s) from the baseline:</p>");
-                    if (newChecks.Count == 0) html.AppendLine("<p>No new findings.</p>");
-                } else
-                    html.AppendLine($"<p>{errors} error(s), {warnings} warning(s):</p>");
-                foreach (var group in ReportGenerator.MarkdownChecksWriter.GroupChecks(newChecks)) AppendCheckGroup(html, group, known: false);
-                foreach (var group in ReportGenerator.MarkdownChecksWriter.GroupChecks(knownChecks)) AppendCheckGroup(html, group, known: true);
-                if (newChecks.Count > 0) HtmlFindingsClusterRenderer.Append(html, FindingsClustering.Analyze(newChecks, result));
+        internal static void AppendChecks(StringBuilder html, AnalysisResult result, ReportOverview overview, bool summaryOnly = false) {
+            html.AppendLine("<h2 id=\"architecture-checks\">Architecture Checks</h2>");
+            html.AppendLine($"<p>{overview.Summary}</p>");
+            if (!summaryOnly) {
+                if (overview.Complete && overview.Active.Count == 0 && overview.Known.Count > 0) html.AppendLine("<p>No new findings.</p>");
+                foreach (var group in ReportGenerator.MarkdownChecksWriter.GroupChecks(overview.Active)) AppendCheckGroup(html, group, known: false);
+                foreach (var group in ReportGenerator.MarkdownChecksWriter.GroupChecks(overview.Known)) AppendCheckGroup(html, group, known: true);
             }
+            if (overview.Active.Count > 0) HtmlFindingsClusterRenderer.Append(html, FindingsClustering.Analyze(overview.Active, result));
         }
-        internal static void AppendChecksSummary(StringBuilder html, AnalysisResult result) {
-            html.AppendLine("<h2>Architecture Checks</h2>");
-            if (result.Checks.Count == 0) { html.AppendLine("<p>All checks passed.</p>"); return; }
-            var newChecks = result.BaselineApplied ? result.Checks.Where(c => !c.IsKnown).ToList() : result.Checks;
-            var knownCount = result.BaselineApplied ? result.Checks.Count(c => c.IsKnown) : 0;
-            var errors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
-            var warnings = newChecks.Count - errors;
-            html.AppendLine(result.BaselineApplied
-                ? $"<p>{errors} new error(s), {warnings} new warning(s); {knownCount} known finding(s) from the baseline.</p>"
-                : $"<p>{errors} error(s), {warnings} warning(s):</p>");
-            if (newChecks.Count > 0) HtmlFindingsClusterRenderer.Append(html, FindingsClustering.Analyze(newChecks, result));
-        }
+
         private static void AppendCheckGroup(StringBuilder html, ReportGenerator.MarkdownChecksWriter.CheckFindingGroup group, bool known) {
             var icon = known ? "ℹ️" : group.HighestSeverity == CheckSeverity.Error ? "❌" : "⚠️";
             html.AppendLine("<details class=\"check-group\" open>");
@@ -819,10 +778,10 @@ public static class HtmlReportGenerator {
         internal static void Render(StringBuilder html, AnalysisResult result, DiagramRenderMode renderMode) {
             if (result.Notifications.Count == 0 && result.NotificationHandlers.Count == 0) return;
             html.AppendLine("<h2>Domain Events &amp; Notifications</h2>");
-            var notificationMap = DiagramBuilder.NotificationMap(result);
-            if (notificationMap is not null) {
+            if (result.Notifications.Count > 0) {
+                var notificationMap = NotificationDiagramBuilder.ForReport(result);
                 AppendNotificationLegend(html);
-                if (!DiagramBuilder.IsWithinMermaidLimits(notificationMap)) {
+                if (notificationMap is null || !DiagramBuilder.IsWithinMermaidLimits(notificationMap)) {
                     html.AppendLine("<p class=\"note\"><em>Diagram omitted: notification graph exceeds the " +
                                     "CqrsLens safety limit (45,000 characters / 400 edges).</em></p>");
                 } else {
@@ -833,13 +792,10 @@ public static class HtmlReportGenerator {
                 }
             }
             if (result.Notifications.Count > 0) {
-                var allHandlers = result.Notifications.SelectMany(n => n.Handlers).Distinct(StringComparer.Ordinal).ToList();
                 html.AppendLine("<table>");
                 html.AppendLine("<thead><tr><th>Notification</th><th>Marker</th><th>Handlers</th><th>Project</th><th>Source</th></tr></thead>");
                 html.AppendLine("<tbody>");
-                foreach (var n in result.Notifications) {
-                    var handlers = n.Handlers.Count > 0 ? string.Join(", ", n.Handlers
-                            .Select(h => MermaidDiagramText.ShortTypeName(h, allHandlers)).OrderBy(h => h, StringComparer.Ordinal)) : "—";
+                foreach (var (n, handlers) in NotificationDiagramBuilder.Rows(result)) {
                     var loc = n.Location is null ? "—" : $"<code>{Encode(n.Location.ToString())}</code>";
                     html.AppendLine($"<tr><td><code>{Encode(n.Name)}</code></td><td><code>{Encode(n.ViaMarker ?? "INotification")}</code></td>" +
                         $"<td>{Encode(handlers)}</td><td>{Encode(n.ProjectName ?? "—")}</td><td>{loc}</td></tr>");
@@ -889,6 +845,18 @@ public static class HtmlReportGenerator {
         internal const string Css = """
             :root { color-scheme: light dark; --bg: #f8fafc; --surface: #ffffff; --surface-subtle: #f1f5f9; --border: #dce1e8; --border-strong: #94a3b8; --ink: #0f172a; --ink-muted: #475569; --accent: #2563eb; --accent-soft: #eff6ff; --danger: #dc2626; --warn: #d97706; --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
             * { box-sizing: border-box; } body { margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--ink); line-height: 1.55; } code, pre, .tech-badge, .inspector-stats, .svg-edge-text, .svg-er-pill-text, .svg-seq-msg-text, .svg-er-attr, .svg-er-key { font-family: var(--font-mono); }
+            #review table { margin-bottom: .55rem; }
+            #review td, #review code { overflow-wrap: anywhere; white-space: normal; }
+            @media (min-width: 1000px) {
+                #review td:nth-child(3) { min-width: 13rem; }
+                #review td:last-child { width: 37%; }
+            }
+            @media (max-width: 700px) {
+                #review thead { position: absolute; clip-path: inset(50%); }
+                #review tr { display: grid; grid-template-columns: auto auto 1fr; margin-bottom: .75rem; }
+                #review td:nth-child(2)::before { content: "× "; }
+                #review td:nth-child(n+4) { grid-column: 1 / -1; }
+            }
             .portal-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1.5rem; max-width: 1520px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; align-items: start; } nav.toc { position: sticky; top: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .9rem 1rem; font-size: .88rem; } .toc-title { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); margin-bottom: .5rem; } nav.toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; } nav.toc a { text-decoration: none; font-weight: 500; display: block; padding: .24rem .42rem; border-radius: 6px; } nav.toc a:hover { background: var(--accent-soft); } main { max-width: 1260px; width: 100%; min-width: 0; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; } .portal-shell main { margin: 0; padding: 0; } @media (max-width: 959px) { .portal-shell { display: block; padding: 1rem .9rem 2.5rem; } nav.toc { position: static; margin-bottom: 1.25rem; } nav.toc ul { flex-direction: row; flex-wrap: wrap; gap: .35rem .55rem; } } .service-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .95rem; margin: 1rem 0 1.35rem; } .service-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.05rem; display: flex; flex-direction: column; gap: .6rem; min-width: 0; }
             .service-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; } .service-card-header strong { min-width: 0; flex: 1; overflow-wrap: anywhere; word-break: break-word; font-size: .98rem; line-height: 1.35; } .role-pill { display: inline-block; flex-shrink: 0; padding: .15rem .55rem; border-radius: 999px; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; } .role-api { background: #f8fafc; color: #1e40af; border: 1px solid #93c5fd; } .role-worker { background: #fffbf5; color: #9a3412; border: 1px solid #fdba74; } .role-ui { background: #fdf8ff; color: #86198f; border: 1px solid #e9d5ff; } .role-orchestrator { background: #f8f7ff; color: #5b21b6; border: 1px solid #c4b5fd; } .role-library, .role-tests { background: var(--surface-subtle); color: var(--ink-muted); border: 1px solid var(--border); } .tech-badges, .service-metrics { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; } .tech-badge { font-size: .74rem; padding: .14rem .48rem; border-radius: 4px; background: var(--surface-subtle); color: #334155; border: 1px solid var(--border); } .start-here { font-size: .82rem; color: var(--ink-muted); line-height: 1.45; } .start-here-title { display: block; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-muted); margin-bottom: .3rem; } ul.start-here-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .24rem; } ul.start-here-list li { min-width: 0; } ul.start-here-list code { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; padding: .14rem .42rem; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 4px; color: var(--ink); }
             details.portal-section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin: 1rem 0; overflow: hidden; } summary.portal-summary { cursor: pointer; padding: .75rem 1rem; font-weight: 600; font-size: .96rem; list-style: none; display: flex; align-items: center; gap: .5rem; background: var(--surface-subtle); } summary.portal-summary::-webkit-details-marker { display: none; } summary.portal-summary::before { content: "▸"; color: var(--ink-muted); font-size: .85rem; } details.portal-section[open] > summary.portal-summary::before { content: "▾"; } .portal-body { padding: .95rem 1.05rem 1.1rem; border-top: 1px solid var(--border); overflow-x: auto; } .portal-body > h2:first-child { margin-top: .25rem; } h1 { font-size: 1.8rem; margin: 0 0 .25rem; line-height: 1.25; } h2 { font-size: 1.25rem; margin: 2rem 0 .75rem; border-bottom: 1px solid var(--border); padding-bottom: .35rem; } h3 { font-size: 1.05rem; margin: 1.4rem 0 .5rem; } h4 { font-size: .88rem; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); margin: 0 0 .5rem; } .meta, .footer, .note { color: var(--ink-muted); font-size: .9rem; } .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; margin: 1.25rem 0 .75rem; } .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .95rem 1rem; text-align: center; display: flex; flex-direction: column; justify-content: center; min-width: 0; } .card-value { font-size: 1.8rem; font-weight: 700; line-height: 1.15; } .card-value.card-value-text { font-size: 1.02rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; } .card-label { color: var(--ink-muted); font-size: .84rem; margin-top: .28rem; } figure.diagram { margin: 0 0 1.4rem; }

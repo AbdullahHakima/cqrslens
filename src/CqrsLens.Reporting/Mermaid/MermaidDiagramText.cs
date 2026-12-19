@@ -6,7 +6,7 @@ namespace CqrsLens;
 internal static class MermaidDiagramText {
     // GitHub's Mermaid configuration uses maxTextSize: 50000 and maxEdges: 500.
     // Leave headroom for the renderer's own preprocessing.
-    private const int MaxMermaidTextLength = 45_000; private const int MaxMermaidEdges = 400;
+    private const int MaxMermaidTextLength = 45_000; internal const int MaxMermaidEdges = 400;
     internal const string UnassignedProject = "(unassigned)";
 
     /// <summary>Mermaid keywords that cannot be used as a bare node or subgraph id. The builders additionally role-prefix every id (req_, hdl_, val_, prj_, lyr_), so this set only protects callers of the public helper.</summary>
@@ -47,56 +47,50 @@ internal static class MermaidDiagramText {
         return map.TryGetValue(trimmed, out var resolved) ? resolved : baseShort;
     }
 
-    /// <summary>
-    /// Computes the concise unique display name for every distinct entry in
-    /// <paramref name="allFullNames"/> in O(N), disambiguating only colliding groups.
-    /// </summary>
-    internal static Dictionary<string, string> BuildShortNameMap(IEnumerable<string>? allFullNames) {
+    /// <summary>Resolve each distinct name once. CQRS nodes keep short qualified names intact on collisions.</summary>
+    internal static Dictionary<string, string> BuildShortNameMap(IEnumerable<string>? allFullNames, bool preserveShallowNames = false) {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         if (allFullNames is null) return result;
-        var byBaseShort = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var first = new Dictionary<string, string>(StringComparer.Ordinal);
+        var collisions = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var raw in allFullNames) {
-            var trimmed = raw?.Trim() ?? "";
-            if (trimmed.Length == 0 || result.ContainsKey(trimmed)) continue;
-            result[trimmed] = "";
-            var baseShort = ShortTypeName(trimmed);
-            if (!byBaseShort.TryGetValue(baseShort, out var group)) byBaseShort[baseShort] = group = new List<string>();
-            group.Add(trimmed);
+            var full = raw?.Trim() ?? "";
+            if (full.Length == 0 || result.ContainsKey(full)) continue;
+            var label = ShortTypeName(full);
+            result.Add(full, label);
+            if (first.TryAdd(label, full)) continue;
+            if (!collisions.TryGetValue(label, out var group)) collisions[label] = group = [first[label]];
+            group.Add(full);
         }
-        foreach (var (baseShort, group) in byBaseShort) {
-            if (group.Count == 1) { result[group[0]] = baseShort; continue; }
-            var splitPeers = group.Select(n => (Full: n, Segments: n.Split('.', StringSplitOptions.RemoveEmptyEntries))).ToList();
-            var baseSegmentCount = baseShort.Contains('.', StringComparison.Ordinal) ? 2 : 1;
-            for (var i = 0; i < splitPeers.Count; i++) {
-                var (trimmed, segments) = splitPeers[i];
-                if (segments.Length <= baseSegmentCount) { result[trimmed] = trimmed; continue; }
-                string? resolved = null;
-                for (var offset = baseSegmentCount + 1; offset <= segments.Length; offset++) {
-                    var candidateSegment = segments[^offset];
-                    var collides = false;
-                    for (var j = 0; j < splitPeers.Count; j++) {
-                        if (i == j) continue;
-                        var ps = splitPeers[j].Segments;
-                        if (ps.Length >= offset && string.Equals(ps[^offset], candidateSegment, StringComparison.Ordinal)) { collides = true; break; }
-                    }
-                    if (!collides) {
-                        resolved = $"{candidateSegment}.{baseShort}";
-                        break;
-                    }
+        foreach (var (label, group) in collisions) {
+            var start = label.Contains('.', StringComparison.Ordinal) ? 3 : 2;
+            var peers = group.Select(n => n.Split('.', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+            // Prefer the closest distinctive segment, then the shortest unique contiguous suffix.
+            var counts = new Dictionary<(int Offset, string Segment), int>();
+            foreach (var parts in peers)
+                for (var n = start; n <= parts.Length; n++) {
+                    var key = (n, parts[^n]);
+                    counts[key] = counts.GetValueOrDefault(key) + 1;
                 }
-                if (resolved is null) {
-                    for (var take = baseSegmentCount + 1; take <= segments.Length; take++) {
-                        var suffix = string.Join(".", segments[^take..]);
-                        var collides = false;
-                        for (var j = 0; j < splitPeers.Count; j++) {
-                            if (i == j) continue;
-                            var ps = splitPeers[j].Segments;
-                            if (ps.Length >= take && string.Equals(string.Join(".", ps[^take..]), suffix, StringComparison.Ordinal)) { collides = true; break; }
-                        }
-                        if (!collides) { resolved = suffix; break; }
+            var suffixes = new Dictionary<int, HashSet<string>>();
+            for (var i = 0; i < group.Count; i++) {
+                var full = group[i];
+                var parts = peers[i];
+                result[full] = preserveShallowNames && full.Count(c => c == '.') <= 2 ? full : Resolve(parts) ?? full;
+            }
+            string? Resolve(string[] parts) {
+                for (var n = start; n <= parts.Length; n++)
+                    if (counts[(n, parts[^n])] == 1) return $"{parts[^n]}.{label}";
+                for (var n = start; n <= parts.Length; n++) {
+                    if (!suffixes.TryGetValue(n, out var unique)) {
+                        unique = peers.Where(p => p.Length >= n).Select(p => string.Join(".", p, p.Length - n, n))
+                            .GroupBy(s => s, StringComparer.Ordinal).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+                        suffixes[n] = unique;
                     }
+                    var suffix = string.Join(".", parts, parts.Length - n, n);
+                    if (unique.Contains(suffix)) return suffix;
                 }
-                result[trimmed] = resolved ?? trimmed;
+                return null;
             }
         }
         return result;
@@ -113,6 +107,7 @@ internal static class MermaidDiagramText {
     /// </summary>
     internal static string MermaidLabel(string? value) {
         if (string.IsNullOrEmpty(value)) return "";
+        if (value.All(static c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ' ' or '-')) return value;
         var sb = new StringBuilder(value.Length);
         foreach (var c in value.ReplaceLineEndings(" ")) {
             switch (c) {
@@ -131,19 +126,27 @@ internal static class MermaidDiagramText {
     /// <summary>Whether a Mermaid source is safely inside GitHub's renderer limits.</summary>
     internal static bool IsWithinMermaidLimits(string source) {
         if (source.Length > MaxMermaidTextLength) return false;
-        var edges = source.Split('\n').Count(IsMermaidEdgeLine);
-        return edges <= MaxMermaidEdges;
+        var edges = 0;
+        var lines = source.AsSpan();
+        while (!lines.IsEmpty) {
+            var end = lines.IndexOf('\n');
+            if (IsMermaidEdgeLine(end < 0 ? lines : lines[..end]) && ++edges > MaxMermaidEdges) return false;
+            if (end < 0) break;
+            lines = lines[(end + 1)..];
+        }
+        return true;
     }
     internal static string CountText(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
     internal static string SanitizeMermaidId(string? name) {
-        var sb = new StringBuilder(name?.Length ?? 0);
-        foreach (var c in name ?? "") sb.Append(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_' ? c : '_');
-        var id = sb.ToString();
-        if (id.Length == 0) id = "n";
-        if (char.IsDigit(id[0])) id = "n_" + id;
-        return id;
+        if (string.IsNullOrEmpty(name)) return "n";
+        if (!char.IsAsciiDigit(name[0]) && name.All(static c => char.IsAsciiLetterOrDigit(c) || c == '_')) return name;
+        return string.Create(name.Length + (char.IsAsciiDigit(name[0]) ? 2 : 0), name, static (id, text) => {
+            if (id.Length > text.Length) { id[0] = 'n'; id[1] = '_'; id = id[2..]; }
+            for (var i = 0; i < text.Length; i++)
+                id[i] = char.IsAsciiLetterOrDigit(text[i]) || text[i] == '_' ? text[i] : '_';
+        });
     }
-    private static bool IsMermaidEdgeLine(string line) => line.Contains("-->", StringComparison.Ordinal) ||
+    private static bool IsMermaidEdgeLine(ReadOnlySpan<char> line) => line.Contains("-->", StringComparison.Ordinal) ||
            line.Contains("-.->", StringComparison.Ordinal) || line.Contains("||--", StringComparison.Ordinal) ||
            line.Contains("|o--", StringComparison.Ordinal) || line.Contains("}o--", StringComparison.Ordinal);
 }
