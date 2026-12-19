@@ -6,6 +6,12 @@ All notable changes to CqrsLens are documented here.
 
 ### Added
 
+- Markdown and HTML reports now show up to three groups of new findings in
+  **Review first**, with a suggested next step and an example source location.
+  See the [updated SampleShop report](docs/sample-output/ARCHITECTURE.md#review-first).
+- The [benchmark harness](docs/benchmarks.md#measure-report-generation) can time
+  notification maps, Markdown and HTML independently of scanning.
+
 - [Read-only PR workflow](docs/ci.md#read-only-pull-request-workflow) and a
   [sample review](docs/sample-output/pr-cycle.md) showing the new project
   reference and the path that closes the loop.
@@ -97,6 +103,11 @@ All notable changes to CqrsLens are documented here.
 
 ### Changed
 
+- Scans share type, service and database lookups. Roslyn indexes discovered
+  contracts, and failure analysis reuses exception ancestry during each scan.
+- Reports resolve diagram labels in batches and skip building diagrams that
+  exceed the existing display limit. The notification table retains every row.
+
 - [Incremental rescans](docs/design/incremental-rescans.md) reuse syntax measurements for unchanged
   non-partial request and notification handlers, reducing allocations after edits.
 
@@ -112,6 +123,9 @@ All notable changes to CqrsLens are documented here.
   content alongside the text projection.
 
 ### Fixed
+
+- Reports and the console summary flag incomplete scans even when there are
+  no findings. A skipped file can hide errors.
 
 - Text and Roslyn now resolve literal `$(SolutionDir)` project references when the declaring solution directory is
   unambiguous. Unresolved references produce a warning rather than disappearing silently.

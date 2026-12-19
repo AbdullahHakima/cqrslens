@@ -6,29 +6,17 @@ namespace CqrsLens;
 /// <summary>Propagates touched DbSet/entity labels to handlers across multi-hop unambiguous DI service and repository chains (max depth 4), computing class entity effects and deps lazily on demand.</summary>
 internal static class TransitiveEntityLineageResolver {
     private const int MaxServiceHops = 4;
-    public static void Resolve(IReadOnlyList<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles, AnalysisResult result, TypeHierarchy? hierarchy = null)
-    {
+    public static void Resolve(SystemEntrypointDiscovery.Context context, HandlerSliceAnalyzer.DbSetMappings mappings) {
+        var result = context.Result;
         if (result.DbContexts.Count == 0 || (result.Handlers.Count == 0 && result.NotificationHandlers.Count == 0)) return;
-        var mappings = HandlerSliceAnalyzer.BuildDbSetMappings(result, parsedFiles);
         if (mappings.DbSetsByProperty.Count == 0 && mappings.DbSetsByEntity.Count == 0) return;
-        var (resBySig, openById) = HandlerDbContextResolver.IndexResolutions(result.ServiceResolutions);
-        var (classes, interfaces, classByFull, entryByClass) = HandlerDbContextResolver.IndexParsedTypes(parsedFiles);
-        hierarchy ??= new TypeHierarchy(classes, interfaces);
         var handlerFullNames = result.Handlers.Select(h => h.FullName).Concat(result.NotificationHandlers.Select(nh => nh.FullName)).ToHashSet(StringComparer.Ordinal);
-        var dbContextFullNames = result.DbContexts.Select(c => c.FullName).ToHashSet(StringComparer.Ordinal);
-        var depsCache = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var entitiesCache = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var emptyRepoEntities = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        List<string> GetDeps(CSharpScanner.ClassDecl decl) {
-            if (depsCache.TryGetValue(decl.FullName, out var cached)) return cached;
-            var deps = new List<string>();
-            if (entryByClass.TryGetValue(decl, out var entry)) ReceiverTypeMapBuilder.Extract(decl, entry.File.Code, entry.Mask, entry.Scan.Classes, deps);
-            return depsCache[decl.FullName] = deps;
-        }
         List<string> GetDirectEntities(CSharpScanner.ClassDecl decl) {
             if (entitiesCache.TryGetValue(decl.FullName, out var cached)) return cached;
             var touched = new List<string>();
-            if (decl.IsAbstract || handlerFullNames.Contains(decl.FullName) || dbContextFullNames.Contains(decl.FullName) || !entryByClass.TryGetValue(decl, out var entry))
+            if (decl.IsAbstract || handlerFullNames.Contains(decl.FullName) || context.DbContextsByFullName.ContainsKey(decl.FullName) || !context.FileByClass.TryGetValue(decl, out var entry))
                 return entitiesCache[decl.FullName] = touched;
             var (file, scan, mask) = entry;
             void AddRepoMatches(string text) {
@@ -38,52 +26,27 @@ internal static class TransitiveEntityLineageResolver {
                         AddUnique(touched, label);
                 }
             }
-            foreach (var typeRef in GetDeps(decl).Concat(CSharpScanner.SplitTopLevel(decl.BaseList))) AddRepoMatches(typeRef);
+            foreach (var typeRef in context.Dependencies(decl).Concat(CSharpScanner.SplitTopLevel(decl.BaseList))) AddRepoMatches(typeRef);
             if (decl.TypeParameters.Count == 0 && SafeMatch(NamedRepositoryRegex(), decl.Name) is { Success: true } named &&
                 mappings.DbSetsByEntity.TryGetValue(named.Groups["entity"].Value, out var namedLabel))
                 AddUnique(touched, namedLabel);
-            var (bodyStart, bodyEnd) = (decl.BodySpan.Start, Math.Min(file.Code.Length, decl.BodySpan.End));
-            if (bodyEnd > bodyStart) {
-                var bodySpan = file.Code.AsSpan(bodyStart, bodyEnd - bodyStart);
-                if (HandlerSliceAnalyzer.MightTouchDbSetInSpan(bodySpan, mappings.DbSetsByProperty, mappings.DbSetsByEntity)) {
-                    var bodyText = mask.CodeOnly(bodyStart, bodyEnd - bodyStart);
-                    Dictionary<string, string>? receiverTypes = null;
-                    bool CheckReceiver(int abs) => ReferenceEquals(InnermostClass(scan.Classes, abs), decl) &&
-                        ReceiverTypeMapBuilder.IsDbContextReceiver(ReceiverTypeMapBuilder.GetReceiverIdentifier(file.Code, abs),
-                            receiverTypes ??= ReceiverTypeMapBuilder.Build(decl, file.Code, mask, scan.Classes, mappings.DbSetsByProperty, mappings.DbContextTypeNames, emptyRepoEntities),
-                            mappings.DbContextTypeNames);
-                    foreach (var m in SafeMatches(MemberAccessRegex(), bodyText))
-                        if (mappings.DbSetsByProperty.TryGetValue(m.Groups["prop"].Value, out var label) && CheckReceiver(bodyStart + m.Index))
-                            AddUnique(touched, label);
-                    if (bodySpan.Contains("Set<", StringComparison.Ordinal)) {
-                        foreach (var m in SafeMatches(DbContextSetMethodRegex(), bodyText)) {
-                            if (!CheckReceiver(bodyStart + m.Index)) continue;
-                            var entitySimple = CSharpScanner.SimpleName(m.Groups["entity"].Value.Trim());
-                            if (ReceiverTypeMapBuilder.IsEntityCandidate(entitySimple, decl, mappings.DbSetsByEntity) && mappings.DbSetsByEntity.TryGetValue(entitySimple, out var label))
-                                AddUnique(touched, label);
-                        }
-                    }
-                }
-            }
+            HandlerSliceAnalyzer.ScanRepositoryTouches(file, scan, mask, decl, mappings, emptyRepoEntities, touched, mappedOnly: true);
             return entitiesCache[decl.FullName] = touched;
         }
         var changed = false;
-        foreach (var h in result.Handlers) {
-            classByFull.TryGetValue(h.FullName, out var decl);
-            if (EnrichHandlerTargets(h.Dependencies, decl, h.Namespace, h.TouchedEntities, hierarchy, resBySig, openById, classByFull, GetDeps, GetDirectEntities, mappings.DbSetsByEntity)) changed = true;
-        }
-        foreach (var nh in result.NotificationHandlers) {
-            classByFull.TryGetValue(nh.FullName, out var decl);
-            if (EnrichHandlerTargets(nh.Dependencies, decl, nh.Namespace, nh.TouchedEntities, hierarchy, resBySig, openById, classByFull, GetDeps, GetDirectEntities, mappings.DbSetsByEntity)) changed = true;
+        foreach (var (name, ns, dependencies, touched) in result.Handlers.Select(h => (h.FullName, h.Namespace, h.Dependencies, h.TouchedEntities))
+            .Concat(result.NotificationHandlers.Select(h => (h.FullName, h.Namespace, h.Dependencies, h.TouchedEntities)))) {
+            context.ClassByFullName.TryGetValue(name, out var decl);
+            changed |= EnrichHandlerTargets(dependencies, decl, ns, touched, context, GetDirectEntities);
         }
         if (changed) HandlerSliceAnalyzer.RollupEffects(result);
     }
     private static bool EnrichHandlerTargets(
         IReadOnlyList<string> rootDependencies, CSharpScanner.ClassDecl? rootDecl, string rootNamespace, List<string> touchedEntities,
-        TypeHierarchy hierarchy, IReadOnlyDictionary<string, ServiceResolution> resBySig, IReadOnlyDictionary<string, ServiceResolution> openById,
-        IReadOnlyDictionary<string, CSharpScanner.ClassDecl> classByFull, Func<CSharpScanner.ClassDecl, List<string>> getDeps,
-        Func<CSharpScanner.ClassDecl, List<string>> getDirectEntities, Dictionary<string, string> dbSetsByEntity) {
+        SystemEntrypointDiscovery.Context context, Func<CSharpScanner.ClassDecl, List<string>> getDirectEntities) {
         if (rootDependencies.Count == 0) return false;
+        var dbSetsByEntity = context.DbSetsByEntity;
+        var hierarchy = context.Hierarchy;
         var added = false;
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var queue = new Queue<(CSharpScanner.ClassDecl Class, int Depth)>();
@@ -100,8 +63,8 @@ internal static class TransitiveEntityLineageResolver {
                 }
                 var (name, args) = CSharpScanner.ParseTypeReference(dep);
                 if (name.Length == 0) continue;
-                var target = HandlerDbContextResolver.LookupInterfaceResolution(dep, curNs, usings, containing, hierarchy, resBySig, openById) is { } res
-                    ? (res.Implementation is not null && classByFull.TryGetValue(res.Implementation, out var impl) ? impl : null)
+                var target = HandlerDbContextResolver.LookupInterfaceResolution(dep, curNs, usings, containing, hierarchy, context.ResolutionBySignature, context.OpenResolutionByIdentity) is { } res
+                    ? (res.Implementation is not null && context.ClassByFullName.TryGetValue(res.Implementation, out var impl) ? impl : null)
                     : hierarchy.TryResolveClass(name, curNs, usings, containing, args.Count, out _);
                 if (target is null || !visited.Add(target.FullName)) continue;
                 foreach (var label in getDirectEntities(target))
@@ -112,7 +75,7 @@ internal static class TransitiveEntityLineageResolver {
         Process(rootDependencies, rootDecl, rootNamespace, (IReadOnlyList<UsingDirective>?)rootDecl?.Usings ?? Array.Empty<UsingDirective>(), (IReadOnlyList<string>?)rootDecl?.ContainingTypes ?? Array.Empty<string>(), 1);
         while (queue.Count > 0) {
             var (svc, depth) = queue.Dequeue();
-            var svcDeps = getDeps(svc);
+            var svcDeps = context.Dependencies(svc);
             if (svcDeps.Count > 0) Process(svcDeps, svc, svc.Namespace, svc.Usings, svc.ContainingTypes, depth + 1);
         }
         return added;

@@ -71,11 +71,36 @@ var modes = modesArg switch
 };
 
 var runs = new List<RunResult>();
-foreach (var mode in modes)
+var description = Path.GetFullPath(path);
+if (GetValue(args, "--render-notifications") is { } value)
 {
-    // Warm up JIT and the static regex/parser state before measuring.
+    if (!int.TryParse(value, out var count) || count < 1)
+        throw new ArgumentException("--render-notifications expects a positive event count");
+    description = $"in-memory reports, {count} notifications with one handler each";
+    var model = new AnalysisResult { RootPath = Directory.GetCurrentDirectory(), GeneratedAt = DateTimeOffset.UnixEpoch };
+    for (var n = 0; n < count; n++)
+    {
+        model.Notifications.Add(new CqrsNotification
+        {
+            Name = $"Order{n}Placed", Namespace = "Shop.Events", ProjectName = "Shop",
+            Handlers = { $"Shop.Orders.Order{n}PlacedHandler" }
+        });
+    }
+
+    Measure("notification-map", () => { _ = DiagramBuilder.NotificationMap(model); return model; });
+    Measure("markdown", () => { _ = ReportGenerator.Generate(model); return model; });
+    Measure("html", () => { _ = HtmlReportGenerator.Generate(model); return model; });
+}
+else
+{
+    foreach (var mode in modes)
+        Measure(mode.ToString().ToLowerInvariant(), () => Analyzer.Analyze(path, mode));
+}
+
+void Measure(string name, Func<AnalysisResult> execute)
+{
     for (var run = 0; run < warmup; run++)
-        Analyzer.Analyze(path, mode);
+        execute();
 
     var samples = new List<Sample>(iterations);
     for (var run = 0; run < iterations; run++)
@@ -83,7 +108,7 @@ foreach (var mode in modes)
         var processAllocated = GC.GetTotalAllocatedBytes(precise: false);
         var collections = GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2);
         var watch = Stopwatch.StartNew();
-        var result = Analyzer.Analyze(path, mode);
+        var result = execute();
         watch.Stop();
 
         samples.Add(new Sample(
@@ -100,7 +125,7 @@ foreach (var mode in modes)
     if (counts.Count != 1)
         throw new InvalidOperationException($"analysis produced nondeterministic counts: {string.Join(" | ", counts)}");
 
-    runs.Add(new RunResult(mode.ToString().ToLowerInvariant(), samples));
+    runs.Add(new RunResult(name, samples));
 }
 
 if (json)
@@ -130,11 +155,11 @@ if (json)
         diagnostics = r.Samples[0].Result.Diagnostics.Count,
         checks = r.Samples[0].Result.Checks.Count,
     });
-    Console.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine(JsonSerializer.Serialize(payload, RunResult.JsonOptions));
     return;
 }
 
-Console.WriteLine($"CqrsLens benchmark · {Path.GetFullPath(path)}");
+Console.WriteLine($"CqrsLens benchmark · {description}");
 Console.WriteLine($"{warmup} warmup + {iterations} measured iteration(s)");
 foreach (var run in runs)
 {
@@ -439,7 +464,10 @@ static string FindRepositoryRoot()
 
 internal sealed record Sample(double Milliseconds, long AllocatedBytes, int Gen0Collections, AnalysisResult Result);
 
-internal sealed record RunResult(string Mode, IReadOnlyList<Sample> Samples);
+internal sealed record RunResult(string Mode, IReadOnlyList<Sample> Samples)
+{
+    public static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+}
 
 internal sealed record Stats(double Min, double Median, double Mean, double P95, double Max);
 

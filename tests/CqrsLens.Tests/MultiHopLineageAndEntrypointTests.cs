@@ -76,7 +76,11 @@ public sealed class MultiHopLineageAndEntrypointTests : IDisposable
             public interface IOrderRepository { void Save(); }
             public sealed class OrderRepository(OrderingContext db) : IOrderRepository
             {
-                public void Save() { var _ = db.Orders; }
+                public void Save()
+                {
+                    _ = db.Orders;
+                    _ = db.Set<ExternalAuditLog>();
+                }
             }
             """);
         WriteFile("Services.cs", """
@@ -125,6 +129,8 @@ public sealed class MultiHopLineageAndEntrypointTests : IDisposable
 
         var request = Assert.Single(result.Requests, r => r.Name == "ShipOrderCommand");
         Assert.Contains("Orders (Order)", request.TouchedEntities);
+        // A repository reached through another service only contributes mapped entities.
+        Assert.DoesNotContain("ExternalAuditLog", request.TouchedEntities);
 
         var json = JsonReportGenerator.Generate(result);
         Assert.Contains("\"viaChain\"", json);

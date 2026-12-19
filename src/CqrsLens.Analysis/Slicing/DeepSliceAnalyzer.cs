@@ -9,24 +9,15 @@ namespace CqrsLens;
 /// produce identical deep slice traces.
 /// </summary>
 internal static class DeepSliceAnalyzer {
-    public static void Analyze(SourceWorkspace workspace, AnalysisResult result, SourcePathFilter? pathFilter = null) {
-        if (workspace.ParsedFiles.Count == 0 || (result.Requests.Count == 0 && result.Notifications.Count == 0)) return;
-        var parsedFiles = workspace.SuccessfullyParsed.OrderBy(f => f.File.Path, StringComparer.OrdinalIgnoreCase)
-            .Select(f => (f.File, f.Scan!, f.Mask!)).ToList();
-        var phaseWatch = System.Diagnostics.Stopwatch.StartNew();
-        var phaseAllocated = GC.GetTotalAllocatedBytes(precise: false);
-        void Phase(string label) {
-            phaseWatch.Stop();
-            var allocated = GC.GetTotalAllocatedBytes(precise: false) - phaseAllocated;
-            result.PhaseTimings.Add(new AnalysisPhaseTiming($"Deep: {label}", phaseWatch.Elapsed.TotalMilliseconds, allocated));
-            phaseWatch.Restart();
-            phaseAllocated = GC.GetTotalAllocatedBytes(precise: false);
-        }
+    public static void Analyze(List<(SourceFile File, CSharpScanner.FileScan Scan, SourceMask Mask)> parsedFiles,
+        HandlerSliceAnalyzer.DbSetMappings mappings, AnalysisResult result, SourcePathFilter pathFilter) {
+        if (parsedFiles.Count == 0 || (result.Requests.Count == 0 && result.Notifications.Count == 0)) return;
+        var phases = new Analyzer.PhaseRecorder(result);
         RequestPropertyPopulator.Populate(parsedFiles, result);
-        Phase("request properties");
-        HandlerSliceAnalyzer.Run(parsedFiles, result);
-        Phase("handler slices");
+        phases.Record("Deep: request properties");
+        HandlerSliceAnalyzer.Run(parsedFiles, mappings, result);
+        phases.Record("Deep: handler slices");
         ApiEndpointDiscovery.Discover(parsedFiles, result, pathFilter);
-        Phase("api entrypoints");
+        phases.Record("Deep: api entrypoints");
     }
 }
