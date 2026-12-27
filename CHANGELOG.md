@@ -4,6 +4,12 @@ All notable changes to CqrsLens are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Both scanners now recognize [EF Core store mappings](docs/cli-reference.md#ef-core-query-mappings)
+  configured through a local entity builder. Each DbContext keeps its own tables, views,
+  SQL query flags and keyless settings, even when configuration blocks reuse a variable name.
+
 ## [1.2.0] - In preparation
 
 This update maps .NET projects with or without a mediator. Start with the

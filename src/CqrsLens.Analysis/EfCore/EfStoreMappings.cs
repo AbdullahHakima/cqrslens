@@ -45,11 +45,33 @@ internal sealed partial class EfCoreTextModelBuilder {
             var method = type.Members.OfType<MethodDeclarationSyntax>().FirstOrDefault(m => m.Span.Contains(bodyStart));
             if (method?.ParameterList.Parameters is not [var parameter]) return;
             var builder = parameter.Identifier.ValueText;
-            foreach (var call in method.DescendantNodes().OfType<InvocationExpressionSyntax>()) {
-                if (call.Expression is not MemberAccessExpressionSyntax access) continue;
+            var locals = new BuilderLocals();
+            string? Resolve(ExpressionSyntax receiver) =>
+                EntityFor(receiver, builder, configTarget, declaration, hierarchy, classes, locals);
+
+            // Visit declarations and writes in source order. Local functions are separate code
+            // paths, even when declared inside OnModelCreating.
+            foreach (var node in method.DescendantNodes(n => n is not LocalFunctionStatementSyntax)) {
+                switch (node) {
+                    case VariableDeclaratorSyntax { Parent.Parent: LocalDeclarationStatementSyntax { Parent: BlockSyntax block },
+                        Initializer.Value: { } value } local when !local.ContainsDiagnostics:
+                        if (Resolve(value) is { } target) locals.Bind(block, local.Identifier.ValueText, target);
+                        continue;
+                    case AssignmentExpressionSyntax assignment:
+                        locals.Forget(assignment.Left);
+                        continue;
+                    case RefExpressionSyntax reference:
+                        locals.Forget(reference.Expression);
+                        continue;
+                    case ArgumentSyntax arg when arg.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) ||
+                                                 arg.RefKindKeyword.IsKind(SyntaxKind.OutKeyword):
+                        locals.Forget(arg.Expression);
+                        continue;
+                }
+                if (node is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } call) continue;
                 var name = access.Name.Identifier.ValueText;
                 if (name is not ("ToTable" or "ToView" or "ToSqlQuery" or "HasNoKey") || call.ContainsDiagnostics) continue;
-                var entity = EntityFor(access.Expression, builder, configTarget, declaration, hierarchy, classes);
+                var entity = Resolve(access.Expression);
                 if (entity is null) continue;
                 var args = call.ArgumentList.Arguments;
                 var mapping = For(declaration.FullName, entity);
@@ -87,19 +109,62 @@ internal sealed partial class EfCoreTextModelBuilder {
             return null;
         }
 
+        // Only follow unambiguous, initialized entity builders. Sibling blocks can reuse
+        // a name. A possible write ends the binding even if it occurs in a conditional.
+        private sealed class BuilderLocals {
+            private readonly Dictionary<(BlockSyntax, string), string> _entities = new();
+
+            public void Bind(BlockSyntax scope, string name, string entity) => _entities[(scope, name)] = entity;
+
+            public string? Lookup(IdentifierNameSyntax identifier, bool remove = false) {
+                if (_entities.Count == 0) return null;
+                var name = identifier.Identifier.ValueText;
+                for (var node = identifier.Parent; node is not null; node = node.Parent) {
+                    if (node is AnonymousFunctionExpressionSyntax or MethodDeclarationSyntax) break;
+                    if (node is not BlockSyntax block || !_entities.TryGetValue((block, name), out var entity)) continue;
+                    if (remove) _entities.Remove((block, name));
+                    return entity;
+                }
+                return null;
+            }
+
+            public void Forget(ExpressionSyntax target) {
+                if (_entities.Count == 0) return;
+                while (target is ParenthesizedExpressionSyntax parens) target = parens.Expression;
+                if (target is IdentifierNameSyntax id) Lookup(id, remove: true);
+                if (target is TupleExpressionSyntax tuple)
+                    foreach (var element in tuple.Arguments) Forget(element.Expression);
+            }
+        }
+
+        private static bool IsMethodBuilder(IdentifierNameSyntax identifier, string builder) {
+            if (identifier.Identifier.ValueText != builder) return false;
+            // A lambda can introduce its own parameter with the same name as the method parameter.
+            for (var node = identifier.Parent; node is not null and not MethodDeclarationSyntax; node = node.Parent) {
+                if (node is SimpleLambdaExpressionSyntax simple && simple.Parameter.Identifier.ValueText == builder) return false;
+                if (node is ParenthesizedLambdaExpressionSyntax lambda &&
+                    lambda.ParameterList.Parameters.Any(p => p.Identifier.ValueText == builder)) return false;
+            }
+            return true;
+        }
+
         private static string? EntityFor(ExpressionSyntax receiver, string builder, string? configTarget,
             CSharpScanner.ClassDecl declaration, TypeHierarchy hierarchy, IReadOnlyDictionary<string, CSharpScanner.ClassDecl> classes,
-            int depth = 0) {
+            BuilderLocals locals, int depth = 0) {
             if (depth > 32) return null;
             // model.Entity<T>().HasNoKey().ToView(...) and Configure(builder) => builder.ToView(...).
+            while (receiver is ParenthesizedExpressionSyntax parens) receiver = parens.Expression;
             while (receiver is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax link } call) {
+                // Entity<T>(configure) returns the model builder. Only Entity<T>() returns an entity builder.
+                if (link.Name.Identifier.ValueText == "Entity" && call.ArgumentList.Arguments.Count != 0) return null;
                 if (link.Name.Identifier.ValueText is not ("HasNoKey" or "ToTable" or "ToView" or "ToSqlQuery" or "HasAnnotation"))
                     return Target(call, link);
                 receiver = link.Expression;
             }
             if (receiver is not IdentifierNameSyntax identifier) return null;
             var name = identifier.Identifier.ValueText;
-            if (name == builder) return configTarget;
+            if (IsMethodBuilder(identifier, builder)) return configTarget;
+            if (locals.Lookup(identifier) is { } local) return local;
 
             // model.Entity<T>(b => b.ToView(...)) and the equivalent block lambda.
             var lambda = identifier.FirstAncestorOrSelf<LambdaExpressionSyntax>();
@@ -115,11 +180,11 @@ internal sealed partial class EfCoreTextModelBuilder {
             string? Target(InvocationExpressionSyntax invocation, MemberAccessExpressionSyntax member) {
                 var generic = member.Name is GenericNameSyntax { TypeArgumentList.Arguments: [var type] } ? type.ToString() : null;
                 if (member.Name.Identifier.ValueText == "Entity")
-                    return generic is not null && member.Expression is IdentifierNameSyntax model && model.Identifier.ValueText == builder
+                    return generic is not null && member.Expression is IdentifierNameSyntax model && IsMethodBuilder(model, builder)
                         ? ResolveFluentType(generic, declaration, hierarchy) : null;
                 // Owned mappings belong to the navigation type, including inside nested configuration lambdas.
                 if (member.Name.Identifier.ValueText is not ("OwnsOne" or "OwnsMany")) return null;
-                var owner = EntityFor(member.Expression, builder, configTarget, declaration, hierarchy, classes, depth + 1);
+                var owner = EntityFor(member.Expression, builder, configTarget, declaration, hierarchy, classes, locals, depth + 1);
                 if (owner is null) return null;
                 if (generic is not null) return ResolveFluentType(generic, declaration, hierarchy);
                 if (invocation.ArgumentList.Arguments is not [var navigation, ..]) return null;

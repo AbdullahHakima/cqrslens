@@ -196,7 +196,8 @@ The first generic argument is treated as the request type, matching MediatR's `I
 The **Mapping** column in Markdown, HTML and `get_data_model` shows how each DbContext reads an entity. Both scanners recognize calls on `modelBuilder.Entity<T>()`, its configuration lambda and the builder in an applied `IEntityTypeConfiguration<T>`.
 
 ```csharp
-modelBuilder.Entity<DailySales>().HasNoKey().ToView("daily_sales", schema: "reports");
+var daily = modelBuilder.Entity<DailySales>();
+daily.HasNoKey().ToView("daily_sales", schema: "reports");
 modelBuilder.Entity<RegionTotal>().HasNoKey().ToSqlQuery("SELECT Region, Total FROM RegionTotals");
 ```
 
@@ -207,7 +208,9 @@ modelBuilder.Entity<RegionTotal>().HasNoKey().ToSqlQuery("SELECT Region, Total F
 
 An entity can have both a table and a view. Keys are determined independently. Noctua reads literal view names and includes a literal schema when present. A SQL query mapping records only the presence of the call. Noctua never executes the query or includes its text in the mapping.
 
-Both scanners follow direct `ApplyConfiguration(new XConfig())` calls and resolvable `ApplyConfigurationsFromAssembly(...)` registrations. They skip computed view names and do not follow builder aliases or custom configuration helpers.
+Both scanners follow direct `ApplyConfiguration(new XConfig())` calls and resolvable `ApplyConfigurationsFromAssembly(...)` registrations.
+
+For `ToTable`, `ToView`, `ToSqlQuery` and `HasNoKey`, a local variable can hold the entity builder, as in the `daily` example. Noctua follows that variable within its block, including nested blocks, until it sees a possible reassignment or a `ref` or `out` argument. It skips computed view names, custom configuration helpers and locals captured by another function.
 
 ## How It Works & Limitations
 
