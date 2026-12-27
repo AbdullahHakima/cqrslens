@@ -42,6 +42,9 @@ All notable changes to CqrsLens are documented here.
     invalidate the incremental cache and the MCP fingerprint.
 
 - **EF Core data model (#6)**, identical in text and Roslyn mode:
+  - [View and SQL query mappings](docs/cli-reference.md#ef-core-query-mappings) appear in Markdown, HTML, JSON and
+    `get_data_model`. The new optional fields are `view` and `hasSqlQuery`. Reports omit SQL text.
+    Fluent table and query mappings and `HasNoKey()` stay with the DbContext that applies them.
   - Entities registered with `modelBuilder.Entity<T>()`, `ApplyConfiguration(new XConfig())` or
     `ApplyConfigurationsFromAssembly(...)` join their DbContext. Expression-bodied `OnModelCreating`/`Configure` are read.
   - Getter-only collection navigations (`IReadOnlyCollection<OrderItem> OrderItems => _items.AsReadOnly()`) and getter-only

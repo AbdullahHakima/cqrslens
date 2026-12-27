@@ -71,20 +71,20 @@ internal sealed class EfCoreRoslynModelBuilder {
                 var isCollection = TryGetCollectionElement(property, out _, out _);
                 var ownership = EfOwnership.Classify(declaration.FullName, declaring.FullName, property.Name, target.FullName, isCollection, target.Attributes, _fluent);
                 if (ownership is { } ownedKind) owned[(declaration.FullName, property.Name)] = ownedKind;
-                else if (!roots.Contains(target.FullName) && GetKeyNames(target).Count == 0) continue;
+                else if (!roots.Contains(target.FullName) && GetKeyNames(target, _fluent.Stores.Find(contextFullName, target.FullName)).Count == 0) continue;
                 if (entityDecls.TryAdd(target.FullName, target)) queue.Enqueue(target);
             }
         }
         var contextEntityNames = entityDecls.Keys.ToHashSet(StringComparer.Ordinal);
         foreach (var declaration in entityDecls.Values.OrderBy(e => e.FullName, StringComparer.Ordinal))
-            context.Entities.Add(CreateEntity(declaration, contextEntityNames));
+            context.Entities.Add(CreateEntity(declaration, contextEntityNames, _fluent.Stores.Find(contextFullName, declaration.FullName)));
         context.Entities.Sort(EfCoreTextModelBuilder.CompareEntityByFullName);
         var relationshipConfigs = _configuredRelationships
             .Where(r => contextEntityNames.Contains(r.PrincipalEntity) && contextEntityNames.Contains(r.DependentEntity)).ToList();
         relationshipConfigs.InsertRange(0, EfOwnership.Relationships(context, owned));
         EfCoreTextModelBuilder.BuildRelationships(context, relationshipConfigs, _result);
     }
-    private EntityInfo CreateEntity(EntityDecl declaration, IReadOnlySet<string> entityNames) {
+    private EntityInfo CreateEntity(EntityDecl declaration, IReadOnlySet<string> entityNames, EfCoreTextModelBuilder.StoreMappings.Mapping? mapping) {
         var mapped = new List<EfCoreTextModelBuilder.MappedProperty>();
         foreach (var (property, declaring) in MappedProperties(declaration)) {
             if (!property.IsPublic || property.IsStatic || EfCoreTextModelBuilder.IsIgnoredProperty(property.Attributes)) continue;
@@ -102,8 +102,8 @@ internal sealed class EfCoreRoslynModelBuilder {
         }
         var entity = EfCoreTextModelBuilder.CreateEntityInfo(declaration.Symbol.Name,
             RoslynArchitectureScanner.NamespaceOf(declaration.Symbol), RoslynArchitectureScanner.ContainingTypeNames(declaration.Symbol),
-            declaration.File.ProjectName, RoslynArchitectureScanner.LocationOf(declaration.Symbol, _result.RootPath), mapped, GetKeyNames(declaration));
-        EfCoreTextModelBuilder.ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, _keys, member => FindFieldType(declaration, member));
+            declaration.File.ProjectName, RoslynArchitectureScanner.LocationOf(declaration.Symbol, _result.RootPath), mapped, GetKeyNames(declaration, mapping));
+        EfCoreTextModelBuilder.ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, mapping, member => FindFieldType(declaration, member));
         var seen = new HashSet<string>(StringComparer.Ordinal) { declaration.FullName };
         for (var ancestor = FirstBaseClass(declaration); ancestor is not null && seen.Add(ancestor.FullName); ancestor = FirstBaseClass(ancestor)) {
             if (!entityNames.Contains(ancestor.FullName)) continue;
@@ -123,7 +123,8 @@ internal sealed class EfCoreRoslynModelBuilder {
         }
         return null;
     }
-    private IReadOnlyList<string> GetKeyNames(EntityDecl declaration) {
+    private IReadOnlyList<string> GetKeyNames(EntityDecl declaration, EfCoreTextModelBuilder.StoreMappings.Mapping? mapping) {
+        if (mapping?.HasNoKey == true) return [];
         var candidates = MappedProperties(declaration).Select(p => p.Property).Where(p => p.IsPublic && !p.IsStatic)
             .Select(p => new EfCoreTextModelBuilder.KeyCandidate(p.Name, TryGetCollectionElement(p, out _, out _), p.Attributes)).ToList();
         return _keys.Resolve(declaration.FullName, declaration.Symbol.Name, candidates, declaration.Attributes);

@@ -201,7 +201,7 @@ It provides 16 read-only tools and 3 workflow prompts (`model_feature`, `plan_re
 | `get_system_overview` | Solution-wide service roles, detected stack, integration flows, entrypoints, and blind spots |
 | `trace_slice` | Vertical CQRS slices and `Direct Operations & Non-CQRS Entrypoints` matching a keyword |
 | `trace_entity_impact` | Entity schema plus every CQRS handler, data store, and direct entrypoint touching it |
-| `get_data_model` | EF Core data model per DbContext: Mermaid ER diagram, keys, tables, owned/complex types and inheritance (text or JSON) |
+| `get_data_model` | EF Core data model per DbContext with a Mermaid ER diagram, keys, tables, [views and SQL query mappings](docs/cli-reference.md#ef-core-query-mappings), owned/complex types and inheritance (text or JSON) |
 | `get_workspace_topology` | Solution roles, deployable units and the evidence links that make several solutions one distributed system (text or JSON) |
 | `trace_request_impact` | Request handler, validators, pipeline behaviors, endpoints, DbContext edges, and callers |
 | `check_architecture` | Filterable and groupable architecture check findings (including `CircularServiceDependency`) |

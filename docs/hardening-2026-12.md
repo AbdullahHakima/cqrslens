@@ -943,7 +943,8 @@ differences are the known single-compilation deltas (P7.5).
   which neither mode reads. Reading package metadata for keys is a separate feature.
 - ABP configures most entities in extension methods (`builder.ConfigureIdentity()`); following Fluent calls into other methods
   needs call-graph resolution in the Fluent parser.
-- `ToView`/`ToSqlQuery`, table splitting, TPT/TPC strategy (`UseTptMappingStrategy`) and generic base configuration classes
+- [View and SQL query mappings](cli-reference.md#ef-core-query-mappings) were added after this pass.
+  Table splitting, TPT/TPC strategy (`UseTptMappingStrategy`) and generic base configuration classes
   (`BaseConfig<T> : IEntityTypeConfiguration<T>`) are not modelled.
 - Same-named DbContexts in different projects are still merged by Roslyn's single compilation (per-closure compilation, deferred
   in P7.4).
