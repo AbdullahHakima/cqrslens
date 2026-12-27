@@ -32,18 +32,21 @@ Noctua is a .NET CLI tool and read-only MCP server that statically scans any .NE
 
 ## Quick Start
 
-The examples below use the current checkout. The v1.1.0 package supports basic scans but predates modeling, interactive HTML and service filters. To try all examples with the .NET 8 SDK, build the CLI from the repository root and use this Bash function.
+Install the published tool with the .NET SDK from a terminal.
+
+```bash
+dotnet tool install -g CqrsLens
+cqrslens .
+```
+
+This writes `ARCHITECTURE.md` in the current directory. To open a local HTML report without JavaScript, run `cqrslens . --format html --render svg`.
+
+The examples below target **1.2.0**. If `cqrslens --version` reports 1.1.0, use the [1.1.0 guide](https://github.com/AbdullahHakima/cqrslens/blob/v1.1.0/README.md) for that package. To try the newer features from source, run these commands from the repository root in Bash with the .NET 8 SDK or newer.
 
 ```bash
 dotnet restore CqrsLens.sln --locked-mode
 dotnet build src/CqrsLens.Cli -c Release --no-restore
 cqrslens() { dotnet src/CqrsLens.Cli/bin/Release/net8.0/cqrslens.dll "$@"; }
-```
-
-For the published release, install the global tool in a separate shell.
-
-```bash
-dotnet tool install -g CqrsLens
 ```
 
 Common workflows:

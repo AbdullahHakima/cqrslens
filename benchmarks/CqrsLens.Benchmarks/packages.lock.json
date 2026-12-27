@@ -86,7 +86,7 @@
       "cqrslens.analysis": {
         "type": "Project",
         "dependencies": {
-          "CqrsLens.Core": "[1.1.0, )",
+          "CqrsLens.Core": "[1.2.0, )",
           "Microsoft.CodeAnalysis.CSharp": "[5.13.0, )"
         }
       },
@@ -96,8 +96,8 @@
       "cqrslens.reporting": {
         "type": "Project",
         "dependencies": {
-          "CqrsLens.Analysis": "[1.1.0, )",
-          "CqrsLens.Core": "[1.1.0, )"
+          "CqrsLens.Analysis": "[1.2.0, )",
+          "CqrsLens.Core": "[1.2.0, )"
         }
       }
     }

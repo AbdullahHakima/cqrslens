@@ -4,6 +4,18 @@ All notable changes to CqrsLens are documented here.
 
 ## [Unreleased]
 
+## [1.2.0] - In preparation
+
+This update maps .NET projects with or without a mediator. Start with the
+[SampleShop report](docs/sample-output/ARCHITECTURE.md) to see which findings
+to review first, then [compare two revisions](docs/ci.md) or trace a change
+with the [modeling tools](docs/modeling.md).
+
+The CLI is still `cqrslens` and the NuGet package is still `CqrsLens`.
+The scanner reads your source without building the target solution. The
+[CLI reference](docs/cli-reference.md) covers source analysis limits, report
+formats and new options.
+
 ### Added
 
 - Markdown and HTML reports now show up to three groups of new findings in
