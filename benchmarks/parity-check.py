@@ -4,7 +4,7 @@
 Usage: parity-check.py <cli.dll> <out-dir> <repo>...
 
 Scans each repo in text and Roslyn mode (JSON) and compares what both modes report: requests, handlers, notifications and their
-handlers, validators, behaviors, DbContexts and DbSets, the EF Core model per DbContext (entities with their table, ownership, key and
+handlers, validators, behaviors, DbContexts and DbSets, the EF Core model per DbContext (entities with their table, view, SQL query flag, ownership, key and
 base entity; properties; relationships), diagnostics and checks by code, failure paths per request, component
 metrics by name, and the workspace topology (solution roles, units, links, systems, refused links). Prints one line per repo ("identical" or the differing fields with both counts) and writes the per-field detail to
 <out-dir>/<repo>.parity.json. Exit code 0 always; this is a report, not a gate.
@@ -30,7 +30,8 @@ def facts(r):
     f["behaviors"] = sorted(json.dumps(x.get("name")) for x in r.get("pipelineBehaviors", r.get("behaviors", [])))
     f["dbContexts"] = sorted(f'{c.get("fullName") or c["name"]}:{len(c.get("dbSets", []))}' for c in r.get("dbContexts", []))
     contexts = [(f'{c.get("project")}|{c.get("fullName") or c["name"]}', c) for c in r.get("dbContexts", [])]
-    f["efEntities"] = sorted(f'{k}|{e["fullName"]}|{e.get("table")}|{e.get("ownership")}|{e.get("keyless")}|{e.get("baseEntity")}'
+    f["efEntities"] = sorted(f'{k}|{e["fullName"]}|{e.get("table")}|{e.get("view")}|{e.get("hasSqlQuery")}'
+                             f'|{e.get("ownership")}|{e.get("keyless")}|{e.get("baseEntity")}'
                              for k, c in contexts for e in c.get("entities", []))
     f["efProperties"] = sorted(f'{k}|{e["fullName"]}.{p["name"]}:{p.get("type")}|{"PK" if p.get("isKey") else ""}{"FK" if p.get("isForeignKey") else ""}'
                                f'|{p.get("targetEntity")}|{p.get("mappedFrom")}' for k, c in contexts for e in c.get("entities", []) for p in e.get("properties", []))

@@ -11,6 +11,12 @@ public sealed class EntityInfo {
     /// <summary>Mapped table from <c>[Table]</c> or Fluent <c>ToTable</c> (<c>schema.name</c> when a schema is given), when written as a string literal.</summary>
     public string? Table { get; set; }
 
+    /// <summary>Literal view name from <c>ToView</c>, qualified by its schema when supplied.</summary>
+    public string? View { get; set; }
+
+    /// <summary>Whether <c>ToSqlQuery</c> supplies this entity's read mapping. The model omits the SQL itself.</summary>
+    public bool HasSqlQuery { get; set; }
+
     /// <summary><c>"owned"</c> for an owned entity type (<c>OwnsOne</c>/<c>OwnsMany</c>, <c>[Owned]</c>, <c>Owned&lt;T&gt;()</c>), <c>"complex"</c> for a complex type (<c>ComplexProperty</c>, <c>[ComplexType]</c>); <see langword="null"/> for a regular entity.</summary>
     public string? Ownership { get; set; }
 

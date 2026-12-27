@@ -178,6 +178,24 @@ The first generic argument is treated as the request type, matching MediatR's `I
 | **DI service cycles** | `ServiceCycleChecks` (`CircularServiceDependency` warning across `ServiceCallEdges` + `ServiceResolutions`, excluding tests) |
 | **Integration flows & profiles** | Cross-service `IntegrationEvent` pub/sub, `.NET Aspire` `AddProject` / `AddDotnetProject` / `.WithReference`, typed HTTP & gRPC clients, shared `DbContext`s, plus per-project runtime roles, stack badges, and `Start Here` entry files |
 
+### EF Core query mappings
+
+The **Mapping** column in Markdown, HTML and `get_data_model` shows how each DbContext reads an entity. Both scanners recognize calls on `modelBuilder.Entity<T>()`, its configuration lambda and the builder in an applied `IEntityTypeConfiguration<T>`.
+
+```csharp
+modelBuilder.Entity<DailySales>().HasNoKey().ToView("daily_sales", schema: "reports");
+modelBuilder.Entity<RegionTotal>().HasNoKey().ToSqlQuery("SELECT Region, Total FROM RegionTotals");
+```
+
+| Entity | Mapping | Optional fields in `dbContexts[].entities[]` |
+| --- | --- | --- |
+| `DailySales` | view reports.daily_sales · keyless | `"view": "reports.daily_sales"`, `"keyless": true` |
+| `RegionTotal` | SQL query · keyless | `"hasSqlQuery": true`, `"keyless": true` |
+
+An entity can have both a table and a view. Keys are determined independently. Noctua reads literal view names and includes a literal schema when present. A SQL query mapping records only the presence of the call. Noctua never executes the query or includes its text in the mapping.
+
+Both scanners follow direct `ApplyConfiguration(new XConfig())` calls and resolvable `ApplyConfigurationsFromAssembly(...)` registrations. They skip computed view names and do not follow builder aliases or custom configuration helpers.
+
 ## How It Works & Limitations
 
 Noctua defaults to targeted source-text matching with no build or package restore (`--analysis text`), making it fast and able to map incomplete or non-compiling solutions. Opt-in `--analysis roslyn` builds an in-memory compilation and resolves source-defined symbols, aliases, and MSBuild/global `<Using>` directives while shimming missing framework contracts.

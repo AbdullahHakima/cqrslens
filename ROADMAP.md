@@ -5,6 +5,10 @@ where they exist; the dates are not promises.
 
 ## Unreleased
 
+- **EF Core query mappings** ([#6](https://github.com/AbdullahHakima/cqrslens/issues/6)).
+  Both scanners report `ToView` and `ToSqlQuery` per DbContext in the
+  [data model](docs/cli-reference.md#ef-core-query-mappings).
+
 - **Universal .NET Architecture Support (Mediator-independent)**:
   - `ArchitectureStyleDetector` (`architectureStyles` in JSON/Markdown/HTML/CLI/`get_architecture_dna`)
     detects Layered / N-Tier, Minimal API, MVC / Controllers, gRPC Services,

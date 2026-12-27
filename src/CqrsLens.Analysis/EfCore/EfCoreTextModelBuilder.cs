@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace CqrsLens;
 
@@ -87,20 +89,20 @@ internal sealed partial class EfCoreTextModelBuilder {
                 if (target is null) continue;
                 var ownership = EfOwnership.Classify(declaration.FullName, declaring.FullName, property.Name, target.FullName, isCollection, target.Attributes, _fluent);
                 if (ownership is { } ownedKind) owned[(declaration.FullName, property.Name)] = ownedKind;
-                else if (!roots.Contains(target.FullName) && GetKeyNames(target).Count == 0) continue;
+                else if (!roots.Contains(target.FullName) && GetKeyNames(target, _fluent.Stores.Find(contextFullName, target.FullName)).Count == 0) continue;
                 if (entityDecls.TryAdd(target.FullName, target)) queue.Enqueue(target);
             }
         }
         var contextEntityNames = entityDecls.Keys.ToHashSet(StringComparer.Ordinal);
         foreach (var declaration in entityDecls.Values.OrderBy(e => e.FullName, StringComparer.Ordinal))
-            context.Entities.Add(CreateEntity(declaration, contextEntityNames));
+            context.Entities.Add(CreateEntity(declaration, contextEntityNames, _fluent.Stores.Find(contextFullName, declaration.FullName)));
         context.Entities.Sort(CompareEntityByFullName);
         var relationshipConfigs = _configuredRelationships
             .Where(r => contextEntityNames.Contains(r.PrincipalEntity) && contextEntityNames.Contains(r.DependentEntity)).ToList();
         relationshipConfigs.InsertRange(0, EfOwnership.Relationships(context, owned));
         BuildRelationships(context, relationshipConfigs, _result);
     }
-    private EntityInfo CreateEntity(CSharpScanner.ClassDecl declaration, IReadOnlySet<string> entityNames) {
+    private EntityInfo CreateEntity(CSharpScanner.ClassDecl declaration, IReadOnlySet<string> entityNames, StoreMappings.Mapping? mapping) {
         var mapped = new List<MappedProperty>();
         foreach (var (property, declaring) in MappedProperties(declaration)) {
             if (!property.IsPublic || property.IsStatic || IsIgnoredProperty(property.Attributes)) continue;
@@ -117,8 +119,8 @@ internal sealed partial class EfCoreTextModelBuilder {
                 isCollection, property.IsNullable, target?.FullName, LocationOf(declaring, property.Name, property.SourceIndex), property.Attributes));
         }
         var entity = CreateEntityInfo(declaration.Name, declaration.Namespace, declaration.ContainingTypes,
-            GetFile(declaration)?.ProjectName, LocationOf(declaration, declaration.DeclarationIndex), mapped, GetKeyNames(declaration));
-        ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, _keys, member => FindFieldType(declaration, member));
+            GetFile(declaration)?.ProjectName, LocationOf(declaration, declaration.DeclarationIndex), mapped, GetKeyNames(declaration, mapping));
+        ApplyEntityConfiguration(entity, declaration.FullName, declaration.Attributes, _fluent, mapping, member => FindFieldType(declaration, member));
         var seen = new HashSet<string>(StringComparer.Ordinal) { declaration.FullName };
         for (var ancestor = FirstBaseClass(declaration); ancestor is not null && seen.Add(ancestor.FullName); ancestor = FirstBaseClass(ancestor)) {
             if (!entityNames.Contains(ancestor.FullName)) continue;
@@ -127,7 +129,8 @@ internal sealed partial class EfCoreTextModelBuilder {
         }
         return entity;
     }
-    private IReadOnlyList<string> GetKeyNames(CSharpScanner.ClassDecl declaration) {
+    private IReadOnlyList<string> GetKeyNames(CSharpScanner.ClassDecl declaration, StoreMappings.Mapping? mapping) {
+        if (mapping?.HasNoKey == true) return [];
         var candidates = MappedProperties(declaration).Select(p => p.Property)
             .Where(p => p.IsPublic && !p.IsStatic).Select(p => new KeyCandidate(p.Name, EfAnnotations.TryGetCollectionElementType(p.Type, out _), p.Attributes))
             .ToList();
@@ -209,9 +212,11 @@ internal sealed partial class EfCoreTextModelBuilder {
     }
     /// <summary>Adds what Fluent configuration and type attributes say about an entity beyond its CLR properties: table, keyless, and members mapped by name (fields and shadow properties). Shared by both modes.</summary>
     internal static void ApplyEntityConfiguration(EntityInfo entity, string entityFullName, IReadOnlyList<string> classAttributes, FluentConfig fluent,
-        KeyIndex keys, Func<string, string?> fieldType) {
-        entity.Table = fluent.Tables.TryGetValue(entityFullName, out var table) ? table : EfAnnotations.TableName(classAttributes);
-        entity.IsKeyless = keys.IsKeyless(entityFullName, classAttributes);
+        StoreMappings.Mapping? mapping, Func<string, string?> fieldType) {
+        entity.Table = mapping?.Table ?? EfAnnotations.TableName(classAttributes);
+        entity.View = mapping?.View;
+        entity.HasSqlQuery = mapping?.HasSqlQuery == true;
+        entity.IsKeyless = mapping?.HasNoKey == true || EfAnnotations.HasAttribute(classAttributes, "Keyless");
         if (!fluent.StringMembers.TryGetValue(entityFullName, out var members)) return;
         var added = false;
         foreach (var member in members) {
@@ -289,6 +294,7 @@ internal sealed partial class EfCoreTextModelBuilder {
         foreach (var (name, projects) in interfaceProjects) if (projects.Count == 1) configuration.InterfaceProjects[name] = projects.First();
         foreach (var (file, scan) in files) {
             SourceMask? mask = null;
+            SyntaxNode? root = null;
             foreach (var declaration in scan.Classes) {
                 var isContext = knownDbContexts.Contains(declaration.FullName) || CSharpScanner.IsDbContextBase(declaration.BaseList) ||
                                 IsTransitiveDbContext(declaration, hierarchy);
@@ -303,6 +309,12 @@ internal sealed partial class EfCoreTextModelBuilder {
                 if (body is null) continue;
                 ParseFluentBody(file.Code, mask, body.Value.Start, body.Value.End,
                     declaration, configTarget, hierarchy, classesByFull, configuration, seenRelationships);
+                var method = file.Code.AsSpan(body.Value.Start, body.Value.End - body.Value.Start);
+                if (method.Contains("ToView", StringComparison.Ordinal) || method.Contains("ToSqlQuery", StringComparison.Ordinal) ||
+                    method.Contains("ToTable", StringComparison.Ordinal) || method.Contains("HasNoKey", StringComparison.Ordinal)) {
+                    root ??= CSharpSyntaxTree.ParseText(file.Code).GetRoot();
+                    configuration.Stores.Read(root, body.Value.Start, declaration, configTarget, hierarchy, classesByFull);
+                }
             }
         }
         ResolveContextRegistrations(configuration, configurationClasses);
@@ -312,10 +324,11 @@ internal sealed partial class EfCoreTextModelBuilder {
         var targetByClass = configurationClasses.GroupBy(c => c.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Target, StringComparer.Ordinal);
         foreach (var (context, entity, configurationClass, assemblyProject) in configuration.ContextRegistrations) {
             if (entity is not null) configuration.RegisterContextEntity(context, entity);
-            else if (configurationClass is not null && targetByClass.TryGetValue(configurationClass, out var target)) configuration.RegisterContextEntity(context, target);
+            else if (configurationClass is not null && targetByClass.TryGetValue(configurationClass, out var target))
+                configuration.RegisterContextEntity(context, target, configurationClass);
             else if (assemblyProject is not null)
                 foreach (var c in configurationClasses.Where(c => string.Equals(c.Project, assemblyProject, StringComparison.Ordinal)).OrderBy(c => c.FullName, StringComparer.Ordinal))
-                    configuration.RegisterContextEntity(context, c.Target);
+                    configuration.RegisterContextEntity(context, c.Target, c.FullName);
         }
     }
     private static bool IsTransitiveDbContext(CSharpScanner.ClassDecl start, TypeHierarchy hierarchy) {
@@ -479,10 +492,6 @@ internal sealed partial class EfCoreTextModelBuilder {
                 case "Property" or "Navigation" when entity is not null:
                     if (ParseMembers(call.Args) is { Count: > 0 } named) configuration.NameMember(entity, named[0]);
                     break;
-                case "ToTable" when entity is not null && StringLiteralArgument(call.Args, 0) is { } table:
-                    var schema = StringLiteralArgument(call.Args, 1) ?? NamedStringArgument(call.Args, "schema");
-                    configuration.Tables.TryAdd(entity, schema is null ? table : schema + "." + table);
-                    break;
                 case "OwnsOne" or "OwnsMany" or "ComplexProperty" when entity is not null:
                     if (ParseMembers(call.Args) is { Count: > 0 } ownedNav) {
                         configuration.NameMember(entity, ownedNav[0]);
@@ -502,9 +511,6 @@ internal sealed partial class EfCoreTextModelBuilder {
                     break;
                 case "Owned" when call.Generic is not null:
                     if (ResolveFluentType(call.Generic, declaration, hierarchy) is { } ownedType) configuration.OwnedTypes.Add(ownedType);
-                    break;
-                case "HasNoKey" when entity is not null:
-                    configuration.Keyless.Add(entity);
                     break;
                 case "Ignore" when call.Generic is not null:
                     if (ResolveFluentType(call.Generic, declaration, hierarchy) is { } ignoredType) configuration.IgnoreType(ignoredType);
@@ -540,9 +546,11 @@ internal sealed partial class EfCoreTextModelBuilder {
     }
     private static List<(string Name, string? Generic, string Args)> ParseFluentCalls(string statement) {
         var calls = new List<(string, string?, string)>();
+        // SplitStatements preserves trivia and literals for argument values. Ignore member accesses
+        // inside them, including commented-out ApplyConfiguration calls and SQL in raw strings.
+        var mask = SourceMask.Build(statement);
         for (var i = 0; i < statement.Length;) {
-            if (statement[i] is '"' or '\'') { i = SkipLiteral(statement, i); continue; }
-            if (statement[i] != '.') { i++; continue; }
+            if (statement[i] != '.' || !mask.IsCode(i)) { i++; continue; }
             var j = i + 1;
             while (j < statement.Length && char.IsWhiteSpace(statement[j])) j++;
             if (j >= statement.Length || (!char.IsLetter(statement[j]) && statement[j] != '_')) { i++; continue; }
@@ -552,14 +560,14 @@ internal sealed partial class EfCoreTextModelBuilder {
             while (j < statement.Length && char.IsWhiteSpace(statement[j])) j++;
             string? generic = null;
             if (j < statement.Length && statement[j] == '<') {
-                var closeAngle = FindBalancedLiteralAware(statement, j, '<', '>');
+                var closeAngle = FindMatchingChar(statement, mask, j, '<', '>');
                 if (closeAngle < 0) { i = nameStart + name.Length; continue; }
                 generic = statement[(j + 1)..closeAngle];
                 j = closeAngle + 1;
                 while (j < statement.Length && char.IsWhiteSpace(statement[j])) j++;
             }
             if (j >= statement.Length || statement[j] != '(') { i = nameStart + name.Length; continue; }
-            var closeParen = FindBalancedLiteralAware(statement, j, '(', ')');
+            var closeParen = FindMatchingChar(statement, mask, j, '(', ')');
             if (closeParen < 0) { i = j + 1; continue; }
             calls.Add((name, generic, statement[(j + 1)..closeParen]));
             i = closeParen + 1;
@@ -665,15 +673,6 @@ internal sealed partial class EfCoreTextModelBuilder {
         var part = parts[index].Trim();
         if (part.Contains(':') && !part.StartsWith('"') && !part.StartsWith("@\"", StringComparison.Ordinal)) return null;
         return PlainStringLiteral(part);
-    }
-    private static string? NamedStringArgument(string args, string name) {
-        foreach (var raw in CSharpScanner.SplitTopLevel(args)) {
-            var part = raw.Trim();
-            if (!part.StartsWith(name, StringComparison.Ordinal)) continue;
-            var rest = part[name.Length..].TrimStart();
-            if (rest.StartsWith(':')) return PlainStringLiteral(rest[1..].Trim());
-        }
-        return null;
     }
     private static string? PlainStringLiteral(string text) {
         if (text.StartsWith('@')) text = text[1..];
@@ -969,8 +968,7 @@ internal sealed partial class EfCoreTextModelBuilder {
         /// <summary>True for <c>modelBuilder.Ignore&lt;T&gt;()</c>.</summary>
         public bool IgnoresType(string entityFullName) => _ignoredTypes.Contains(entityFullName);
 
-        /// <summary>Fluent <c>ToTable("name"[, "schema"])</c> per entity (first literal registration wins).</summary>
-        public Dictionary<string, string> Tables { get; } = new(StringComparer.Ordinal);
+        internal StoreMappings Stores { get; } = new();
 
         /// <summary>Entity types a DbContext's <c>OnModelCreating</c> registers beyond its DbSets: <c>Entity&lt;T&gt;()</c>, <c>ApplyConfiguration(new XConfiguration())</c> and <c>ApplyConfigurationsFromAssembly(...)</c>, resolved after parsing.</summary>
         public Dictionary<string, List<string>> ContextEntities { get; } = new(StringComparer.Ordinal);
@@ -981,9 +979,10 @@ internal sealed partial class EfCoreTextModelBuilder {
         /// <summary>Interface simple name → project, only for names declared in exactly one project (marker interfaces for <c>typeof(IMarker).Assembly</c>).</summary>
         internal Dictionary<string, string?> InterfaceProjects { get; } = new(StringComparer.Ordinal);
         internal List<(string Context, string? Entity, string? ConfigurationClass, string? AssemblyProject)> ContextRegistrations { get; } = new();
-        internal void RegisterContextEntity(string context, string entity) {
+        internal void RegisterContextEntity(string context, string entity, string? configurationClass = null) {
             if (!ContextEntities.TryGetValue(context, out var list)) ContextEntities[context] = list = new List<string>();
             if (!list.Contains(entity, StringComparer.Ordinal)) list.Add(entity);
+            if (configurationClass is not null) Stores.Include(context, configurationClass);
         }
 
         /// <summary>Owned and complex navigations, keyed by owner and navigation name.</summary>
@@ -994,9 +993,6 @@ internal sealed partial class EfCoreTextModelBuilder {
 
         /// <summary>Types registered with <c>modelBuilder.Owned&lt;T&gt;()</c>.</summary>
         public HashSet<string> OwnedTypes { get; } = new(StringComparer.Ordinal);
-
-        /// <summary>Entities configured with <c>HasNoKey()</c>.</summary>
-        public HashSet<string> Keyless { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Members named by string, <c>Property("_alias")</c> or <c>Property&lt;int&gt;("BuyerId")</c>, per entity in configuration order.</summary>
         public Dictionary<string, List<StringMember>> StringMembers { get; } = new(StringComparer.Ordinal);
@@ -1025,23 +1021,15 @@ internal sealed partial class EfCoreTextModelBuilder {
     internal sealed class KeyIndex {
         private readonly Dictionary<string, List<string>> _configuredKeys;
         private readonly Dictionary<string, List<string>> _cache = new(StringComparer.Ordinal);
-        private readonly HashSet<string> _keyless;
         internal KeyIndex(FluentConfig fluent) {
-            _keyless = fluent.Keyless;
             _configuredKeys = fluent.Keys.GroupBy(k => k.EntityFullName, StringComparer.Ordinal).ToDictionary(g => g.Key,
                     g => g.SelectMany(k => k.Properties).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), StringComparer.Ordinal);
         }
-        /// <summary>True for <c>[Keyless]</c> or Fluent <c>HasNoKey()</c>.</summary>
-        internal bool IsKeyless(string entityFullName, IReadOnlyList<string> classAttributes)
-            => _keyless.Contains(entityFullName) || EfAnnotations.HasAttribute(classAttributes, "Keyless");
-
-        /// <summary>Key precedence as EF Core applies it: Fluent <c>HasNoKey</c>/<c>HasKey</c>, then <c>[Keyless]</c>, <c>[PrimaryKey]</c>, <c>[Key]</c>, then the <c>Id</c>/<c>&lt;Entity&gt;Id</c> convention.</summary>
+        /// <summary>Callers check context-specific HasNoKey before consulting this shared entity cache.</summary>
         internal IReadOnlyList<string> Resolve(string entityFullName, string entityName, IReadOnlyList<KeyCandidate> properties, IReadOnlyList<string> classAttributes) {
             if (_cache.TryGetValue(entityFullName, out var cached)) return cached;
             IReadOnlyList<string> selected;
-            if (_keyless.Contains(entityFullName)) {
-                selected = Array.Empty<string>();
-            } else if (_configuredKeys.TryGetValue(entityFullName, out var configured) && configured.Count > 0) {
+            if (_configuredKeys.TryGetValue(entityFullName, out var configured) && configured.Count > 0) {
                 selected = configured;
             } else if (EfAnnotations.HasAttribute(classAttributes, "Keyless")) {
                 selected = Array.Empty<string>();

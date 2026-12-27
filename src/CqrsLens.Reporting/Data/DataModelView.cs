@@ -46,10 +46,12 @@ internal static class DataModelView {
         var keys = entity.Properties.Where(p => p.IsKey).Select(p => p.Name).ToList();
         return keys.Count == 0 ? "—" : string.Join(", ", keys);
     }
-    /// <summary>How the entity maps: table, keyless, owned/complex, and base entity; "—" when nothing beyond conventions is known.</summary>
+    /// <summary>Explicit store mappings and entity characteristics, or "—" when only conventions are known.</summary>
     internal static string MappingLabel(ContextView context, EntityInfo entity) {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(entity.Table)) parts.Add("table " + entity.Table);
+        if (!string.IsNullOrEmpty(entity.View)) parts.Add("view " + entity.View);
+        if (entity.HasSqlQuery) parts.Add("SQL query");
         if (entity.Ownership is { } ownership) parts.Add(ownership);
         if (entity.IsKeyless) parts.Add("keyless");
         if (entity.BaseEntity is { } baseName) {
