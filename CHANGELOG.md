@@ -4,7 +4,25 @@ All notable changes to CqrsLens are documented here.
 
 ## [Unreleased]
 
+## [1.2.0] - In preparation
+
+This update maps .NET projects with or without a mediator. Start with the
+[SampleShop report](docs/sample-output/ARCHITECTURE.md) to see which findings
+to review first, then [compare two revisions](docs/ci.md) or trace a change
+with the [modeling tools](docs/modeling.md).
+
+The CLI is still `cqrslens` and the NuGet package is still `CqrsLens`.
+The scanner reads your source without building the target solution. The
+[CLI reference](docs/cli-reference.md) covers source analysis limits, report
+formats and new options.
+
 ### Added
+
+- Markdown and HTML reports now show up to three groups of new findings in
+  **Review first**, with a suggested next step and an example source location.
+  See the [updated SampleShop report](docs/sample-output/ARCHITECTURE.md#review-first).
+- The [benchmark harness](docs/benchmarks.md#measure-report-generation) can time
+  notification maps, Markdown and HTML independently of scanning.
 
 - [Read-only PR workflow](docs/ci.md#read-only-pull-request-workflow) and a
   [sample review](docs/sample-output/pr-cycle.md) showing the new project
@@ -36,6 +54,9 @@ All notable changes to CqrsLens are documented here.
     invalidate the incremental cache and the MCP fingerprint.
 
 - **EF Core data model (#6)**, identical in text and Roslyn mode:
+  - [View and SQL query mappings](docs/cli-reference.md#ef-core-query-mappings) appear in Markdown, HTML, JSON and
+    `get_data_model`. The new optional fields are `view` and `hasSqlQuery`. Reports omit SQL text.
+    Fluent table and query mappings and `HasNoKey()` stay with the DbContext that applies them.
   - Entities registered with `modelBuilder.Entity<T>()`, `ApplyConfiguration(new XConfig())` or
     `ApplyConfigurationsFromAssembly(...)` join their DbContext. Expression-bodied `OnModelCreating`/`Configure` are read.
   - Getter-only collection navigations (`IReadOnlyCollection<OrderItem> OrderItems => _items.AsReadOnly()`) and getter-only
@@ -97,6 +118,11 @@ All notable changes to CqrsLens are documented here.
 
 ### Changed
 
+- Scans share type, service and database lookups. Roslyn indexes discovered
+  contracts, and failure analysis reuses exception ancestry during each scan.
+- Reports resolve diagram labels in batches and skip building diagrams that
+  exceed the existing display limit. The notification table retains every row.
+
 - [Incremental rescans](docs/design/incremental-rescans.md) reuse syntax measurements for unchanged
   non-partial request and notification handlers, reducing allocations after edits.
 
@@ -112,6 +138,9 @@ All notable changes to CqrsLens are documented here.
   content alongside the text projection.
 
 ### Fixed
+
+- Reports and the console summary flag incomplete scans even when there are
+  no findings. A skipped file can hide errors.
 
 - Text and Roslyn now resolve literal `$(SolutionDir)` project references when the declaring solution directory is
   unambiguous. Unresolved references produce a warning rather than disappearing silently.

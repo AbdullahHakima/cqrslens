@@ -54,15 +54,15 @@ internal sealed class SourceWorkspace {
         // `files` is already sorted OrdinalIgnoreCase by FindSourceFiles; indexed arrays
         // preserve that exact order across Parallel.For without ConcurrentBag or re-sorting.
         var parallel = new ParallelOptions { CancellationToken = phases.Token };
-        var reusedSlots = tryReuse is null ? null : new ParsedSourceFile?[files.Count];
+        var parsedSlots = new ParsedSourceFile?[files.Count];
         var readFiles = new SourceFile?[files.Count];
         var unreadable = new ConcurrentBag<string>();
         Parallel.For(0, files.Count, parallel, i => {
             var path = files[i];
             try {
                 var project = owners[path];
-                if (reusedSlots is not null && tryReuse!(path, project, ParseContext(project)) is { } cached) {
-                    reusedSlots[i] = cached;
+                if (tryReuse is not null && tryReuse(path, project, ParseContext(project)) is { } cached) {
+                    parsedSlots[i] = cached;
                     return;
                 }
                 var code = overlays.TryGet(path, out var overlay) ? overlay.Content : ReadFileTextFast(path);
@@ -73,35 +73,19 @@ internal sealed class SourceWorkspace {
         });
         foreach (var path in unreadable.OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) result.RecordSkippedFile(path);
         var sourceFiles = new List<SourceFile>(files.Count);
-        var parsedSlots = new ParsedSourceFile?[files.Count];
-        for (var i = 0; i < files.Count; i++) {
-            if (reusedSlots?[i] is { } r) { sourceFiles.Add(r.File); parsedSlots[i] = r; }
-            else if (readFiles[i] is { } rf) sourceFiles.Add(rf);
-        }
+        for (var i = 0; i < files.Count; i++)
+            if ((parsedSlots[i]?.File ?? readFiles[i]) is { } source) sourceFiles.Add(source);
         phases.Record("Read sources");
         progress?.Invoke(new ScanProgress("Parsing C# files", 1, 4, $"{sourceFiles.Count} file(s)"));
         var parseFailures = new ConcurrentBag<string>();
-        if (reusedSlots is null) {
-            Parallel.For(0, sourceFiles.Count, parallel, i => {
-                var file = sourceFiles[i];
-                try {
-                    var mask = SourceMask.Build(file.Code);
-                    parsedSlots[i] = new ParsedSourceFile(file, CSharpScanner.ScanText(file.Code, mask), mask);
-                } catch { parseFailures.Add(file.Path); }
-            });
-        } else {
-            var pending = new List<(int Slot, SourceFile File)>();
-            for (var i = 0; i < files.Count; i++) {
-                if (reusedSlots[i] is null && readFiles[i] is { } rf) pending.Add((i, rf));
-            }
-            Parallel.For(0, pending.Count, parallel, k => {
-                var (targetSlot, file) = pending[k];
-                try {
-                    var mask = SourceMask.Build(file.Code);
-                    parsedSlots[targetSlot] = new ParsedSourceFile(file, CSharpScanner.ScanText(file.Code, mask), mask);
-                } catch { parseFailures.Add(file.Path); }
-            });
-        }
+        // Keep the original slot even when a preceding file was unreadable. Reused slots are already complete.
+        Parallel.For(0, readFiles.Length, parallel, i => {
+            if (readFiles[i] is not { } file) return;
+            try {
+                var mask = SourceMask.Build(file.Code);
+                parsedSlots[i] = new ParsedSourceFile(file, CSharpScanner.ScanText(file.Code, mask), mask);
+            } catch { parseFailures.Add(file.Path); }
+        });
         foreach (var path in parseFailures.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)) result.RecordSkippedFile(path);
         var parsed = new List<ParsedSourceFile>(sourceFiles.Count);
         foreach (var item in parsedSlots) { if (item is not null) parsed.Add(item); }

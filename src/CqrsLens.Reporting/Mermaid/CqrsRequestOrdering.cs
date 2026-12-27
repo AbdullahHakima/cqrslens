@@ -33,35 +33,17 @@ internal static class CqrsRequestOrdering {
     /// </summary>
     internal static string FeatureName(CqrsRequest request) => FeatureName(request.Namespace, request.ProjectName);
     internal static string FeatureName(string? ns, string? project) {
-        var segments = (ns ?? "").Split('.', StringSplitOptions.RemoveEmptyEntries).ToList();
-        if (!string.IsNullOrEmpty(project)) {
-            var projectSegments = project.Split('.', StringSplitOptions.RemoveEmptyEntries);
-            var matchedIndex = FindSubsequenceIndex(segments, projectSegments);
-            if (matchedIndex >= 0) {
-                segments = segments.Skip(matchedIndex + projectSegments.Length).ToList();
-            } else {
-                var layerIdx = segments.FindIndex(LayerBoundarySegments.Contains);
-                if (layerIdx >= 0) segments = segments.Skip(layerIdx + 1).ToList();
-            }
-        } else {
-            var layerIdx = segments.FindIndex(LayerBoundarySegments.Contains);
-            if (layerIdx >= 0) segments = segments.Skip(layerIdx + 1).ToList();
+        var segments = (ns ?? "").Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var projectSegments = (project ?? "").Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var start = Array.FindIndex(segments, LayerBoundarySegments.Contains) + 1;
+        for (var i = 0; projectSegments.Length > 0 && i <= segments.Length - projectSegments.Length; i++) {
+            if (!segments.AsSpan(i, projectSegments.Length).SequenceEqual(projectSegments, StringComparer.OrdinalIgnoreCase)) continue;
+            start = i + projectSegments.Length;
+            break;
         }
-        while (segments.Count > 0 && StructuralSegments.Contains(segments[0])) segments.RemoveAt(0);
-        while (segments.Count > 0 && StructuralSegments.Contains(segments[^1])) segments.RemoveAt(segments.Count - 1);
-        if (segments.Count > 0) return segments[0];
+        for (var i = start; i < segments.Length; i++)
+            if (!StructuralSegments.Contains(segments[i])) return segments[i];
         return string.IsNullOrEmpty(project) ? MermaidDiagramText.UnassignedProject : project;
-    }
-    private static int FindSubsequenceIndex(List<string> segments, string[] target) {
-        if (target.Length == 0 || segments.Count < target.Length) return -1;
-        for (var i = 0; i <= segments.Count - target.Length; i++) {
-            var match = true;
-            for (var j = 0; j < target.Length; j++) {
-                if (!string.Equals(segments[i + j], target[j], StringComparison.OrdinalIgnoreCase)) { match = false; break; }
-            }
-            if (match) return i;
-        }
-        return -1;
     }
 
     /// <summary>Human-readable heading for a feature split part.</summary>

@@ -116,6 +116,19 @@ A streamed `--slice` honors strict checks, baselines and side files. Use `-o` wi
 
 ## Output Formats
 
+### Reading the first page
+
+Start with **Review first** in a [Markdown report](sample-output/ARCHITECTURE.md#review-first)
+or the HTML portal. It appears in both full and overview reports when there are active findings.
+With a baseline, the preview covers only new findings. It shows up to three groups by severity
+and rule. Errors come first, then larger groups, with rule codes breaking ties.
+
+Each row suggests a check and points to an example file, line and column when available.
+For example, `UnreachableRequest` means the scanner found a handler but could not locate a
+production caller. Check the dispatch site and any custom wrappers before removing the request.
+Follow **See architecture checks** for the full list or, in overview mode, the breakdown by rule and module.
+If the report says **Scan incomplete**, review the diagnostics in the full report before trusting a zero count.
+
 ### HTML Portal (`--format html`)
 
 Generates a single portable `ARCHITECTURE.html` portal featuring:
@@ -177,6 +190,24 @@ The first generic argument is treated as the request type, matching MediatR's `I
 | **Architecture styles & direct flows** | `ArchitectureStyleDetector` (`Layered / N-Tier`, `MVC / Controllers`, `Minimal API`, `gRPC Services`, `Event-Driven`, `Microservices / Distributed`, `Modular Monolith`, `Clean Architecture`, `Blazor / Razor UI`, `Background Workers`, `CQRS / Mediator`), `DirectFlowDiagramBuilder`, and `DirectSequenceBuilder` |
 | **DI service cycles** | `ServiceCycleChecks` (`CircularServiceDependency` warning across `ServiceCallEdges` + `ServiceResolutions`, excluding tests) |
 | **Integration flows & profiles** | Cross-service `IntegrationEvent` pub/sub, `.NET Aspire` `AddProject` / `AddDotnetProject` / `.WithReference`, typed HTTP & gRPC clients, shared `DbContext`s, plus per-project runtime roles, stack badges, and `Start Here` entry files |
+
+### EF Core query mappings
+
+The **Mapping** column in Markdown, HTML and `get_data_model` shows how each DbContext reads an entity. Both scanners recognize calls on `modelBuilder.Entity<T>()`, its configuration lambda and the builder in an applied `IEntityTypeConfiguration<T>`.
+
+```csharp
+modelBuilder.Entity<DailySales>().HasNoKey().ToView("daily_sales", schema: "reports");
+modelBuilder.Entity<RegionTotal>().HasNoKey().ToSqlQuery("SELECT Region, Total FROM RegionTotals");
+```
+
+| Entity | Mapping | Optional fields in `dbContexts[].entities[]` |
+| --- | --- | --- |
+| `DailySales` | view reports.daily_sales · keyless | `"view": "reports.daily_sales"`, `"keyless": true` |
+| `RegionTotal` | SQL query · keyless | `"hasSqlQuery": true`, `"keyless": true` |
+
+An entity can have both a table and a view. Keys are determined independently. Noctua reads literal view names and includes a literal schema when present. A SQL query mapping records only the presence of the call. Noctua never executes the query or includes its text in the mapping.
+
+Both scanners follow direct `ApplyConfiguration(new XConfig())` calls and resolvable `ApplyConfigurationsFromAssembly(...)` registrations. They skip computed view names and do not follow builder aliases or custom configuration helpers.
 
 ## How It Works & Limitations
 

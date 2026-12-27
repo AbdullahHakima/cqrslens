@@ -56,6 +56,35 @@ dotnet run --project benchmarks/CqrsLens.Benchmarks -c Release -- \
   --generate 400 --mode text --json
 ```
 
+### Measure report generation
+
+Use the Release build to time rendering without a filesystem scan. The harness constructs
+one model before timing, with a different handler for each event. It measures the public
+Mermaid map, Markdown report and HTML report separately.
+
+```bash
+dotnet build benchmarks/CqrsLens.Benchmarks -c Release
+bench=benchmarks/CqrsLens.Benchmarks/bin/Release/net8.0/CqrsLens.Benchmarks.dll
+dotnet "$bench" --render-notifications 1000 --warmup 2 --iterations 9 --json
+```
+
+At 1,000 events the full diagram exceeds the 400-edge display limit. The public map
+still includes every edge. The reports show an omission notice and all 1,000 table rows.
+Use `--render-notifications 100` to exercise a smaller, visible diagram.
+
+For a separate scanner measurement, generate a fixed corpus once and reuse the same path.
+After generation, run once with the cache disabled and once with the default cache enabled.
+Both commands warm up the JIT before collecting measurements.
+
+```bash
+dotnet "$bench" --generate 1600 --generate-only
+CQRSLENS_DISABLE_CACHE=1 dotnet "$bench" artifacts/bench/synth-1600 --mode both --warmup 2 --iterations 5 --json
+dotnet "$bench" artifacts/bench/synth-1600 --mode both --warmup 2 --iterations 5 --json
+```
+
+Compare median elapsed time and allocated bytes under identical settings. Rendering timings
+exclude scanning, CLI startup and disk writes.
+
 ### Representative Release Results
 
 Measured in Release on one Windows machine (`.NET SDK 10.0.400`):

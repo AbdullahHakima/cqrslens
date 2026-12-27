@@ -388,8 +388,7 @@ public static class ConsoleArtwork {
         private const int MaxCardWidth = 78; private const int MinValueWidth = 6;
         private const int MinLabelWidth = 6;
         internal static string Render(AnalysisResult result, bool useColor, ConsolePalette palette, ConsoleGlyphs glyphs, int width) {
-            var errors = result.Checks.Count(check => (!result.BaselineApplied || !check.IsKnown) && check.Severity == CheckSeverity.Error);
-            var warnings = result.Checks.Count(check => (!result.BaselineApplied || !check.IsKnown) && check.Severity != CheckSeverity.Error);
+            var overview = new ReportOverview(result);
             var dot = glyphs.Separator;
             var isZeroCqrsSystem = result.Requests.Count == 0 && result.Handlers.Count == 0 &&
                                    result.Behaviors.Count == 0 && (result.SystemEntrypoints.Count > 0 || result.ServiceProfiles.Count > 0);
@@ -418,7 +417,7 @@ public static class ConsoleArtwork {
                 if (hasNonEfStores) rows.Add(("Data Stores", Count(result.DataStores.Count)));
             }
             rows.Add(($"Scanner {dot} Timing", $"{result.ScannerName} {dot} {result.ElapsedMilliseconds} ms"));
-            var (statusIcon, statusText, statusColor) = Status(errors, warnings, dot, palette, glyphs);
+            var (statusIcon, statusText, statusColor) = Status(overview, dot, palette, glyphs);
             var labelWidth = rows.Max(row => row.Label.Length);
             var valueWidth = rows.Max(row => row.Value.Length);
             var inner = FitInner(labelWidth, valueWidth, width, out labelWidth, out valueWidth);
@@ -435,8 +434,11 @@ public static class ConsoleArtwork {
             AppendRule(sb, glyphs.BottomLeft, glyphs.BottomRight, inner, useColor, palette, glyphs);
             return sb.ToString().TrimEnd('\r', '\n');
         }
-        private static (string Icon, string Text, (byte R, byte G, byte B) Color) Status(int errors, int warnings, string dot,
+        private static (string Icon, string Text, (byte R, byte G, byte B) Color) Status(ReportOverview overview, string dot,
             ConsolePalette palette, ConsoleGlyphs glyphs) {
+            var (errors, warnings) = (overview.Errors, overview.Warnings);
+            if (!overview.Complete && errors == 0 && warnings == 0)
+                return (glyphs.Warn, $"Scan incomplete {dot} review diagnostics", palette.Warn);
             if (errors > 0) {
                 return (glyphs.Fail, $"{Count(errors)} error(s) {dot} {Count(warnings)} warning(s)", palette.Error);
             }

@@ -61,37 +61,27 @@ public static class Analyzer {
         options.Progress?.Invoke(new ScanProgress("Linking CQRS & checks", 3, 4, $"{result.Requests.Count} request(s)"));
         ShapeLinker.Link(result);
         phases.Record("Link shapes");
-        DeepSliceAnalyzer.Analyze(workspace, result, pathFilter);
-        phases.Record("Deep slice");
-        // Build the interface → implementation index once, over the shared workspace,
-        // so text and Roslyn modes agree by construction. It never feeds detection on
-        // its own; the first consumer (handler → DbContext through DI) reads it.
         var parsedFiles = workspace.SuccessfullyParsed.OrderBy(f => f.File.Path, StringComparer.OrdinalIgnoreCase)
             .Select(f => (File: f.File, Scan: f.Scan!, Mask: f.Mask!)).ToList();
-        // The three resolution consumers below share one hierarchy (and its memoised type
-        // resolver). It is a pure function of the scanned declarations, so building it once
-        // cannot change any output.
+        var mappings = HandlerSliceAnalyzer.BuildDbSetMappings(result, parsedFiles);
+        DeepSliceAnalyzer.Analyze(parsedFiles, mappings, result, pathFilter);
+        phases.Record("Deep slice");
         var serviceHierarchy = new TypeHierarchy(parsedFiles.SelectMany(f => f.Scan.Classes), parsedFiles.SelectMany(f => f.Scan.InterfaceDecls));
         ServiceResolutionIndexBuilder.Build(parsedFiles, result, serviceHierarchy);
         phases.Record("Resolve services");
-        // First consumer: handler → DbContext edges resolved through the index. These
-        // are additive model records kept out of FlowEdges, so no existing count or
-        // surface moves.
-        HandlerDbContextResolver.Build(parsedFiles, result, serviceHierarchy);
+        var systemContext = SystemEntrypointDiscovery.Context.Create(parsedFiles, result, serviceHierarchy, pathFilter, mappings);
+        HandlerDbContextResolver.Build(systemContext);
         phases.Record("Resolve handler contexts");
-        TransitiveEntityLineageResolver.Resolve(parsedFiles, result, serviceHierarchy);
+        TransitiveEntityLineageResolver.Resolve(systemContext, mappings);
         phases.Record("Resolve entity lineage");
-        // Stage 2 consumer: method-body call edges between scanned classes, through injected
-        // members. Additive model data; no existing count or surface reads it yet.
-        ServiceCallEdgeResolver.Build(parsedFiles, result, serviceHierarchy);
+        ServiceCallEdgeResolver.Build(systemContext);
         phases.Record("Resolve service calls");
         FailurePathAnalyzer.Analyze(parsedFiles, result, serviceHierarchy);
         phases.Record("Failure paths");
-        HandlerMetricsAnalyzer.Analyze(parsedFiles, result);
+        HandlerMetricsAnalyzer.Analyze(systemContext);
         phases.Record("Handler metrics");
         FlowAnalyzer.Analyze(parsedFiles, result, serviceHierarchy);
         phases.Record("Flow graph");
-        var systemContext = SystemEntrypointDiscovery.CreateContext(parsedFiles, result, serviceHierarchy, pathFilter);
         DataStoreDiscovery.Discover(systemContext);
         phases.Record("Data stores");
         SystemEntrypointDiscovery.Discover(systemContext);
@@ -108,7 +98,7 @@ public static class Analyzer {
         phases.Record("Architecture styles");
         if (options.ProjectScope is null || options.WorkspaceSolutions is not null) WorkspaceTopologyBuilder.Build(systemContext, options.WorkspaceSolutions);
         phases.Record("Workspace topology");
-        ComponentMetricsAnalyzer.Analyze(parsedFiles, result);
+        ComponentMetricsAnalyzer.Analyze(systemContext);
         phases.Record("Component metrics");
         FrameworkFanOutAnalyzer.Apply(result);
         phases.Record("Framework fan-out");

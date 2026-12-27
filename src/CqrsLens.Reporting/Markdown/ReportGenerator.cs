@@ -18,6 +18,7 @@ public static class ReportGenerator {
 
     /// <summary>Renders a Markdown code span, widening the fence when needed.</summary>
     internal static string CodeSpan(string? value) => MarkdownEscaping.CodeSpan(value);
+    private static string TableCode(string? value) => CodeSpan(value).Replace("|", "\\|", StringComparison.Ordinal);
     public static string Generate(AnalysisResult result) => MarkdownReportWriter.Generate(result);
 
     /// <summary>Generates the Markdown report with the requested CQRS map split mode (<see cref="CqrsMapSplitMode.Count"/> is the default and unchanged).</summary>
@@ -34,7 +35,7 @@ public static class ReportGenerator {
     internal static void AppendDiagnosticsMarkdown(StringBuilder md,
         IReadOnlyList<AnalysisDiagnostic> diagnostics) => MarkdownDiagnosticsWriter.AppendDiagnosticsMarkdown(md, diagnostics);
     internal static void AppendChecksMarkdown(StringBuilder md, IReadOnlyList<CheckFinding> checks, bool baselineApplied = false)
-        => MarkdownChecksWriter.AppendChecksMarkdown(md, checks, baselineApplied);
+        => MarkdownChecksWriter.AppendChecksMarkdown(md, new ReportOverview(checks, baselineApplied));
 
     /// <summary>The one-line timing footer used at the end of every report.</summary>
     public static string TimingFooter(AnalysisResult result) => MarkdownReportWriter.TimingFooter(result);
@@ -80,65 +81,40 @@ public static class ReportGenerator {
     }
 
     internal static class MarkdownChecksWriter {
-        internal static void Write(StringBuilder md, AnalysisResult result) {
+        internal static void Write(StringBuilder md, AnalysisResult result, ReportOverview overview, bool summaryOnly = false) {
             md.AppendLine("## Architecture Checks");
             md.AppendLine();
-            AppendChecksMarkdown(md, result.Checks, result.BaselineApplied, result);
+            AppendChecksMarkdown(md, overview, result, summaryOnly);
             md.AppendLine();
         }
-        internal static void WriteSummary(StringBuilder md, AnalysisResult result) {
-            md.AppendLine("## Architecture Checks");
+
+        internal static void AppendChecksMarkdown(StringBuilder md, ReportOverview overview,
+            AnalysisResult? result = null, bool summaryOnly = false) {
+            md.AppendLine(overview.Summary);
+            if (overview.Active.Count == 0 && overview.Known.Count == 0) return;
             md.AppendLine();
-            if (result.Checks.Count == 0) { md.AppendLine("All checks passed."); md.AppendLine(); return; }
-            var newChecks = result.BaselineApplied ? result.Checks.Where(c => !c.IsKnown).ToList() : result.Checks;
-            var knownCount = result.BaselineApplied ? result.Checks.Count(c => c.IsKnown) : 0;
-            var errors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
-            var warnings = newChecks.Count - errors;
-            md.AppendLine(result.BaselineApplied ? $"{errors} new error(s), {warnings} new warning(s); {knownCount} known finding(s) from the baseline."
-                : $"{errors} error(s), {warnings} warning(s).");
-            ProjectCycleGroupWriter.Write(md, result);
-            if (newChecks.Count > 0) {
-                var metrics = FindingsClustering.Analyze(newChecks, result);
-                md.AppendLine();
-                md.AppendLine($"**Findings summary:** {metrics.Total} finding(s) — " + $"{metrics.Errors} error(s), {metrics.Warnings} warning(s) across " +
-                              $"{metrics.ByModule.Count} module(s) and {metrics.Clusters.Count} cluster(s).");
-                md.AppendLine();
-                AppendRuleAndModuleTables(md, metrics);
-            }
-            md.AppendLine();
-        }
-        internal static void AppendChecksMarkdown(StringBuilder md, IReadOnlyList<CheckFinding> checks, bool baselineApplied = false,
-            AnalysisResult? result = null) {
-            if (checks.Count == 0) { md.AppendLine("All checks passed."); return; }
-            var newChecks = baselineApplied ? checks.Where(c => !c.IsKnown).ToList() : checks.ToList();
-            var knownChecks = baselineApplied ? checks.Where(c => c.IsKnown).ToList() : new List<CheckFinding>();
-            var newErrors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
-            var newWarnings = newChecks.Count - newErrors;
-            if (baselineApplied) {
-                md.AppendLine($"{newErrors} new error(s), {newWarnings} new warning(s); " + $"{knownChecks.Count} known finding(s) from the baseline:");
-            } else {
-                var errors = newChecks.Count(c => c.Severity == CheckSeverity.Error);
-                var warnings = newChecks.Count - errors;
-                md.AppendLine($"{errors} error(s), {warnings} warning(s):");
-            }
-            md.AppendLine();
-            if (baselineApplied && newChecks.Count == 0) { md.AppendLine("No new findings."); md.AppendLine(); }
             if (result is not null) ProjectCycleGroupWriter.Write(md, result);
-            foreach (var group in GroupChecks(newChecks)) AppendCheckGroupMarkdown(md, group, known: false);
-            if (knownChecks.Count > 0) {
-                md.AppendLine();
-                md.AppendLine("Known (from baseline):");
-                md.AppendLine();
-                foreach (var group in GroupChecks(knownChecks)) AppendCheckGroupMarkdown(md, group, known: true);
+            if (!summaryOnly) {
+                if (overview.Complete && overview.Active.Count == 0) md.AppendLine("No new findings.");
+                foreach (var group in GroupChecks(overview.Active)) AppendCheckGroupMarkdown(md, group, known: false);
+                if (overview.Known.Count > 0) {
+                    md.AppendLine();
+                    md.AppendLine("Known (from baseline):");
+                    md.AppendLine();
+                    foreach (var group in GroupChecks(overview.Known)) AppendCheckGroupMarkdown(md, group, known: true);
+                }
             }
-            if (result is not null && newChecks.Count > 0) AppendFindingsMetrics(md, FindingsClustering.Analyze(newChecks, result));
+            if (result is not null && overview.Active.Count > 0)
+                AppendFindingsMetrics(md, FindingsClustering.Analyze(overview.Active, result), summaryOnly);
         }
-        internal static void AppendFindingsMetrics(StringBuilder md, FindingsClustering.FindingsMetrics metrics) {
+
+        private static void AppendFindingsMetrics(StringBuilder md, FindingsClustering.FindingsMetrics metrics, bool summaryOnly) {
             md.AppendLine();
             md.AppendLine($"**Findings summary:** {metrics.Total} finding(s) — " + $"{metrics.Errors} error(s), {metrics.Warnings} warning(s) across " +
                           $"{metrics.ByModule.Count} module(s) and {metrics.Clusters.Count} cluster(s).");
             md.AppendLine();
             AppendRuleAndModuleTables(md, metrics);
+            if (summaryOnly) return;
             md.AppendLine("### Findings by module and feature");
             md.AppendLine();
             md.AppendLine("_Each row is one module (project) and feature cluster; every finding is counted exactly " +
@@ -519,8 +495,8 @@ public static class ReportGenerator {
             }
         }
         internal static void AppendMermaid(StringBuilder md, string source) { md.AppendLine("```mermaid"); md.AppendLine(source); md.AppendLine("```"); }
-        internal static void AppendDiagramOrLimitNote(StringBuilder md, string source, string label) {
-            if (!DiagramBuilder.IsWithinMermaidLimits(source)) {
+        internal static void AppendDiagramOrLimitNote(StringBuilder md, string? source, string label) {
+            if (source is null || !DiagramBuilder.IsWithinMermaidLimits(source)) {
                 md.AppendLine($"_Diagram omitted: the {label} exceeds the CqrsLens safety limit " + "(45,000 characters / 400 edges)._");
                 return;
             }
@@ -609,8 +585,11 @@ public static class ReportGenerator {
         internal static string TableCell(string? value) => MarkdownText(value).Replace("|", "\\|", StringComparison.Ordinal);
         internal static string CodeSpan(string? value) {
             var text = InlineText(value);
-            var fence = text.Contains('`') ? "``" : "`";
-            return $"{fence}{text}{fence}";
+            if (!text.Contains('`')) return $"`{text}`";
+            var fence = "``";
+            while (text.Contains(fence, StringComparison.Ordinal)) fence += "`";
+            var pad = text.StartsWith('`') || text.EndsWith('`') ? " " : "";
+            return $"{fence}{pad}{text}{pad}{fence}";
         }
     }
 
@@ -619,8 +598,8 @@ public static class ReportGenerator {
             if (result.Notifications.Count == 0 && result.NotificationHandlers.Count == 0) return;
             md.AppendLine("## Domain Events & Notifications");
             md.AppendLine();
-            var notificationMap = DiagramBuilder.NotificationMap(result);
-            if (notificationMap is not null) {
+            if (result.Notifications.Count > 0) {
+                var notificationMap = NotificationDiagramBuilder.ForReport(result);
                 md.AppendLine(NotificationLegend());
                 md.AppendLine();
                 MarkdownDiagramWriter.AppendDiagramOrLimitNote(md, notificationMap, "notification map");
@@ -633,14 +612,11 @@ public static class ReportGenerator {
                 }
             }
             if (result.Notifications.Count > 0) {
-                var allHandlers = result.Notifications.SelectMany(n => n.Handlers).Distinct(StringComparer.Ordinal).ToList();
                 md.AppendLine("### Notifications");
                 md.AppendLine();
                 md.AppendLine("| Notification | Marker | Handlers | Project | Source |");
                 md.AppendLine("| --- | --- | --- | --- | --- |");
-                foreach (var n in result.Notifications) {
-                    var handlers = n.Handlers.Count > 0 ? string.Join(", ", n.Handlers
-                            .Select(h => MermaidDiagramText.ShortTypeName(h, allHandlers)).OrderBy(h => h, StringComparer.Ordinal)) : "—";
+                foreach (var (n, handlers) in NotificationDiagramBuilder.Rows(result)) {
                     var source = n.Location is null ? "—" : CodeSpan(n.Location.ToString());
                     md.AppendLine($"| {TableCell(n.Name)} | {TableCell(n.ViaMarker ?? "INotification")} | " +
                         $"{TableCell(handlers)} | " + $"{TableCell(n.ProjectName ?? "—")} | {source} |");
@@ -654,7 +630,7 @@ public static class ReportGenerator {
     }
 
     internal static class MarkdownOverviewWriter {
-        internal static void Write(StringBuilder md, AnalysisResult result) {
+        internal static void Write(StringBuilder md, AnalysisResult result, ReportOverview overview) {
             var rootName = new DirectoryInfo(result.RootPath).Name;
             md.AppendLine("# Architecture Report");
             md.AppendLine();
@@ -668,8 +644,6 @@ public static class ReportGenerator {
                 md.AppendLine("```");
                 md.AppendLine();
             }
-            var isZeroCqrsSystem = result.Requests.Count == 0 && result.Handlers.Count == 0 &&
-                                   result.Behaviors.Count == 0 && result.SystemEntrypoints.Count > 0;
             md.AppendLine("## Overview");
             md.AppendLine();
             md.AppendLine("| Metric | Count |");
@@ -679,41 +653,24 @@ public static class ReportGenerator {
                 md.AppendLine($"| Architecture styles | {TableCell(string.Join(", ", result.ArchitectureStyles))} |");
             foreach (var solution in result.SolutionStyles)
                 md.AppendLine($"| Solution `{TableCell(solution.Path)}` | {TableCell($"{solution.Projects.Count} project(s), {solution.HostCount} service(s): {string.Join(", ", solution.Styles)}")} |");
-            var hasNonEfStores = result.DataStores.Count > result.DbContexts.Count ||
-                result.DataStores.Any(d => d.Kind is not DataStoreKind.EfCore and not DataStoreKind.Ef6);
-            if (isZeroCqrsSystem) {
-                md.AppendLine($"| System entrypoints | {result.SystemEntrypoints.Count} |");
-                md.AppendLine($"| Integration flows | {result.IntegrationFlows.Count} |");
-                if (result.Validators.Count > 0)
-                    md.AppendLine($"| Validators | {result.Validators.Count} |");
-                if (result.DbContexts.Count == 0 && result.DataStores.Count > 0) {
-                    md.AppendLine($"| Data stores | {result.DataStores.Count} |");
-                } else {
-                    md.AppendLine($"| DbContexts | {result.DbContexts.Count} |");
-                    if (hasNonEfStores)
-                        md.AppendLine($"| Data stores | {result.DataStores.Count} |");
-                }
-            } else {
-                md.AppendLine($"| Requests (commands + queries) | {result.Requests.Count} |");
-                md.AppendLine($"| Handlers | {result.Handlers.Count} |");
-                md.AppendLine($"| Validators | {result.Validators.Count} |");
-                md.AppendLine($"| Pipeline behaviors | {result.Behaviors.Count} |");
-                md.AppendLine($"| DbContexts | {result.DbContexts.Count} |");
-                if (hasNonEfStores)
-                    md.AppendLine($"| Data stores | {result.DataStores.Count} |");
-            }
-            if (result.Notifications.Count > 0 || result.NotificationHandlers.Count > 0) {
-                md.AppendLine($"| Notifications (domain events) | {result.Notifications.Count} |");
-                md.AppendLine($"| Notification handlers | {result.NotificationHandlers.Count} |");
-            }
-            if (!isZeroCqrsSystem && (result.SystemEntrypoints.Count > 0 || result.IntegrationFlows.Count > 0)) {
-                md.AppendLine($"| System entrypoints | {result.SystemEntrypoints.Count} |");
-                md.AppendLine($"| Integration flows | {result.IntegrationFlows.Count} |");
-            }
-            var checkErrors = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Error);
-            var checkWarnings = result.Checks.Count(c => !c.IsKnown && c.Severity == CheckSeverity.Warning);
-            md.AppendLine($"| Architecture checks | {checkErrors} error(s), {checkWarnings} warning(s) |");
+            foreach (var (label, count) in ReportOverview.Metrics(result)) md.AppendLine($"| {label} | {count} |");
+            md.AppendLine($"| Architecture checks | {overview.Counts} |");
             md.AppendLine();
+            if (!overview.Complete) {
+                md.AppendLine($"> **{ReportOverview.Incomplete}**");
+                md.AppendLine();
+            }
+            if (overview.Active.Count > 0) {
+                md.AppendLine("## Review first");
+                md.AppendLine();
+                md.AppendLine("| Severity | Count | Rule | What to check | Example |");
+                md.AppendLine("| --- | ---: | --- | --- | --- |");
+                foreach (var row in overview.Priorities())
+                    md.AppendLine($"| {row.Severity} | {row.Count} | {TableCode(row.Code)} | {row.Action} | {TableCode(row.Example)} |");
+                md.AppendLine();
+                md.AppendLine("[See architecture checks](#architecture-checks)");
+                md.AppendLine();
+            }
             WorkspaceTopologyRenderer.AppendMarkdown(md, result);
         }
     }
@@ -727,20 +684,19 @@ public static class ReportGenerator {
             string? focusService, bool excludeTests) {
             ArgumentNullException.ThrowIfNull(result);
             var md = new StringBuilder();
-            var isZeroCqrsSystem = result.Requests.Count == 0 && result.Handlers.Count == 0 &&
-                                   result.Behaviors.Count == 0 && result.SystemEntrypoints.Count > 0;
+            var overview = new ReportOverview(result);
+            var isZeroCqrsSystem = ReportOverview.DirectOnly(result);
+            MarkdownOverviewWriter.Write(md, result, overview);
             if (viewMode == ReportViewMode.Overview) {
-                MarkdownOverviewWriter.Write(md, result);
                 SystemOverviewMarkdownWriter.Write(md, result, focusService, excludeTests);
                 if (isZeroCqrsSystem) {
                     MarkdownDirectFlowWriter.Write(md, result, focusService, excludeTests);
                     MarkdownDirectSequenceWriter.Write(md, result, focusService, excludeTests, "Operation Sequences");
                 }
-                MarkdownChecksWriter.WriteSummary(md, result);
+                MarkdownChecksWriter.Write(md, result, overview, summaryOnly: true);
                 WriteFooter(md, result);
                 return md.ToString();
             }
-            MarkdownOverviewWriter.Write(md, result);
             MarkdownConfigurationWriter.Write(md, result);
             SystemOverviewMarkdownWriter.Write(md, result, focusService, excludeTests);
             MarkdownDiagramWriter.WriteProjectGraph(md, result, excludeTests, focusService);
@@ -767,7 +723,7 @@ public static class ReportGenerator {
             MarkdownDbContextWriter.Write(md, result);
             MarkdownDiagnosticsWriter.WriteScanDiagnostics(md, result);
             MarkdownDiagnosticsWriter.WriteAnalysisDiagnostics(md, result);
-            MarkdownChecksWriter.Write(md, result);
+            MarkdownChecksWriter.Write(md, result, overview);
             WriteFooter(md, result);
             return md.ToString();
         }
@@ -1007,6 +963,5 @@ public static class ReportGenerator {
                 md.AppendLine();
             }
         }
-        private static string TableCode(string? value) => CodeSpan(value).Replace("|", "\\|", StringComparison.Ordinal);
     }
 }
