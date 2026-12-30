@@ -10,6 +10,128 @@ public sealed class EfQueryMappingTests
     [Theory]
     [InlineData(AnalysisMode.Text)]
     [InlineData(AnalysisMode.Roslyn)]
+    public void LocalBuilders_FollowEntityAndConfigurationReceiversWithinEachContext(AnalysisMode mode)
+    {
+        using var fx = new HardeningFixture("ef-local-builders").Project("App")
+            .File("App/Ef.cs", EfStubs)
+            .File("App/Model.cs", """
+                using Microsoft.EntityFrameworkCore;
+                namespace App;
+                public class Sale { public int Id { get; set; } }
+                public class SaleConfig : IEntityTypeConfiguration<Sale>
+                {
+                    public void Configure(EntityTypeBuilder<Sale> b)
+                    {
+                        helpers.ForEach(b => {
+                            var unrelated = b;
+                            unrelated.ToView("unrelated");
+                        });
+                        var sale = b;
+                        sale.ToTable("history", "archive");
+                    }
+                }
+                public class Archive : DbContext
+                {
+                    protected void OnModelCreating(ModelBuilder model)
+                        => model.ApplyConfiguration(new SaleConfig());
+                }
+                public class Reports : DbContext
+                {
+                    protected void OnModelCreating(ModelBuilder model)
+                    {
+                        var sale = model.Entity<Sale>();
+                        var query = sale.HasNoKey();
+                        query.ToView("daily", schema: "reporting");
+                        sale.ToSqlQuery("SELECT Id FROM private_ledger");
+                    }
+                }
+                public class Live : DbContext
+                {
+                    protected void OnModelCreating(ModelBuilder model)
+                    {
+                        model.Entity<Sale>(b => {
+                            EntityTypeBuilder<Sale> local = b;
+                            local.ToTable("sales");
+                        });
+                    }
+                }
+                """);
+
+        var result = Analyzer.Analyze(fx.Root, mode);
+        EntityInfo Sale(string name) => Entity(Assert.Single(result.DbContexts, c => c.Name == name), "Sale");
+
+        Assert.Equal("archive.history", Sale("Archive").Table);
+        Assert.Null(Sale("Archive").View);
+        Assert.False(Sale("Archive").HasSqlQuery);
+        Assert.True(Assert.Single(Sale("Archive").Properties).IsKey);
+        Assert.Equal("reporting.daily", Sale("Reports").View);
+        Assert.True(Sale("Reports").HasSqlQuery);
+        Assert.True(Sale("Reports").IsKeyless);
+        Assert.Null(Sale("Reports").Table);
+        Assert.Equal("sales", Sale("Live").Table);
+        Assert.False(Sale("Live").IsKeyless);
+        Assert.DoesNotContain("private_ledger", JsonReportGenerator.Generate(result));
+    }
+
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
+    public void LocalBuilders_RespectBlockScopeAndStopAtReassignment(AnalysisMode mode)
+    {
+        var context = ScanSingleContext(mode, "ef-local-scope", """
+            using Microsoft.EntityFrameworkCore;
+            namespace App;
+            public class Row { public int Id { get; set; } }
+            public class Other { public int Id { get; set; } }
+            public class Reports : DbContext
+            {
+                    private ExternalBuilder item;
+                protected void OnModelCreating(ModelBuilder model)
+                {
+                    {
+                        var item = model.Entity<Row>();
+                        item.ToTable("rows");
+                        if (enabled) item = External();
+                        item.ToView("stale");
+                    }
+                    {
+                        var item = model.Entity<Other>();
+                        item.ToView("others");
+                        Replace(ref item);
+                        item.HasNoKey();
+                    }
+                    var unknown = external.Entity<Row>();
+                    unknown.HasNoKey();
+                    unknown.ToSqlQuery("ignored");
+                    item.ToSqlQuery("out of scope");
+                    var pair = model.Entity<Row>();
+                    (pair, _) = Next();
+                    pair.HasNoKey();
+                    var replaced = model.Entity<Other>();
+                    Replace(out replaced);
+                    replaced.ToSqlQuery("ignored");
+                    var modelAgain = model.Entity<Row>(x => { });
+                    modelAgain.ToView("not an entity builder");
+                }
+            }
+            """);
+
+        var row = Entity(context, "Row");
+        var other = Entity(context, "Other");
+        Assert.Equal("rows", row.Table);
+        Assert.Null(row.View);
+        Assert.Equal("others", other.View);
+        Assert.Null(other.Table);
+        Assert.All(context.Entities, entity =>
+        {
+            Assert.False(entity.HasSqlQuery);
+            Assert.False(entity.IsKeyless);
+        });
+    }
+
+    [Theory]
+    [InlineData(AnalysisMode.Text)]
+    [InlineData(AnalysisMode.Roslyn)]
     public void QueryMappings_AreLocalToTheContextThatAppliesThem(AnalysisMode mode)
     {
         using var fx = new HardeningFixture("ef-query-scope").Project("App")

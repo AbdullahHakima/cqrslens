@@ -7,7 +7,8 @@ where they exist; the dates are not promises.
 
 - **EF Core query mappings** ([#6](https://github.com/AbdullahHakima/cqrslens/issues/6)).
   Both scanners report `ToView` and `ToSqlQuery` per DbContext in the
-  [data model](docs/cli-reference.md#ef-core-query-mappings).
+  [data model](docs/cli-reference.md#ef-core-query-mappings), including
+  mappings configured through local entity builders.
 
 - **Universal .NET Architecture Support (Mediator-independent)**:
   - `ArchitectureStyleDetector` (`architectureStyles` in JSON/Markdown/HTML/CLI/`get_architecture_dna`)
